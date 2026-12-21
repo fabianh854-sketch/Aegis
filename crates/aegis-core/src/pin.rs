@@ -1,0 +1,135 @@
+//! Entsperren per PIN innerhalb einer laufenden App.
+//!
+//! Der Tresorschlüssel wird mit einem aus der PIN abgeleiteten Schlüssel verschlüsselt
+//! („Key-Wrapping“) und nur im Arbeitsspeicher gehalten. Beim Sperren bleibt so kein
+//! Klartext-Schlüssel und kein Eintrag im Speicher. Nach einem Neustart gibt es keine
+//! [`PinLock`] mehr: dann ist wieder das Master-Passwort nötig.
+
+use std::path::{Path, PathBuf};
+
+use zeroize::Zeroizing;
+
+use crate::{
+    crypto::{self, KdfParams, KEY_LEN, NONCE_LEN, SALT_LEN},
+    error::AegisError,
+    session::Session,
+};
+
+/// Bindet den Chiffretext an seinen Zweck, damit er nicht mit Tresordaten verwechselt wird.
+const AAD: &[u8] = b"aegis-pin-wrap-v1";
+
+/// Kopie von Pfad und Schlüssel einer offenen [`Session`], die in einen Hintergrund-Thread
+/// wandern darf. Kein `Debug`, damit der Schlüssel nicht in Logs landet.
+pub struct PinKey {
+    path: PathBuf,
+    key: Zeroizing<[u8; KEY_LEN]>,
+}
+
+impl PinKey {
+    pub(crate) fn new(path: PathBuf, key: Zeroizing<[u8; KEY_LEN]>) -> Self {
+        Self { path, key }
+    }
+
+    /// Verschlüsselt den Tresorschlüssel mit der PIN. Langsam (Argon2), daher im Hintergrund aufrufen.
+    pub fn wrap(self, pin: &[u8], params: &KdfParams) -> Result<PinLock, AegisError> {
+        let salt = crypto::random_bytes::<SALT_LEN>()?;
+        let nonce = crypto::random_bytes::<NONCE_LEN>()?;
+        let pin_key = crypto::derive_key(pin, &salt, params)?;
+        let wrapped = crypto::seal(&pin_key, &nonce, AAD, &self.key[..])?;
+        Ok(PinLock { path: self.path, params: params.clone(), salt, nonce, wrapped })
+    }
+}
+
+/// Gesperrter Zustand: enthält nur den verschlüsselten Schlüssel, keine Geheimnisse im Klartext.
+#[derive(Clone)]
+pub struct PinLock {
+    path: PathBuf,
+    params: KdfParams,
+    salt: [u8; SALT_LEN],
+    nonce: [u8; NONCE_LEN],
+    wrapped: Vec<u8>,
+}
+
+impl PinLock {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Entschlüsselt den Tresorschlüssel mit der PIN und liest den Tresor neu von der Platte.
+    /// Eine falsche PIN ergibt [`AegisError::WrongPin`]; andere Fehler (z. B. Datei inzwischen
+    /// mit anderem Master-Passwort gespeichert) kommen unverändert zurück.
+    pub fn unlock(&self, pin: &[u8]) -> Result<Session, AegisError> {
+        let pin_key = crypto::derive_key(pin, &self.salt, &self.params)?;
+        let plain = Zeroizing::new(
+            crypto::open(&pin_key, &self.nonce, AAD, &self.wrapped).map_err(|_| AegisError::WrongPin)?,
+        );
+        let key: [u8; KEY_LEN] = plain[..].try_into().map_err(|_| AegisError::Format)?;
+        Session::open_with_key(&self.path, Zeroizing::new(key))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{storage::tests::temp_dir, vault::Entry, Vault};
+
+    fn fast() -> KdfParams {
+        KdfParams { m_cost: 8, t_cost: 1, p_cost: 1 }
+    }
+
+    fn vault_with(title: &str) -> Vault {
+        let entry = Entry { title: title.into(), username: String::new(), password: String::new(), notes: String::new() };
+        Vault { entries: vec![entry], pin: Some("482915".into()) }
+    }
+
+    #[test]
+    fn right_pin_reopens_current_file() {
+        let path = temp_dir("pin_ok").join("vault.aegis");
+        let mut s = Session::create(&path, b"master", &fast()).unwrap();
+        let lock = s.pin_key().wrap(b"482915", &fast()).unwrap();
+        // Nach dem Wrap gespeicherte Änderungen sind beim Entsperren da: gelesen wird die Datei.
+        s.commit(vault_with("GitHub")).unwrap();
+        drop(s);
+        let s = lock.unlock(b"482915").unwrap();
+        assert_eq!(s.vault().entries[0].title, "GitHub");
+        assert_eq!(s.vault().pin.as_deref(), Some("482915"));
+        assert_eq!(lock.path(), path.as_path());
+    }
+
+    #[test]
+    fn wrong_pin_is_wrong_pin() {
+        let path = temp_dir("pin_wrong").join("vault.aegis");
+        let s = Session::create(&path, b"master", &fast()).unwrap();
+        let lock = s.pin_key().wrap(b"482915", &fast()).unwrap();
+        assert!(matches!(lock.unlock(b"000000"), Err(AegisError::WrongPin)));
+        // Ein Fehlversuch macht die Sperre nicht unbrauchbar.
+        assert!(lock.unlock(b"482915").is_ok());
+    }
+
+    #[test]
+    fn stale_lock_after_master_change_fails_without_wrong_pin() {
+        let path = temp_dir("pin_stale").join("vault.aegis");
+        let mut s = Session::create(&path, b"master", &fast()).unwrap();
+        let lock = s.pin_key().wrap(b"482915", &fast()).unwrap();
+        let _ = s.change_master(b"master", b"neues-passwort", &fast()).unwrap();
+        drop(s);
+        assert!(matches!(lock.unlock(b"482915"), Err(AegisError::Crypto)));
+    }
+
+    #[test]
+    fn same_pin_gives_different_ciphertext() {
+        let path = temp_dir("pin_salt").join("vault.aegis");
+        let s = Session::create(&path, b"master", &fast()).unwrap();
+        let a = s.pin_key().wrap(b"482915", &fast()).unwrap();
+        let b = s.pin_key().wrap(b"482915", &fast()).unwrap();
+        assert_ne!(a.wrapped, b.wrapped);
+    }
+
+    #[test]
+    fn old_vault_json_without_pin_still_loads() {
+        let v: Vault = serde_json::from_str(r#"{"entries":[]}"#).unwrap();
+        assert!(v.pin.is_none());
+        // Ohne PIN wird das Feld nicht geschrieben: ältere Versionen lesen die Datei weiter.
+        assert_eq!(serde_json::to_string(&v).unwrap(), r#"{"entries":[]}"#);
+    }
+}

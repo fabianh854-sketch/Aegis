@@ -161,6 +161,56 @@ pub fn card() -> egui::Frame {
         .inner_margin(Margin::same(16.0))
 }
 
+/// Breite des Scrollbalkens.
+const SCROLL_BAR_WIDTH: f32 = 4.0;
+/// Abstand zwischen Inhalt und Scrollbalken.
+const SCROLL_BAR_GAP: f32 = 12.0;
+/// So weit ragt die Scroll-Spur in den rechten Innenabstand der Ansicht hinein. Der Inhalt
+/// endet dadurch an derselben Stelle wie auf Seiten ohne Scrollen.
+const SCROLL_LANE: f32 = SCROLL_BAR_WIDTH + SCROLL_BAR_GAP;
+
+/// Senkrechter Scrollbereich im Stil des Entwurfs: ein 4 px schmaler, runder Griff in einer
+/// eigenen Spur rechts neben dem Inhalt (überdeckt nie Schalter oder Buttons), ohne sichtbare
+/// Schiene; beim Überfahren und Ziehen wird er heller. Braucht rechts 16 px freien Rand.
+pub fn scroll_area<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let content_style = ui.style().clone();
+    let rect = ui.available_rect_before_wrap();
+    let lane = rect.with_max_x(rect.max.x + SCROLL_LANE);
+    let mut outer = ui.new_child(egui::UiBuilder::new().max_rect(lane).layout(*ui.layout()));
+
+    // egui malt den Griff in der Hintergrundfarbe der Widgets und die Schiene in `extreme_bg_color`.
+    // Beides gilt nur für diesen äußeren Bereich; der Inhalt bekommt unten wieder den normalen Stil.
+    let style = outer.style_mut();
+    style.spacing.scroll = egui::style::ScrollStyle {
+        floating: false,
+        bar_width: SCROLL_BAR_WIDTH,
+        bar_inner_margin: SCROLL_BAR_GAP,
+        bar_outer_margin: 0.0,
+        handle_min_length: 32.0,
+        ..egui::style::ScrollStyle::solid()
+    };
+    let v = &mut style.visuals;
+    v.extreme_bg_color = Color32::TRANSPARENT;
+    for (w, color) in [
+        (&mut v.widgets.inactive, BORDER),
+        (&mut v.widgets.hovered, MUTED),
+        (&mut v.widgets.active, MUTED),
+    ] {
+        w.bg_fill = color;
+        w.rounding = Rounding::same(SCROLL_BAR_WIDTH / 2.0);
+    }
+
+    let inner = egui::ScrollArea::vertical()
+        .auto_shrink([false, true])
+        .show(&mut outer, |ui| {
+            ui.set_style(content_style);
+            add_contents(ui)
+        })
+        .inner;
+    ui.advance_cursor_after_rect(outer.min_rect().intersect(rect));
+    inner
+}
+
 /// Einzeiliges Eingabefeld wie im Entwurf: 44 px hoch, 15 px Schrift, 14 px Innenabstand.
 pub fn input(text: &mut String) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(text)

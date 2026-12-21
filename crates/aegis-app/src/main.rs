@@ -21,6 +21,9 @@ fn main() -> eframe::Result {
             .with_decorations(false)
             .with_transparent(true)
             .with_icon(app_icon()),
+        // Dithering legt Rauschen auch auf durchsichtige Pixel: die Flächen außerhalb der runden
+        // Fensterecken wären dann als gesprenkeltes Quadrat sichtbar.
+        dithering: false,
         ..Default::default()
     };
     eframe::run_native(
