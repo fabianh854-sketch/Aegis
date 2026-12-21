@@ -20,8 +20,14 @@ use crate::{
 };
 
 const TITLE_BAR_HEIGHT: f32 = 40.0;
-const SIDEBAR_WIDTH: f32 = 210.0;
-const FOOTER_HEIGHT: f32 = 64.0;
+/// Wie die aufgeklappte Seitenleiste der App.
+const SIDEBAR_WIDTH: f32 = 220.0;
+/// Innenabstand des Inhalts wie in der App (links/rechts, oben).
+const CONTENT_PADDING: egui::Vec2 = egui::vec2(32.0, 28.0);
+/// Knopfzeile: 36 px hoch, 24 px über dem unteren Rand, 16 px Luft zum Inhalt darüber.
+const BUTTON_HEIGHT: f32 = 36.0;
+const BUTTON_BOTTOM: f32 = 24.0;
+const BUTTON_GAP: f32 = 16.0;
 const LICENSE: &str = include_str!("../../../LICENSE");
 
 /// Was der Installer tun soll.
@@ -237,15 +243,22 @@ impl eframe::App for Wizard {
             let side = Rect::from_min_size(body.min, egui::vec2(SIDEBAR_WIDTH, body.height()));
             self.sidebar(ui, side, logo);
 
+            // Keine Trennlinien wie in der App: Seitenleiste, Inhalt und Knöpfe trennt nur der Abstand.
             let main = Rect::from_min_max(egui::pos2(side.right(), body.top()), body.max);
-            let footer = Rect::from_min_max(egui::pos2(main.left(), main.bottom() - FOOTER_HEIGHT), main.max);
-            let content = Rect::from_min_max(main.min, egui::pos2(main.right(), footer.top())).shrink2(egui::vec2(32.0, 24.0));
+            let buttons = Rect::from_min_max(
+                egui::pos2(main.left() + CONTENT_PADDING.x, main.bottom() - BUTTON_BOTTOM - BUTTON_HEIGHT),
+                egui::pos2(main.right() - CONTENT_PADDING.x, main.bottom() - BUTTON_BOTTOM),
+            );
+            let content = Rect::from_min_max(
+                main.min + CONTENT_PADDING,
+                egui::pos2(main.right() - CONTENT_PADDING.x, buttons.top() - BUTTON_GAP),
+            );
             let mut content_ui = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
-            // Nie in die Fußleiste zeichnen, auch wenn eine Seite einmal zu lang wird.
-            content_ui.set_clip_rect(content.expand2(egui::vec2(8.0, 8.0)));
+            // Nie in die Knopfzeile zeichnen, auch wenn eine Seite einmal zu lang wird.
+            content_ui.set_clip_rect(content.expand2(egui::vec2(8.0, 4.0)));
             content_ui.spacing_mut().item_spacing.y = 10.0;
             self.page_content(&mut content_ui);
-            self.footer(ui, footer);
+            self.footer(ui, buttons);
         });
     }
 }
@@ -266,25 +279,36 @@ impl Wizard {
         }
     }
 
-    /// Linke Spalte: Schild, Name und die Schritte mit Markierung.
+    /// Linke Spalte wie die Seitenleiste der App: ohne eigene Fläche und ohne Rand, der aktuelle
+    /// Schritt mit runder Auswahlfläche (36 px hoch, Symbol links, Text 14 px).
     fn sidebar(&self, ui: &mut egui::Ui, rect: Rect, logo: egui::TextureId) {
-        ui.painter().rect_filled(rect, Rounding { sw: 12.0, ..Rounding::ZERO }, theme::SURFACE);
-        ui.painter().vline(rect.right(), rect.y_range(), Stroke::new(1.0, theme::BORDER));
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(egui::vec2(24.0, 28.0))).layout(Layout::top_down(Align::Min)));
-        ui.add(egui::Image::new((logo, egui::vec2(56.0, 56.0))));
-        ui.add_space(10.0);
-        ui.label(theme::heading("Aegis", 22.0));
-        let subtitle = if matches!(self.mode, Mode::Uninstall { .. }) { "Deinstallation" } else { "Installation" };
-        ui.label(theme::muted(subtitle, 13.0));
-        ui.add_space(28.0);
+        let inner = rect.shrink2(egui::vec2(14.0, 20.0));
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
+        // Kopf eingerückt wie die Symbole der Schritte darunter.
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add(egui::Image::new((logo, egui::vec2(48.0, 48.0))));
+                ui.add_space(10.0);
+                ui.label(theme::heading("Aegis", 22.0));
+                let subtitle = if matches!(self.mode, Mode::Uninstall { .. }) { "Deinstallation" } else { "Installation" };
+                ui.label(theme::muted(subtitle, 13.0));
+            });
+        });
+        ui.add_space(24.0);
 
+        ui.spacing_mut().item_spacing.y = 2.0;
         let (steps, current) = self.steps();
         let failed = matches!(self.outcome, Some(Err(_)));
         for (i, name) in steps.iter().enumerate() {
-            let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), Sense::hover());
-            let dot = egui::pos2(row.left() + 8.0, row.center().y);
+            let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), Sense::hover());
+            let dot = egui::pos2(row.left() + 18.0, row.center().y);
             let done = i < current || (i == current && i + 1 == steps.len() && !failed);
             let painter = ui.painter();
+            if i == current {
+                painter.rect_filled(row, 8.0, theme::SURFACE_HI);
+            }
             let color = if i == current { theme::TEXT } else if done { theme::MUTED } else { theme::MUTED.gamma_multiply(0.6) };
             if done {
                 painter.circle_filled(dot, 8.0, theme::ACCENT);
@@ -295,7 +319,7 @@ impl Wizard {
             } else {
                 painter.circle_stroke(dot, 7.5, Stroke::new(1.0, theme::BORDER));
             }
-            painter.text(egui::pos2(row.left() + 26.0, row.center().y), Align2::LEFT_CENTER, *name, FontId::proportional(14.0), color);
+            painter.text(egui::pos2(row.left() + 36.0, row.center().y), Align2::LEFT_CENTER, *name, FontId::proportional(14.0), color);
         }
     }
 
@@ -496,12 +520,10 @@ impl Wizard {
         }
     }
 
-    /// Untere Leiste wie bei Windows-Installern: rechts „Zurück“, Hauptaktion und mit etwas
-    /// Abstand „Abbrechen“. Alle Knöpfe gleich hoch und mindestens gleich breit.
+    /// Knopfzeile unten rechts, bündig mit dem Inhalt, wie bei Windows-Installern: „Zurück“,
+    /// Hauptaktion und mit etwas Abstand „Abbrechen“. Alle Knöpfe gleich hoch und mindestens gleich breit.
     fn footer(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        ui.painter().hline(rect.x_range(), rect.top(), Stroke::new(1.0, theme::BORDER));
-        let inner = rect.shrink2(egui::vec2(24.0, 0.0));
-        let mut bar = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::right_to_left(Align::Center)));
+        let mut bar = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::right_to_left(Align::Center)));
         bar.spacing_mut().item_spacing.x = 8.0;
         let ctx = bar.ctx().clone();
         let ui = &mut bar;
@@ -646,7 +668,6 @@ fn title_bar(ui: &mut egui::Ui, rect: Rect, mark: egui::TextureId, version: &str
     let c = close_rect.center();
     painter.line_segment([c + egui::vec2(-6.0, -6.0), c + egui::vec2(6.0, 6.0)], line);
     painter.line_segment([c + egui::vec2(-6.0, 6.0), c + egui::vec2(6.0, -6.0)], line);
-    painter.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, theme::BORDER));
 
     if minimize.clicked() {
         ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
