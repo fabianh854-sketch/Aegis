@@ -11,6 +11,10 @@ mod updates;
 use app::AegisApp;
 use eframe::egui;
 
+/// Nullt freigegebenen Speicher, damit nach dem Sperren keine Klartext-Reste des Tresors bleiben.
+#[global_allocator]
+static ALLOC: aegis_core::ZeroizingAlloc = aegis_core::ZeroizingAlloc(std::alloc::System);
+
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         // Größe und Rahmen wie im Entwurf: 880 × 560, eigene Titelleiste, runde Ecken.

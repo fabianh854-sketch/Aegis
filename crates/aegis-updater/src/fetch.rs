@@ -50,6 +50,21 @@ pub(crate) fn curl_args(url: &str) -> Vec<String> {
     args
 }
 
+/// Fehlermeldung zum Exit-Code von curl. Der Text von curl selbst wird nicht übernommen: Er kann
+/// Fremdes enthalten (z. B. den Host einer Weiterleitung) und erscheint in der Oberfläche.
+fn curl_error(code: Option<i32>) -> UpdateError {
+    let reason = match code {
+        Some(5..=7) => "keine Verbindung zu GitHub",
+        Some(22) => "GitHub hat die Anfrage abgelehnt",
+        Some(28) => "Zeitüberschreitung",
+        Some(35 | 51 | 58 | 60 | 77 | 80) => "sichere Verbindung fehlgeschlagen",
+        Some(63) => "Datei zu groß",
+        _ => "Abruf fehlgeschlagen",
+    };
+    let code = code.map_or_else(|| "?".to_string(), |c| c.to_string());
+    UpdateError::Network(format!("{reason} (curl-Code {code})"))
+}
+
 impl Fetch for Curl {
     fn get(&self, url: &str) -> Result<Vec<u8>, UpdateError> {
         let mut cmd = std::process::Command::new(CURL_EXE);
@@ -65,15 +80,7 @@ impl Fetch for Curl {
             .output()
             .map_err(|e| UpdateError::Network(format!("curl.exe konnte nicht starten: {e}")))?;
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let code = output
-                .status
-                .code()
-                .map_or_else(|| "?".to_string(), |c| c.to_string());
-            return Err(UpdateError::Network(format!(
-                "curl (Code {code}): {}",
-                stderr.trim()
-            )));
+            return Err(curl_error(output.status.code()));
         }
         Ok(output.stdout)
     }
@@ -114,6 +121,27 @@ mod tests {
             !args.iter().any(|a| a == "--header"),
             "Header nur für die API"
         );
+    }
+
+    #[test]
+    fn curl_errors_have_fixed_texts() {
+        for (code, text) in [
+            (
+                Some(6),
+                "Netzwerkfehler: keine Verbindung zu GitHub (curl-Code 6)",
+            ),
+            (
+                Some(22),
+                "Netzwerkfehler: GitHub hat die Anfrage abgelehnt (curl-Code 22)",
+            ),
+            (
+                Some(99),
+                "Netzwerkfehler: Abruf fehlgeschlagen (curl-Code 99)",
+            ),
+            (None, "Netzwerkfehler: Abruf fehlgeschlagen (curl-Code ?)"),
+        ] {
+            assert_eq!(curl_error(code).to_string(), text);
+        }
     }
 
     #[test]

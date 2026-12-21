@@ -10,7 +10,7 @@ use zeroize::{Zeroize, Zeroizing};
 use aegis_update::UpdateStatus;
 
 use crate::{
-    clipboard::{ClipboardGuard, SystemClipboard},
+    clipboard::{Backend, ClipboardGuard, SystemClipboard},
     generator, settings,
     task::Task,
     theme,
@@ -187,7 +187,7 @@ pub struct AegisApp {
     status_error: bool,
     status_at: Instant,
     last_activity: Instant,
-    clipboard: ClipboardGuard<SystemClipboard>,
+    clipboard: ClipboardGuard<Box<dyn Backend>>,
     // Passwortgenerator
     gen_opts: generator::Options,
     gen_password: Zeroizing<String>,
@@ -248,7 +248,7 @@ impl Default for AegisApp {
             status_error: false,
             status_at: Instant::now(),
             last_activity: Instant::now(),
-            clipboard: ClipboardGuard::new(SystemClipboard),
+            clipboard: ClipboardGuard::new(Box::new(SystemClipboard)),
             gen_opts,
             gen_password,
             settings: Settings { auto_lock: true, clear_clipboard: true },
@@ -441,13 +441,29 @@ impl eframe::App for AegisApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let now = Instant::now();
+        self.frame(ctx, Instant::now());
+    }
+
+    /// Beim Beenden kein Passwort in der Zwischenablage zurücklassen.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.settings.clear_clipboard {
+            self.clipboard.clear_now();
+        }
+    }
+}
+
+impl AegisApp {
+    /// Ein Durchlauf der Oberfläche. `now` kommt von außen, damit Tests Zeit vergehen lassen können.
+    fn frame(&mut self, ctx: &egui::Context, now: Instant) {
+        // Erst messen, dann die neue Eingabe zählen: Nach Minimieren oder Standby kommt der erste
+        // Durchlauf oft erst mit einer Eingabe, und die darf eine fällige Sperre nicht aufheben.
+        let idle = now.duration_since(self.last_activity);
         if ctx.input(|i| !i.events.is_empty()) {
             self.last_activity = now;
         }
 
         if self.session.is_some() {
-            if self.settings.auto_lock && now.duration_since(self.last_activity) >= AUTO_LOCK_AFTER {
+            if self.settings.auto_lock && idle >= AUTO_LOCK_AFTER {
                 self.lock(ctx);
                 self.set_status("Automatisch gesperrt", false);
             } else {
@@ -538,17 +554,9 @@ impl eframe::App for AegisApp {
                 None => {}
             }
         });
+        self.protect_copied_text(ctx);
     }
 
-    /// Beim Beenden kein Passwort in der Zwischenablage zurücklassen.
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if self.settings.clear_clipboard {
-            self.clipboard.clear_now();
-        }
-    }
-}
-
-impl AegisApp {
     fn set_status(&mut self, text: impl Into<String>, error: bool) {
         self.status = text.into();
         self.status_error = error;
@@ -1315,6 +1323,16 @@ impl AegisApp {
         ctx.request_repaint();
     }
 
+    /// Strg+C und Strg+X in Textfeldern: egui würde den Text ungeschützt kopieren (Win+V-Verlauf,
+    /// kein Leeren). Hier abfangen und wie beim Knopf „Kopieren“ behandeln. Gilt für alle Felder,
+    /// denn auch Notizen enthalten Geheimnisse.
+    /// Markierte Labels kopiert egui erst nach diesem Durchlauf, also an dieser Stelle vorbei:
+    /// Labels mit Geheimnissen brauchen deshalb `selectable(false)`.
+    fn protect_copied_text(&mut self, ctx: &egui::Context) {
+        let copied = Zeroizing::new(ctx.output_mut(|o| std::mem::take(&mut o.copied_text)));
+        self.copy_secret(ctx, &copied);
+    }
+
     fn regenerate(&mut self) {
         self.gen_password = Zeroizing::new(generator::generate(&self.gen_opts).unwrap_or_default());
     }
@@ -1333,7 +1351,9 @@ impl AegisApp {
             } else {
                 self.gen_password.to_string()
             };
-            ui.label(RichText::new(shown).size(22.0).family(theme::mono_medium()));
+            // Nicht markierbar, sonst kopiert Strg+C an der geschützten Zwischenablage vorbei.
+            let text = RichText::new(shown).size(22.0).family(theme::mono_medium());
+            ui.add(egui::Label::new(text).selectable(false));
             ui.horizontal(|ui| {
                 // Balken auf Höhe der 36 px hohen Buttons.
                 ui.vertical(|ui| {
@@ -1763,7 +1783,7 @@ fn update_badge(banner: &Banner, checking: bool, status: Option<&UpdateStatus>, 
         Banner::Security { version } => UpdateBadge::Security { version: version.clone() },
         Banner::Update { version } => UpdateBadge::Update { version: version.clone(), dismissed },
         Banner::Rejected { .. } => UpdateBadge::Rejected,
-        Banner::Stale { .. } => UpdateBadge::Stale,
+        Banner::Stale { .. } | Banner::Unconfirmed => UpdateBadge::Stale,
         Banner::Hidden if checking => UpdateBadge::Checking,
         Banner::Hidden => match status {
             Some(UpdateStatus::None { .. }) => UpdateBadge::UpToDate,
@@ -2421,6 +2441,139 @@ mod tests {
             assert!(app.current_pin.is_empty() && app.new_pin.is_empty() && app.current_master.is_empty());
             assert!(!app.show_pin_form);
         }
+
+        /// Ein Durchlauf der ganzen Oberfläche mit diesen Eingaben, wie ihn eframe auslöst.
+        fn frame(
+            app: &mut AegisApp,
+            ctx: &egui::Context,
+            now: Instant,
+            events: Vec<egui::Event>,
+        ) -> egui::PlatformOutput {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0))),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| app.frame(ctx, now)).platform_output
+        }
+
+        /// Offener Tresor mit Schriften, bereit zum Zeichnen.
+        fn ready_to_draw(name: &str) -> (AegisApp, egui::Context) {
+            let (app, ctx) = ready(name);
+            theme::install_fonts(&ctx);
+            theme::apply(&ctx);
+            (app, ctx)
+        }
+
+        #[test]
+        fn input_after_a_long_pause_does_not_skip_auto_lock() {
+            let (mut app, ctx) = ready_to_draw("autolock");
+            let start = Instant::now();
+            frame(&mut app, &ctx, start, vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+            // Minimiert oder Standby: kein Durchlauf, bis die Mausbewegung das Fenster weckt.
+            let later = start + AUTO_LOCK_AFTER;
+            frame(&mut app, &ctx, later, vec![egui::Event::PointerMoved(egui::pos2(9.0, 9.0))]);
+            assert!(app.session.is_none(), "die fällige Sperre muss vor der neuen Eingabe greifen");
+            assert_eq!(app.status, "Automatisch gesperrt");
+        }
+
+        #[test]
+        fn regular_input_keeps_the_vault_open() {
+            let (mut app, ctx) = ready_to_draw("active");
+            let start = Instant::now();
+            for minute in 0..12 {
+                let now = start + Duration::from_secs(60 * minute);
+                frame(&mut app, &ctx, now, vec![egui::Event::PointerMoved(egui::pos2(minute as f32, 5.0))]);
+            }
+            assert!(app.session.is_some());
+        }
+
+        #[test]
+        fn auto_lock_can_be_switched_off() {
+            let (mut app, ctx) = ready_to_draw("autolock-off");
+            app.settings.auto_lock = false;
+            let start = Instant::now();
+            frame(&mut app, &ctx, start, vec![]);
+            frame(&mut app, &ctx, start + AUTO_LOCK_AFTER * 10, vec![egui::Event::PointerGone]);
+            assert!(app.session.is_some());
+        }
+
+        /// Zwischenablage im Speicher; `content` bleibt für den Test sichtbar.
+        #[derive(Clone, Default)]
+        struct MemoryClipboard {
+            content: std::rc::Rc<std::cell::RefCell<Option<String>>>,
+        }
+
+        impl Backend for MemoryClipboard {
+            fn set_secret(&mut self, text: &str) -> Result<(), ()> {
+                *self.content.borrow_mut() = Some(text.to_string());
+                Ok(())
+            }
+            fn read(&mut self) -> Option<String> {
+                Some(self.content.borrow().clone().unwrap_or_default())
+            }
+            fn clear(&mut self) -> bool {
+                *self.content.borrow_mut() = None;
+                true
+            }
+        }
+
+        /// Wie `ready_to_draw`, mit einem neuen Eintrag, dessen Passwort angezeigt und ganz markiert ist.
+        fn revealed_password(name: &str) -> (AegisApp, egui::Context, MemoryClipboard) {
+            let (mut app, ctx) = ready_to_draw(name);
+            let clipboard = MemoryClipboard::default();
+            app.clipboard = ClipboardGuard::new(Box::new(clipboard.clone()));
+            app.open_editor(None);
+            let editor = app.editor.as_mut().unwrap();
+            editor.entry.password = "Sehr-Geheim-7".into();
+            editor.reveal = true;
+            frame(&mut app, &ctx, Instant::now(), vec![]);
+            ctx.memory_mut(|m| m.request_focus(egui::Id::new("entry_password")));
+            let select_all = egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            };
+            frame(&mut app, &ctx, Instant::now(), vec![]);
+            frame(&mut app, &ctx, Instant::now(), vec![select_all]);
+            (app, ctx, clipboard)
+        }
+
+        #[test]
+        fn ctrl_c_and_ctrl_x_on_a_shown_password_use_the_protected_clipboard() {
+            for (name, event) in [("ctrl-c", egui::Event::Copy), ("ctrl-x", egui::Event::Cut)] {
+                let (mut app, ctx, clipboard) = revealed_password(name);
+                let out = frame(&mut app, &ctx, Instant::now(), vec![event]);
+                assert_eq!(out.copied_text, "", "{name}: nichts über die normale Zwischenablage");
+                assert_eq!(clipboard.content.borrow().as_deref(), Some("Sehr-Geheim-7"), "{name}");
+                // Und wie beim Knopf „Kopieren“ nach 30 Sekunden wieder weg.
+                frame(&mut app, &ctx, Instant::now() + CLIPBOARD_CLEAR_AFTER, vec![]);
+                assert_eq!(*clipboard.content.borrow(), None, "{name}");
+            }
+        }
+
+        #[test]
+        fn generated_password_cannot_be_selected_and_copied() {
+            let (mut app, ctx) = ready_to_draw("generator-copy");
+            app.nav = Nav::Generator;
+            let secret = app.gen_password.to_string();
+            let modifiers = egui::Modifiers::NONE;
+            // Dreifachklick markiert eine Textzeile; über die ganze Höhe der Passwortkarte versuchen.
+            for y in (90..220).step_by(6) {
+                let pos = egui::pos2(130.0, y as f32);
+                frame(&mut app, &ctx, Instant::now(), vec![egui::Event::PointerMoved(pos)]);
+                for pressed in [true, false, true, false, true, false] {
+                    let button = egui::PointerButton::Primary;
+                    let click = egui::Event::PointerButton { pos, button, pressed, modifiers };
+                    frame(&mut app, &ctx, Instant::now(), vec![click]);
+                }
+                let out = frame(&mut app, &ctx, Instant::now(), vec![egui::Event::Copy]);
+                assert_ne!(out.copied_text, secret, "Passwort bei y = {y} kopiert");
+            }
+            assert_eq!(*app.gen_password, secret, "kein Klick hat ein neues Passwort erzeugt");
+        }
     }
 
     fn available(security: bool) -> UpdateStatus {
@@ -2461,6 +2614,8 @@ mod tests {
             update_badge(&update, false, None, true),
             UpdateBadge::Update { version: "0.9.0".into(), dismissed: true }
         );
+        let unconfirmed = UpdateStatus::Unconfirmed { checked_at: 1 };
+        assert_eq!(update_badge(&Banner::Unconfirmed, false, Some(&unconfirmed), false), UpdateBadge::Stale);
         let failed = Banner::InstallFailed { message: "x".into() };
         assert_eq!(update_badge(&failed, true, None, false), UpdateBadge::InstallFailed);
     }

@@ -67,6 +67,10 @@ pub fn install_fonts(ctx: &egui::Context) {
 
 /// Setzt das dunkle Farbschema, die Schriftgrößen und Abstände passend zum Entwurf.
 pub fn apply(ctx: &egui::Context) {
+    // Aegis ist immer dunkel. Ohne feste Wahl wechselt egui bei hellem Windows-Design auf sein
+    // eigenes helles Schema, für das die Farben unten nicht gelten.
+    ctx.set_theme(egui::Theme::Dark);
+
     let mut v = egui::Visuals::dark();
     v.panel_fill = PANEL;
     v.window_fill = PANEL;
@@ -217,4 +221,25 @@ pub fn input(text: &mut String) -> egui::TextEdit<'_> {
         .font(FontId::proportional(15.0))
         .margin(Margin::symmetric(14.0, 12.0))
         .desired_width(f32::INFINITY)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colors_do_not_follow_the_windows_theme() {
+        for system in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = egui::Context::default();
+            install_fonts(&ctx);
+            apply(&ctx);
+            // Das Windows-Design meldet egui erst mit dem ersten Durchlauf, also nach `apply`.
+            let input = egui::RawInput { system_theme: Some(system), ..Default::default() };
+            let _ = ctx.run(input, |_| {});
+            let style = ctx.style();
+            assert_eq!(style.visuals.extreme_bg_color, SURFACE, "Eingabefelder bei {system:?}");
+            assert_eq!(style.visuals.override_text_color, Some(TEXT), "Text bei {system:?}");
+            assert_eq!(style.spacing.item_spacing, egui::vec2(10.0, 8.0), "Abstände bei {system:?}");
+        }
+    }
 }

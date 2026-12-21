@@ -63,6 +63,7 @@ fn status_from(decision: &Decision, checked_at: u64) -> UpdateStatus {
             version: *version,
             reason: reason.clone(),
         },
+        Decision::Unconfirmed => UpdateStatus::Unconfirmed { checked_at },
     }
 }
 
@@ -301,6 +302,10 @@ mod tests {
                 version: v("0.2.0"),
                 reason: "Signatur".into()
             }
+        );
+        assert_eq!(
+            status_from(&Decision::Unconfirmed, 7),
+            UpdateStatus::Unconfirmed { checked_at: 7 }
         );
     }
 }

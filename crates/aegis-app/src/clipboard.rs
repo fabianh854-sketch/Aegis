@@ -40,6 +40,18 @@ impl Backend for SystemClipboard {
     }
 }
 
+impl Backend for Box<dyn Backend> {
+    fn set_secret(&mut self, text: &str) -> Result<(), ()> {
+        (**self).set_secret(text)
+    }
+    fn read(&mut self) -> Option<String> {
+        (**self).read()
+    }
+    fn clear(&mut self) -> bool {
+        (**self).clear()
+    }
+}
+
 pub struct ClipboardGuard<B: Backend> {
     backend: B,
     held: Option<Zeroizing<String>>,
