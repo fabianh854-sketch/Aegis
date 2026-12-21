@@ -452,7 +452,7 @@ impl Wizard {
 
     fn uninstall_confirm(&mut self, ui: &mut egui::Ui) {
         let name = self.existing.as_ref().map(|e| format!("Aegis v{}", e.version)).unwrap_or_else(|| "Aegis".into());
-        let text = format!("{name} wird mit seinen Verknüpfungen und dem Eintrag unter „Apps“ entfernt.");
+        let text = format!("Entfernt {name} samt Verknüpfungen und Eintrag unter „Apps“.");
         page_header(ui, "Aegis deinstallieren", Some(&text));
         ui.label(theme::medium("Programmordner", 13.5));
         ui.add_space(2.0);
@@ -470,11 +470,11 @@ impl Wizard {
             ui,
             &mut self.remove_data,
             "Auch meinen Tresor und die Einstellungen löschen",
-            Some("Ohne Häkchen bleibt der Tresor erhalten und wird bei einer neuen Installation wieder geöffnet."),
+            Some("Ohne Häkchen bleibt der Tresor für eine spätere Installation erhalten."),
         );
         if self.remove_data {
-            ui.add_space(10.0);
-            error_card(ui, "Alle gespeicherten Passwörter werden unwiderruflich gelöscht. Das lässt sich nicht rückgängig machen.");
+            ui.add_space(6.0);
+            error_card(ui, "Alle gespeicherten Passwörter werden unwiderruflich gelöscht.");
         }
     }
 

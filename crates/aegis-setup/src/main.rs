@@ -59,7 +59,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(if matches!(mode, Mode::Install) { "Aegis Setup" } else { "Aegis deinstallieren" })
-            .with_inner_size([760.0, 500.0])
+            // 520 hoch: Platz für die längste Seite (Deinstallation mit Warnung) ohne Abschneiden.
+            .with_inner_size([760.0, 520.0])
             .with_resizable(false)
             .with_decorations(false)
             .with_transparent(true)
