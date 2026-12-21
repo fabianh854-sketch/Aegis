@@ -12,6 +12,8 @@ eframe = "0.29"
 mslnk = "0.1.8"
 # Eintrag unter „Apps“ (HKCU, ohne Administratorrechte).
 winreg = "0.56"
+# „Durchsuchen…“: der Ordnerauswahl-Dialog von Windows (ohne Linux-Backends).
+rfd = { version = "0.18", default-features = false }
 
 [build-dependencies]
 embed-resource = "3.0"

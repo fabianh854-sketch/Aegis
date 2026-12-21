@@ -60,6 +60,8 @@ pub struct Wizard {
     desktop: bool,
     launch: bool,
     remove_data: bool,
+    /// „Durchsuchen…“ wurde geklickt; der Dialog öffnet sich im nächsten `update` (dort gibt es das Fenster).
+    browse: bool,
     job: Option<Receiver<Msg>>,
     step: Option<Step>,
     outcome: Option<Result<(), String>>,
@@ -93,6 +95,7 @@ impl Wizard {
             desktop: false,
             launch: true,
             remove_data: false,
+            browse: false,
             job: None,
             step: None,
             outcome: None,
@@ -191,8 +194,27 @@ impl eframe::App for Wizard {
         egui::Rgba::TRANSPARENT.to_array()
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.poll_job();
+        if std::mem::take(&mut self.browse) {
+            // Modal zum Installer-Fenster; blockiert nur, solange der Dialog offen ist.
+            let start = PathBuf::from(self.dir_text.trim());
+            let start = start.ancestors().find(|p| p.is_dir()).map(PathBuf::from).unwrap_or_default();
+            let picked = rfd::FileDialog::new()
+                .set_title("Zielordner für Aegis wählen")
+                .set_directory(start)
+                .set_parent(frame)
+                .pick_folder();
+            if let Some(folder) = picked {
+                // Wie bei Windows-Installern: in einen eigenen Unterordner „Aegis“ installieren.
+                let folder = if folder.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Aegis")) {
+                    folder
+                } else {
+                    folder.join("Aegis")
+                };
+                self.dir_text = folder.display().to_string();
+            }
+        }
         if self.busy() {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
@@ -219,6 +241,8 @@ impl eframe::App for Wizard {
             let footer = Rect::from_min_max(egui::pos2(main.left(), main.bottom() - FOOTER_HEIGHT), main.max);
             let content = Rect::from_min_max(main.min, egui::pos2(main.right(), footer.top())).shrink2(egui::vec2(32.0, 24.0));
             let mut content_ui = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
+            // Nie in die Fußleiste zeichnen, auch wenn eine Seite einmal zu lang wird.
+            content_ui.set_clip_rect(content.expand2(egui::vec2(8.0, 8.0)));
             content_ui.spacing_mut().item_spacing.y = 10.0;
             self.page_content(&mut content_ui);
             self.footer(ui, footer);
@@ -284,8 +308,7 @@ impl Wizard {
             Page::Done => self.done(ui),
             Page::UninstallConfirm => self.uninstall_confirm(ui),
             Page::UninstallProgress => {
-                ui.label(theme::heading("Wird entfernt…", 28.0));
-                ui.add_space(8.0);
+                page_header(ui, "Wird entfernt…", Some("Bitte warten, Aegis wird deinstalliert."));
                 progress_bar(ui, 0.6, true);
             }
             Page::UninstallDone => self.uninstall_done(ui),
@@ -293,9 +316,8 @@ impl Wizard {
     }
 
     fn welcome(&mut self, ui: &mut egui::Ui) {
-        ui.label(theme::heading("Willkommen", 28.0));
         if let Err(problem) = &self.payload {
-            ui.add_space(6.0);
+            page_header(ui, "Willkommen", None);
             error_card(ui, problem);
             return;
         }
@@ -309,8 +331,7 @@ impl Wizard {
             Some(_) => format!("Aegis ist bereits installiert. Dieser Assistent aktualisiert auf {version}."),
             None => format!("Dieser Assistent installiert Aegis {version} auf diesem Computer."),
         };
-        ui.label(RichText::new(intro).size(15.0).color(theme::MUTED));
-        ui.add_space(10.0);
+        page_header(ui, "Willkommen", Some(&intro));
         for (title, text) in [
             ("Lokal", "Dein Tresor bleibt auf diesem Gerät – kein Konto, keine Cloud."),
             ("Verschlüsselt", "Argon2id und XChaCha20-Poly1305 schützen jeden Eintrag."),
@@ -327,54 +348,69 @@ impl Wizard {
                     ui.label(theme::muted(text, 14.0));
                 });
             });
+            ui.add_space(4.0);
         }
-        ui.add_space(10.0);
-        ui.label(theme::muted("Es werden keine Administratorrechte benötigt.", 13.0));
+        ui.add_space(6.0);
+        ui.label(theme::muted("Klicke auf „Weiter“, um fortzufahren.", 13.0));
     }
 
     fn license(&mut self, ui: &mut egui::Ui) {
-        ui.label(theme::heading("Lizenz", 28.0));
-        ui.label(theme::muted("Aegis ist freie Software unter der Apache-Lizenz 2.0.", 14.0));
-        let height = (ui.available_height() - 44.0).max(80.0);
-        theme::card().inner_margin(Margin::same(12.0)).show(ui, |ui| {
+        page_header(ui, "Lizenz", Some("Bitte lies die Lizenzbedingungen. Aegis ist freie Software unter der Apache-Lizenz 2.0."));
+        // Platz unten für das Kontrollkästchen (24 px) und den Abstand davor.
+        let card_height = (ui.available_height() - 44.0).max(80.0);
+        // Rechts 28 px Innenabstand: die Scroll-Spur (16 px) liegt so innerhalb der Karte.
+        theme::card().inner_margin(Margin { left: 16.0, right: 28.0, top: 12.0, bottom: 12.0 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.set_height(height - 26.0);
+            ui.set_height(card_height - 24.0);
             theme::scroll_area(ui, |ui| {
-                ui.label(RichText::new(LICENSE).font(FontId::monospace(11.5)).color(theme::MUTED));
+                ui.spacing_mut().item_spacing.y = 8.0;
+                for paragraph in reflow(LICENSE) {
+                    ui.label(RichText::new(paragraph).size(12.5).color(theme::MUTED));
+                }
             });
         });
-        switch_row(ui, "Ich akzeptiere die Lizenzbedingungen", None, &mut self.accepted);
+        ui.add_space(12.0);
+        checkbox(ui, &mut self.accepted, "Ich akzeptiere die Lizenzbedingungen", None);
     }
 
     fn options(&mut self, ui: &mut egui::Ui) {
-        ui.label(theme::heading("Optionen", 28.0));
+        page_header(ui, "Optionen", Some("Zielordner und Verknüpfungen festlegen."));
+        ui.label(theme::medium("Zielordner", 13.5));
         ui.add_space(2.0);
-        ui.label(theme::muted("Zielordner", 13.0));
         let fixed = self.existing.is_some();
-        ui.add_enabled(!fixed, theme::input(&mut self.dir_text).font(FontId::monospace(13.0)));
-        let hint = if fixed {
-            "Aegis wird im bisherigen Ordner aktualisiert."
-        } else {
-            "Nur für dein Benutzerkonto, ohne Administratorrechte. So kann Aegis sich selbst aktualisieren."
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let button_width = 116.0;
+            // `desired_width` meint die Textbreite; der Innenabstand des Felds (2 × 14 px) kommt dazu.
+            let field_margin = 2.0 * 14.0;
+            let field = theme::input(&mut self.dir_text)
+                .font(FontId::monospace(13.0))
+                .desired_width(ui.available_width() - button_width - 8.0 - field_margin);
+            let field = ui.add_enabled(!fixed, field);
+            let browse = theme::secondary_button("Durchsuchen…").min_size(egui::vec2(button_width, field.rect.height()));
+            if ui.add_enabled(!fixed, browse).clicked() {
+                self.browse = true;
+            }
+        });
+        let size = self.payload.as_ref().map(|p| format!("{:.1} MB", f64::from(p.size_kib()) / 1024.0).replace('.', ","));
+        let hint = match (fixed, size) {
+            (true, _) => "Aegis wird im bisherigen Ordner aktualisiert.".to_string(),
+            (false, Ok(size)) => format!("Nur für dein Benutzerkonto, ohne Administratorrechte · benötigt {size}"),
+            (false, Err(_)) => "Nur für dein Benutzerkonto, ohne Administratorrechte".to_string(),
         };
         ui.label(theme::muted(hint, 12.5));
-        ui.add_space(6.0);
-        ui.spacing_mut().item_spacing.y = 0.0;
-        switch_row(ui, "Verknüpfung im Startmenü", None, &mut self.start_menu);
-        switch_row(ui, "Verknüpfung auf dem Desktop", None, &mut self.desktop);
-        ui.add_space(10.0);
-        if let Ok(p) = &self.payload {
-            let mb = f64::from(p.size_kib()) / 1024.0;
-            ui.label(theme::muted(format!("Benötigter Speicherplatz: {mb:.1} MB").replace('.', ","), 13.0));
-        }
+        ui.add_space(18.0);
+        ui.label(theme::medium("Verknüpfungen", 13.5));
+        ui.add_space(4.0);
+        checkbox(ui, &mut self.start_menu, "Im Startmenü", None);
+        checkbox(ui, &mut self.desktop, "Auf dem Desktop", None);
     }
 
     fn progress(&mut self, ui: &mut egui::Ui) {
-        ui.label(theme::heading("Wird installiert…", 28.0));
-        ui.add_space(8.0);
+        page_header(ui, "Wird installiert…", Some("Bitte warten, Aegis wird eingerichtet."));
         let done = self.step.map_or(0, |s| s as usize + 1);
         progress_bar(ui, done as f32 / 3.0, true);
-        ui.add_space(12.0);
+        ui.add_space(16.0);
         for (step, text) in [
             (Step::Files, "Programmdateien kopieren"),
             (Step::Shortcuts, "Verknüpfungen anlegen"),
@@ -391,20 +427,23 @@ impl Wizard {
     fn done(&mut self, ui: &mut egui::Ui) {
         match &self.outcome {
             Some(Ok(())) => {
-                ui.label(theme::heading("Fertig", 28.0));
                 let text = format!(
-                    "Aegis {} ist installiert. Du findest es im Startmenü{}.",
+                    "Aegis {} ist installiert. Du findest es {}.",
                     self.version(),
-                    if self.desktop { " und auf dem Desktop" } else { "" }
+                    match (self.start_menu, self.desktop) {
+                        (true, true) => "im Startmenü und auf dem Desktop",
+                        (true, false) => "im Startmenü",
+                        (false, true) => "auf dem Desktop",
+                        (false, false) => "im Zielordner",
+                    }
                 );
-                ui.label(RichText::new(text).size(15.0).color(theme::MUTED));
-                ui.add_space(14.0);
-                ui.spacing_mut().item_spacing.y = 0.0;
-                switch_row(ui, "Aegis jetzt starten", None, &mut self.launch);
+                page_header(ui, "Fertig", Some(&text));
+                checkbox(ui, &mut self.launch, "Aegis jetzt starten", None);
             }
             Some(Err(problem)) => {
-                ui.label(theme::heading("Installation fehlgeschlagen", 28.0));
+                page_header(ui, "Installation fehlgeschlagen", Some("Es wurde nichts verändert, was du verlieren könntest."));
                 error_card(ui, problem);
+                ui.add_space(8.0);
                 ui.label(theme::muted("Mit „Zurück“ kannst du es erneut versuchen.", 13.0));
             }
             None => {}
@@ -412,24 +451,29 @@ impl Wizard {
     }
 
     fn uninstall_confirm(&mut self, ui: &mut egui::Ui) {
-        ui.label(theme::heading("Aegis deinstallieren", 28.0));
-        let version = self.existing.as_ref().map(|e| format!("Aegis v{}", e.version)).unwrap_or_else(|| "Aegis".into());
-        ui.label(
-            RichText::new(format!("{version} wird aus diesem Ordner entfernt, mit Verknüpfungen und dem Eintrag unter „Apps“:"))
-                .size(15.0)
-                .color(theme::MUTED),
-        );
-        ui.label(RichText::new(&self.dir_text).font(FontId::monospace(13.0)));
-        ui.add_space(10.0);
-        ui.spacing_mut().item_spacing.y = 0.0;
-        switch_row(
+        let name = self.existing.as_ref().map(|e| format!("Aegis v{}", e.version)).unwrap_or_else(|| "Aegis".into());
+        let text = format!("{name} wird mit seinen Verknüpfungen und dem Eintrag unter „Apps“ entfernt.");
+        page_header(ui, "Aegis deinstallieren", Some(&text));
+        ui.label(theme::medium("Programmordner", 13.5));
+        ui.add_space(2.0);
+        egui::Frame::none()
+            .fill(theme::SURFACE)
+            .stroke(Stroke::new(1.0, theme::BORDER))
+            .rounding(Rounding::same(8.0))
+            .inner_margin(Margin::symmetric(14.0, 10.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(&self.dir_text).font(FontId::monospace(12.5)));
+            });
+        ui.add_space(16.0);
+        checkbox(
             ui,
-            "Auch meinen Tresor und die Einstellungen löschen",
-            Some("Standard: Tresor bleibt erhalten und wird bei einer neuen Installation wieder geöffnet"),
             &mut self.remove_data,
+            "Auch meinen Tresor und die Einstellungen löschen",
+            Some("Ohne Häkchen bleibt der Tresor erhalten und wird bei einer neuen Installation wieder geöffnet."),
         );
         if self.remove_data {
-            ui.add_space(8.0);
+            ui.add_space(10.0);
             error_card(ui, "Alle gespeicherten Passwörter werden unwiderruflich gelöscht. Das lässt sich nicht rückgängig machen.");
         }
     }
@@ -437,103 +481,124 @@ impl Wizard {
     fn uninstall_done(&mut self, ui: &mut egui::Ui) {
         match &self.outcome {
             Some(Ok(())) => {
-                ui.label(theme::heading("Entfernt", 28.0));
                 let text = if self.remove_data {
                     "Aegis, dein Tresor und die Einstellungen wurden entfernt."
                 } else {
                     "Aegis wurde entfernt. Dein Tresor liegt weiterhin unter %APPDATA%\\Aegis."
                 };
-                ui.label(RichText::new(text).size(15.0).color(theme::MUTED));
+                page_header(ui, "Entfernt", Some(text));
             }
             Some(Err(problem)) => {
-                ui.label(theme::heading("Deinstallation fehlgeschlagen", 28.0));
+                page_header(ui, "Deinstallation fehlgeschlagen", None);
                 error_card(ui, problem);
             }
             None => {}
         }
     }
 
-    /// Untere Leiste: links „Abbrechen“, rechts „Zurück“ und die Hauptaktion.
+    /// Untere Leiste wie bei Windows-Installern: rechts „Zurück“, Hauptaktion und mit etwas
+    /// Abstand „Abbrechen“. Alle Knöpfe gleich hoch und mindestens gleich breit.
     fn footer(&mut self, ui: &mut egui::Ui, rect: Rect) {
         ui.painter().hline(rect.x_range(), rect.top(), Stroke::new(1.0, theme::BORDER));
         let inner = rect.shrink2(egui::vec2(24.0, 0.0));
-        let mut bar = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
+        let mut bar = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::right_to_left(Align::Center)));
+        bar.spacing_mut().item_spacing.x = 8.0;
         let ctx = bar.ctx().clone();
-        let busy = self.busy();
-        let finished = matches!(self.page, Page::Done | Page::UninstallDone);
-        if !busy && !finished && bar.add(theme::link_button("Abbrechen", theme::MUTED, 14.0)).clicked() {
-            ctx.send_viewport_cmd(ViewportCommand::Close);
-        }
+        let ui = &mut bar;
+        let size = egui::vec2(104.0, 36.0);
+        let primary = |text: &str| theme::accent_button(text).min_size(size);
+        let secondary = |text: &str| theme::secondary_button(text).min_size(size);
 
-        bar.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let payload_ok = self.payload.is_ok() && self.places.is_ok();
-            let failed = matches!(self.outcome, Some(Err(_)));
-            match self.page {
-                Page::Welcome => {
-                    if payload_ok {
-                        if ui.add(theme::accent_button("Weiter")).clicked() {
-                            self.page = Page::License;
-                        }
-                    } else if ui.add(theme::secondary_button("Schließen")).clicked() {
-                        ctx.send_viewport_cmd(ViewportCommand::Close);
-                    }
-                }
-                Page::License => {
-                    if ui.add_enabled(self.accepted, theme::accent_button("Weiter")).clicked() {
-                        self.page = Page::Options;
-                    }
-                    if ui.add(theme::secondary_button("Zurück")).clicked() {
-                        self.page = Page::Welcome;
-                    }
-                }
-                Page::Options => {
-                    let label = if self.existing.is_some() { "Aktualisieren" } else { "Installieren" };
-                    let ready = !self.dir_text.trim().is_empty();
-                    if ui.add_enabled(ready, theme::accent_button(label)).clicked() {
-                        self.start_install(&ctx);
-                    }
-                    if ui.add(theme::secondary_button("Zurück")).clicked() {
+        let payload_ok = self.payload.is_ok() && self.places.is_ok();
+        let failed = matches!(self.outcome, Some(Err(_)));
+        // Von rechts nach links: zuerst „Abbrechen“, dann Abstand, dann Hauptaktion, dann „Zurück“.
+        let cancel = |ui: &mut egui::Ui, ctx: &egui::Context| {
+            if ui.add(secondary("Abbrechen")).clicked() {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            ui.add_space(8.0);
+        };
+        match self.page {
+            Page::Welcome => {
+                if payload_ok {
+                    cancel(ui, &ctx);
+                    if ui.add(primary("Weiter")).clicked() {
                         self.page = Page::License;
                     }
-                }
-                Page::Progress | Page::UninstallProgress => {}
-                Page::Done => {
-                    let label = if failed { "Schließen" } else { "Fertigstellen" };
-                    if ui.add(theme::accent_button(label)).clicked() {
-                        self.finish(&ctx);
-                    }
-                    if failed && ui.add(theme::secondary_button("Zurück")).clicked() {
-                        self.outcome = None;
-                        self.page = Page::Options;
-                    }
-                }
-                Page::UninstallConfirm => {
-                    let (label, fill) = if self.remove_data {
-                        ("Alles löschen", theme::DANGER)
-                    } else {
-                        ("Deinstallieren", theme::ACCENT)
-                    };
-                    let button = egui::Button::new(theme::medium(label, 14.0).color(theme::ACCENT_TEXT))
-                        .fill(fill)
-                        .stroke(Stroke::NONE)
-                        .min_size(egui::vec2(0.0, 36.0));
-                    if ui.add_enabled(self.places.is_ok(), button).clicked() {
-                        self.start_uninstall(&ctx);
-                    }
-                }
-                Page::UninstallDone => {
-                    if ui.add(theme::accent_button("Schließen")).clicked() {
-                        self.finish(&ctx);
-                    }
-                    // Typisch: Aegis lief noch. Nach dem Schließen von Aegis direkt noch einmal.
-                    if failed && ui.add(theme::secondary_button("Erneut versuchen")).clicked() {
-                        self.outcome = None;
-                        self.page = Page::UninstallConfirm;
-                    }
+                } else if ui.add(primary("Schließen")).clicked() {
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
             }
-        });
+            Page::License => {
+                cancel(ui, &ctx);
+                if ui.add_enabled(self.accepted, primary("Weiter")).clicked() {
+                    self.page = Page::Options;
+                }
+                if ui.add(secondary("Zurück")).clicked() {
+                    self.page = Page::Welcome;
+                }
+            }
+            Page::Options => {
+                cancel(ui, &ctx);
+                let label = if self.existing.is_some() { "Aktualisieren" } else { "Installieren" };
+                if ui.add_enabled(!self.dir_text.trim().is_empty(), primary(label)).clicked() {
+                    self.start_install(&ctx);
+                }
+                if ui.add(secondary("Zurück")).clicked() {
+                    self.page = Page::License;
+                }
+            }
+            Page::Progress | Page::UninstallProgress => {
+                // Während der Arbeit nichts anklickbar; ein ausgegrauter Knopf hält die Leiste ruhig.
+                ui.add_enabled(false, secondary("Abbrechen"));
+            }
+            Page::Done if failed => {
+                if ui.add(secondary("Schließen")).clicked() {
+                    self.finish(&ctx);
+                }
+                ui.add_space(8.0);
+                if ui.add(primary("Zurück")).clicked() {
+                    self.outcome = None;
+                    self.page = Page::Options;
+                }
+            }
+            Page::Done => {
+                if ui.add(primary("Fertigstellen")).clicked() {
+                    self.finish(&ctx);
+                }
+            }
+            Page::UninstallConfirm => {
+                cancel(ui, &ctx);
+                let (label, fill) = if self.remove_data {
+                    ("Alles löschen", theme::DANGER)
+                } else {
+                    ("Deinstallieren", theme::ACCENT)
+                };
+                let button = egui::Button::new(theme::medium(label, 14.0).color(theme::ACCENT_TEXT))
+                    .fill(fill)
+                    .stroke(Stroke::NONE)
+                    .min_size(size);
+                if ui.add_enabled(self.places.is_ok(), button).clicked() {
+                    self.start_uninstall(&ctx);
+                }
+            }
+            Page::UninstallDone if failed => {
+                if ui.add(secondary("Schließen")).clicked() {
+                    self.finish(&ctx);
+                }
+                ui.add_space(8.0);
+                // Typisch: Aegis lief noch. Nach dem Schließen von Aegis direkt noch einmal.
+                if ui.add(primary("Erneut versuchen")).clicked() {
+                    self.outcome = None;
+                    self.page = Page::UninstallConfirm;
+                }
+            }
+            Page::UninstallDone => {
+                if ui.add(primary("Schließen")).clicked() {
+                    self.finish(&ctx);
+                }
+            }
+        }
     }
 }
 
@@ -653,34 +718,87 @@ fn error_card(ui: &mut egui::Ui, text: &str) {
         });
 }
 
-/// Zeile mit Text links und Schalter rechts, wie in den Einstellungen der App.
-fn switch_row(ui: &mut egui::Ui, label: &str, hint: Option<&str>, value: &mut bool) {
-    let height = if hint.is_some() { 64.0 } else { 48.0 };
-    ui.horizontal(|ui| {
-        ui.set_min_height(height);
-        ui.vertical(|ui| {
-            // Platz für den Schalter rechts freihalten; längere Hinweise brechen um.
-            ui.set_max_width(ui.available_width() - 56.0);
-            ui.spacing_mut().item_spacing.y = 4.0;
-            let text_height = if hint.is_some() { 40.0 } else { 20.0 };
-            ui.add_space((height - text_height) / 2.0);
-            ui.label(RichText::new(label).size(15.0));
-            if let Some(hint) = hint {
-                ui.label(theme::muted(hint, 12.5));
-            }
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(36.0, 20.0), Sense::click());
-            if response.clicked() {
-                *value = !*value;
-            }
-            let (fill, knob, x) = if *value {
-                (theme::ACCENT, theme::ACCENT_TEXT, rect.right() - 10.0)
+/// Überschrift jeder Seite, darunter optional ein erklärender Satz; danach immer derselbe Abstand.
+fn page_header(ui: &mut egui::Ui, title: &str, subtitle: Option<&str>) {
+    ui.label(theme::heading(title, 28.0));
+    if let Some(subtitle) = subtitle {
+        ui.add_space(2.0);
+        ui.label(RichText::new(subtitle).size(14.5).color(theme::MUTED));
+    }
+    ui.add_space(14.0);
+}
+
+/// Kontrollkästchen wie in Windows-Installern: 18 px Kästchen, Text direkt daneben, die ganze
+/// Zeile ist anklickbar. Optionaler Hinweis darunter, eingerückt unter den Text.
+fn checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str, hint: Option<&str>) {
+    let response = ui
+        .horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            let (rect, mut response) = ui.allocate_exact_size(egui::vec2(18.0, 22.0), Sense::click());
+            let text = ui
+                .vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.set_max_width(ui.available_width());
+                    let mut r = ui.add(egui::Label::new(RichText::new(label).size(14.5)).sense(Sense::click()));
+                    if let Some(hint) = hint {
+                        r = r.union(ui.add(egui::Label::new(theme::muted(hint, 12.5)).sense(Sense::click())));
+                    }
+                    r
+                })
+                .inner;
+            response = response.union(text);
+            let box_rect = Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0));
+            let hovered = response.hovered();
+            let painter = ui.painter();
+            if *value {
+                painter.rect_filled(box_rect, 4.0, theme::ACCENT);
+                check_mark(painter, box_rect.center(), 4.5, theme::ACCENT_TEXT);
             } else {
-                (theme::BORDER, theme::MUTED, rect.left() + 10.0)
-            };
-            ui.painter().rect_filled(rect, 10.0, fill);
-            ui.painter().circle_filled(egui::pos2(x, rect.center().y), 8.0, knob);
-        });
-    });
+                painter.rect_filled(box_rect, 4.0, theme::SURFACE);
+                painter.rect_stroke(box_rect, 4.0, Stroke::new(1.0, if hovered { theme::MUTED } else { theme::BORDER }));
+            }
+            response
+        })
+        .inner;
+    if response.clicked() {
+        *value = !*value;
+    }
+    ui.add_space(6.0);
+}
+
+/// Fügt hart umbrochene Absätze (wie in LICENSE) zu fließendem Text zusammen, damit die Karte
+/// selbst umbrechen kann. Der zentrierte Titelblock am Anfang bleibt zeilenweise.
+fn reflow(text: &str) -> Vec<String> {
+    text.replace("\r\n", "\n")
+        .split("\n\n")
+        .map(|block| block.trim_matches('\n'))
+        .filter(|block| !block.trim().is_empty())
+        .map(|block| {
+            let centered = block.lines().next().is_some_and(|l| l.len() - l.trim_start().len() >= 10);
+            let lines = block.lines().map(str::trim).filter(|l| !l.is_empty());
+            if centered {
+                lines.collect::<Vec<_>>().join("\n")
+            } else {
+                lines.collect::<Vec<_>>().join(" ")
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reflow_joins_paragraph_lines_and_keeps_title_block() {
+        let text = "            Apache License\n            Version 2.0\n\n   1. Definitions.\n\n   \"License\" shall mean\n   the terms.\n";
+        assert_eq!(reflow(text), vec!["Apache License\nVersion 2.0", "1. Definitions.", "\"License\" shall mean the terms."]);
+    }
+
+    #[test]
+    fn license_reflows_into_paragraphs() {
+        let paragraphs = reflow(LICENSE);
+        assert!(paragraphs.len() > 20);
+        assert!(paragraphs.iter().all(|p| !p.contains("\n\n")));
+    }
 }
