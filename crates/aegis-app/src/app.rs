@@ -21,9 +21,12 @@ const AUTO_LOCK_AFTER: Duration = Duration::from_secs(5 * 60);
 const CLIPBOARD_CLEAR_AFTER: Duration = Duration::from_secs(30);
 const STATUS_VISIBLE_FOR: Duration = Duration::from_secs(4);
 const TITLE_BAR_HEIGHT: f32 = 40.0;
-const BANNER_HEIGHT: f32 = 36.0;
-/// Wie oft die Statusdatei des Updaters nach dem Start gelesen wird.
-const UPDATE_POLL_EVERY: Duration = Duration::from_secs(2);
+/// Wie oft die Statusdatei des Updaters während einer Prüfung gelesen wird.
+const UPDATE_POLL_EVERY: Duration = Duration::from_millis(500);
+/// So lange bleibt der Startbildschirm mindestens stehen, damit er nicht nur aufblitzt.
+const SPLASH_MIN: Duration = Duration::from_millis(900);
+/// Spätestens dann geht es zum Entsperren; die Prüfung läuft im Hintergrund weiter.
+const SPLASH_MAX: Duration = Duration::from_secs(8);
 /// So lange wird höchstens auf das Ergebnis der Update-Prüfung gewartet.
 const UPDATE_POLL_FOR: Duration = Duration::from_secs(2 * 60);
 const SIDEBAR_OPEN_WIDTH: f32 = 220.0;
@@ -109,6 +112,38 @@ enum BannerAction {
     Later,
     /// Installationsfehler gelesen und geschlossen.
     DismissInstallFailure,
+    /// Startbildschirm verlassen, ohne etwas am Update zu ändern.
+    Continue,
+}
+
+/// Startbildschirm beim Öffnen der App, solange die Update-Prüfung läuft.
+struct Splash {
+    shown_at: Instant,
+}
+
+/// Wie es auf dem Startbildschirm weitergeht.
+#[derive(Debug, PartialEq)]
+enum SplashStep {
+    /// Prüfung läuft noch (oder Mindestzeit nicht um): weiter warten.
+    Wait,
+    /// Update gefunden: auf dem Startbildschirm anbieten.
+    Offer,
+    /// Kein Update, Fehler oder Zeit abgelaufen: weiter zum Entsperren.
+    Leave,
+}
+
+/// Entscheidet anhand der verstrichenen Zeit, ob die Prüfung noch läuft, und ihres Ergebnisses.
+fn splash_step(elapsed: Duration, checking: bool, status: Option<&UpdateStatus>) -> SplashStep {
+    let found = matches!(status, Some(UpdateStatus::Available { .. }));
+    if found && !checking {
+        SplashStep::Offer
+    } else if elapsed >= SPLASH_MAX {
+        SplashStep::Leave
+    } else if checking || elapsed < SPLASH_MIN {
+        SplashStep::Wait
+    } else {
+        SplashStep::Leave
+    }
 }
 
 pub struct AegisApp {
@@ -141,6 +176,10 @@ pub struct AegisApp {
     sidebar_open: bool,
     /// Mini-Schild für die Titelleiste, wird beim ersten Frame hochgeladen.
     mark: Option<egui::TextureHandle>,
+    /// Großes Schild für den Startbildschirm.
+    logo: Option<egui::TextureHandle>,
+    /// Startbildschirm mit Update-Prüfung; nur nach dem Öffnen der App, nie nach dem Sperren.
+    splash: Option<Splash>,
     search: String,
     focus_search: bool,
     editor: Option<Editor>,
@@ -200,6 +239,8 @@ impl Default for AegisApp {
             nav: Nav::Entries,
             sidebar_open: false, // Standard: eingeklappt, nur Symbole
             mark: None,
+            logo: None,
+            splash: None,
             search: String::new(),
             focus_search: false,
             editor: None,
@@ -240,11 +281,89 @@ impl AegisApp {
         // Genau einmal und vor der Startprüfung lesen: Diese überschreibt update.json gleich.
         let last = aegis_update::status_path().and_then(|path| aegis_update::read_status(&path));
         app.install_failure = updates::install_failure(last.as_ref(), aegis_update::now());
-        if app.persisted.check_updates_on_start {
-            // Ein Fehler beim Start der Prüfung ist hier kein Grund zu stören; „Jetzt suchen“ zeigt ihn.
-            let _ = app.start_update_check(false);
+        // Ein Fehler beim Start der Prüfung ist hier kein Grund zu stören; „Jetzt suchen“ zeigt ihn.
+        // Nur wenn die Prüfung wirklich läuft, gibt es den Startbildschirm.
+        if app.persisted.check_updates_on_start && app.start_update_check(false).is_ok() {
+            app.splash = Some(Splash { shown_at: Instant::now() });
         }
         app
+    }
+
+    /// Schaltet den Startbildschirm weiter, sobald die Prüfung fertig ist (oder zu lange dauert).
+    fn advance_splash(&mut self, ctx: &egui::Context, now: Instant) {
+        let Some(splash) = &self.splash else { return };
+        let elapsed = now.duration_since(splash.shown_at);
+        match splash_step(elapsed, self.update_poll.is_some(), self.update_status.as_ref()) {
+            SplashStep::Leave => self.splash = None,
+            SplashStep::Offer => {}
+            SplashStep::Wait => ctx.request_repaint_after(Duration::from_millis(100)),
+        }
+    }
+
+    /// Startbildschirm (Entwurf 00): Schild, Name, Version und Stand der Update-Prüfung.
+    /// Ist ein Update da, wird es hier angeboten; sonst geht es von allein zum Entsperren.
+    fn splash_view(&mut self, ui: &mut egui::Ui) -> Option<BannerAction> {
+        let logo = self
+            .logo
+            .get_or_insert_with(|| ui.ctx().load_texture("aegis-logo", splash_logo_image(), egui::TextureOptions::LINEAR))
+            .id();
+        let offer = match &self.update_status {
+            Some(UpdateStatus::Available { version, security, .. }) if self.update_poll.is_none() => {
+                Some((version.to_string(), *security))
+            }
+            _ => None,
+        };
+
+        let height = if offer.is_some() { 420.0 } else { 300.0 };
+        let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, height));
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Center)));
+        ui.spacing_mut().item_spacing.y = 8.0;
+
+        ui.add(egui::Image::new((logo, egui::vec2(96.0, 96.0))));
+        ui.add_space(8.0);
+        ui.label(theme::heading("Aegis", 34.0));
+        ui.label(theme::muted(app_version(), 13.0).monospace());
+        ui.add_space(20.0);
+
+        let mut action = None;
+        match offer {
+            None => {
+                ui.horizontal(|ui| {
+                    // Spinner und Text zusammen mittig: Breite vorher bekannt machen.
+                    let text_width = 140.0;
+                    ui.add_space((ui.available_width() - text_width - 22.0) / 2.0);
+                    ui.add(egui::Spinner::new().size(14.0).color(theme::MUTED));
+                    ui.label(theme::muted("Suche nach Updates…", 13.0));
+                });
+                ui.add_space(16.0);
+                if ui.add(theme::link_button("Überspringen", theme::MUTED, 13.0)).clicked() {
+                    action = Some(BannerAction::Continue);
+                }
+            }
+            Some((version, security)) => {
+                let (title, color) = if security {
+                    (format!("Sicherheitsupdate v{version}"), theme::DANGER)
+                } else {
+                    (format!("Update auf v{version} verfügbar"), theme::TEXT)
+                };
+                ui.label(theme::medium(title, 17.0).color(color));
+                let text = if security {
+                    "Diese Version schließt eine Sicherheitslücke. Bitte jetzt aktualisieren."
+                } else {
+                    "Aegis wird kurz geschlossen, aktualisiert und danach neu gestartet."
+                };
+                ui.label(RichText::new(text).size(14.0).color(theme::MUTED));
+                ui.add_space(12.0);
+                if unlock_button(&mut ui, "Jetzt aktualisieren", false).clicked() {
+                    action = Some(BannerAction::Install);
+                }
+                ui.add_space(6.0);
+                if ui.add(theme::link_button("Später", theme::MUTED, 13.0)).clicked() {
+                    action = Some(BannerAction::Later);
+                }
+            }
+        }
+        action
     }
 
     /// Startet `--check` und wartet danach auf ein frisches Ergebnis in `update.json`.
@@ -350,6 +469,7 @@ impl eframe::App for AegisApp {
         }
 
         self.poll_update_status(ctx, now);
+        self.advance_splash(ctx, now);
         self.poll_unlock_tasks(ctx);
 
         // Ein Fenster ohne Windows-Rahmen: eigener Rand mit Radius 12 und eigene Titelleiste.
@@ -367,33 +487,36 @@ impl eframe::App for AegisApp {
             let unlocked = self.session.is_some();
             // Offener Tresor ohne PIN (neu oder aus älterer Version): erst die PIN festlegen.
             let needs_pin = self.session.as_ref().is_some_and(|s| s.vault().pin.is_none());
+            // Meldungen des Sperrbildschirms stehen dort beim Formular, nicht in der Titelleiste.
             let status = if unlocked { self.status.as_str() } else { "" };
             // Der Seitenleisten-Knopf erscheint nur dort, wo es eine Seitenleiste gibt.
             let toggle = (unlocked && !needs_pin && self.editor.is_none()).then_some(self.sidebar_open);
-            if title_bar(ui, title_rect, mark, status, self.status_error, toggle) {
+            let (toggled, left_end) = title_bar(ui, title_rect, mark, toggle);
+            if toggled {
                 self.sidebar_open = !self.sidebar_open;
             }
 
-            // Hinweisleiste direkt unter der Titelleiste; der Inhalt rückt entsprechend nach unten.
-            let banner = updates::select_banner(
-                self.install_failure.as_deref(),
-                self.update_status.as_ref(),
-                self.update_dismissed,
+            // Update-Hinweis und Meldungen rechts in der Titelleiste, links neben den Fensterknöpfen.
+            // Auf dem Startbildschirm zeigt dieser selbst den Stand der Prüfung.
+            let banner = updates::select_banner(self.install_failure.as_deref(), self.update_status.as_ref(), false);
+            let badge = if self.splash.is_some() {
+                UpdateBadge::None
+            } else {
+                update_badge(&banner, self.update_poll.is_some(), self.update_status.as_ref(), self.update_dismissed)
+            };
+            let notices = Rect::from_min_max(
+                egui::pos2(left_end + 16.0, title_rect.top()),
+                egui::pos2(title_rect.right() - WINDOW_BUTTONS_WIDTH - 10.0, title_rect.bottom()),
             );
-            let mut content_top = title_rect.bottom();
-            let mut banner_action = None;
-            if banner != Banner::Hidden {
-                let banner_rect = Rect::from_min_size(
-                    egui::pos2(app_rect.left(), content_top),
-                    egui::vec2(app_rect.width(), BANNER_HEIGHT),
-                );
-                banner_action = banner_bar(ui, banner_rect, &banner);
-                content_top += BANNER_HEIGHT;
-            }
+            let detail = updates::banner_text(&banner);
+            let mut banner_action =
+                title_notices(ui, notices, &badge, detail.as_deref(), status, self.status_error);
 
-            let content = Rect::from_min_max(egui::pos2(app_rect.left(), content_top), app_rect.max);
+            let content = Rect::from_min_max(egui::pos2(app_rect.left(), title_rect.bottom()), app_rect.max);
             let mut content_ui = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
-            if needs_pin {
+            if self.splash.is_some() && !unlocked {
+                banner_action = banner_action.or(self.splash_view(&mut content_ui));
+            } else if needs_pin {
                 self.pin_setup_view(&mut content_ui);
             } else if unlocked {
                 self.main_view(&mut content_ui);
@@ -405,7 +528,11 @@ impl eframe::App for AegisApp {
 
             match banner_action {
                 Some(BannerAction::Install) => self.install_update(ctx),
-                Some(BannerAction::Later) => self.update_dismissed = true,
+                Some(BannerAction::Later) => {
+                    self.update_dismissed = true;
+                    self.splash = None;
+                }
+                Some(BannerAction::Continue) => self.splash = None,
                 Some(BannerAction::DismissInstallFailure) => self.install_failure = None,
                 None => {}
             }
@@ -1530,18 +1657,13 @@ fn unlock_button(ui: &mut egui::Ui, label: &str, busy: bool) -> egui::Response {
 
 // ---- Fenster-Titelleiste ---------------------------------------------------
 
-/// Titelleiste wie im Entwurf: Logo und „Aegis“ links, Minimieren und Schließen rechts.
-/// Ein Statushinweis (z. B. „Gespeichert“) steht links neben den Fensterknöpfen.
-/// `sidebar_toggle: Some(offen)` zeigt rechts neben „Aegis“ den Seitenleisten-Knopf.
-/// Gibt `true` zurück, wenn er geklickt wurde.
-fn title_bar(
-    ui: &mut egui::Ui,
-    rect: Rect,
-    mark: egui::TextureId,
-    status: &str,
-    status_error: bool,
-    sidebar_toggle: Option<bool>,
-) -> bool {
+/// Breite der beiden Fensterknöpfe (Minimieren, Schließen) rechts in der Titelleiste.
+const WINDOW_BUTTONS_WIDTH: f32 = 2.0 * 46.0;
+
+/// Titelleiste wie im Entwurf: Logo, „Aegis“ und Version links, Minimieren und Schließen rechts.
+/// `sidebar_toggle: Some(offen)` zeigt rechts neben der Version den Seitenleisten-Knopf.
+/// Gibt zurück, ob er geklickt wurde, und wo links der freie Bereich beginnt.
+fn title_bar(ui: &mut egui::Ui, rect: Rect, mark: egui::TextureId, sidebar_toggle: Option<bool>) -> (bool, f32) {
     let drag = ui.interact(rect, egui::Id::new("title_bar"), Sense::click_and_drag());
     if drag.drag_started_by(egui::PointerButton::Primary) {
         ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
@@ -1564,11 +1686,21 @@ fn title_bar(
         FontId::proportional(12.0),
         theme::MUTED,
     );
+    // Version gedämpft in Monospace, damit sie sich vom Namen absetzt.
+    let version = painter.text(
+        egui::pos2(name.right() + 6.0, rect.center().y + 0.5),
+        Align2::LEFT_CENTER,
+        app_version(),
+        FontId::monospace(11.0),
+        theme::MUTED.gamma_multiply(0.6),
+    );
+    let mut left_end = version.right();
 
     let mut toggled = false;
     if let Some(open) = sidebar_toggle {
         // 28 × 28, rahmenlos wie die Navigation; Hover-Fläche wie bei Minimieren.
-        let spot = Rect::from_center_size(egui::pos2(name.right() + 12.0 + 14.0, rect.center().y), egui::vec2(28.0, 28.0));
+        let spot = Rect::from_center_size(egui::pos2(version.right() + 12.0 + 14.0, rect.center().y), egui::vec2(28.0, 28.0));
+        left_end = spot.right();
         let label = if open { "Seitenleiste einklappen" } else { "Seitenleiste ausklappen" };
         let response = ui.interact(spot, egui::Id::new("sidebar_toggle"), Sense::click()).on_hover_text(label);
         let painter = ui.painter();
@@ -1581,18 +1713,6 @@ fn title_bar(
     }
 
     let painter = ui.painter();
-
-    if !status.is_empty() {
-        let color = if status_error { theme::DANGER } else { theme::MUTED };
-        painter.text(
-            egui::pos2(min_rect.left() - 12.0, rect.center().y),
-            Align2::RIGHT_CENTER,
-            status,
-            FontId::proportional(12.0),
-            color,
-        );
-    }
-
     if minimize.hovered() {
         painter.rect_filled(min_rect, 0.0, theme::SURFACE_HI);
     }
@@ -1613,51 +1733,134 @@ fn title_bar(
     if close.clicked() {
         ui.ctx().send_viewport_cmd(ViewportCommand::Close);
     }
-    toggled
+    (toggled, left_end)
 }
 
-/// Hinweisleiste (36 px) unter der Titelleiste. Gibt zurück, welcher Knopf gedrückt wurde.
-fn banner_bar(ui: &mut egui::Ui, rect: Rect, banner: &Banner) -> Option<BannerAction> {
-    let text = updates::banner_text(banner)?;
-    let danger = matches!(banner, Banner::Security { .. } | Banner::Rejected { .. } | Banner::InstallFailed { .. });
-    let (fill, color) = match banner {
-        _ if danger => (theme::DANGER.gamma_multiply(0.14), theme::DANGER),
-        Banner::Stale { .. } => (theme::SURFACE, theme::MUTED),
-        _ => (theme::SURFACE_HI, theme::TEXT),
-    };
-    ui.painter().rect_filled(rect, Rounding::ZERO, fill);
-    ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, theme::BORDER));
+/// Version dieses Builds, z. B. „v0.3.2“.
+fn app_version() -> String {
+    format!("v{}", env!("CARGO_PKG_VERSION"))
+}
 
+/// Was rechts in der Titelleiste über Updates steht.
+#[derive(Debug, PartialEq)]
+enum UpdateBadge {
+    None,
+    Checking,
+    UpToDate,
+    Update { version: String, dismissed: bool },
+    Security { version: String },
+    Stale,
+    Rejected,
+    InstallFailed,
+}
+
+/// Leitet den Hinweis aus Hinweisleisten-Zustand, laufender Prüfung und letztem Ergebnis ab.
+/// Eine laufende Prüfung verdeckt nur „Aktuell“ und „nichts“, nie ein gefundenes Update.
+fn update_badge(banner: &Banner, checking: bool, status: Option<&UpdateStatus>, dismissed: bool) -> UpdateBadge {
+    match banner {
+        Banner::InstallFailed { .. } => UpdateBadge::InstallFailed,
+        Banner::Security { version } => UpdateBadge::Security { version: version.clone() },
+        Banner::Update { version } => UpdateBadge::Update { version: version.clone(), dismissed },
+        Banner::Rejected { .. } => UpdateBadge::Rejected,
+        Banner::Stale { .. } => UpdateBadge::Stale,
+        Banner::Hidden if checking => UpdateBadge::Checking,
+        Banner::Hidden => match status {
+            Some(UpdateStatus::None { .. }) => UpdateBadge::UpToDate,
+            _ => UpdateBadge::None,
+        },
+    }
+}
+
+/// Rechter Teil der Titelleiste (zwischen Logo/Version und den Fensterknöpfen): ganz rechts der
+/// Update-Hinweis, links daneben die aktuelle Meldung (z. B. „Gespeichert“).
+/// `detail` ist der ausführliche Text für den Tooltip.
+fn title_notices(
+    ui: &mut egui::Ui,
+    area: Rect,
+    badge: &UpdateBadge,
+    detail: Option<&str>,
+    status: &str,
+    status_error: bool,
+) -> Option<BannerAction> {
     let mut action = None;
-    let inner = rect.shrink2(egui::vec2(16.0, 0.0));
-    let mut bar = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
-    bar.add(egui::Label::new(RichText::new(text).size(14.0).color(color)).truncate());
-    bar.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        // Von rechts nach links: der Hauptknopf steht ganz rechts.
-        let small = egui::vec2(0.0, 26.0);
-        match banner {
-            Banner::Security { .. } => {
-                if ui.add(theme::accent_button("Jetzt aktualisieren").min_size(small)).clicked() {
-                    action = Some(BannerAction::Install);
-                }
-            }
-            Banner::Update { .. } => {
-                if ui.add(theme::accent_button("Aktualisieren").min_size(small)).clicked() {
-                    action = Some(BannerAction::Install);
-                }
-                if ui.add(theme::secondary_button("Später").min_size(small)).clicked() {
-                    action = Some(BannerAction::Later);
-                }
-            }
-            Banner::InstallFailed { .. } => {
-                if ui.add(theme::secondary_button("Schließen").min_size(small)).clicked() {
-                    action = Some(BannerAction::DismissInstallFailure);
-                }
-            }
-            Banner::Hidden | Banner::Stale { .. } | Banner::Rejected { .. } => {}
+    let mut ui = ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::right_to_left(Align::Center)));
+    ui.spacing_mut().item_spacing.x = 8.0;
+    let small = |text: &str, color| RichText::new(text).size(12.0).color(color);
+    let with_detail = |r: egui::Response| match detail {
+        Some(d) => r.on_hover_text(d),
+        None => r,
+    };
+    // Kleine Pille in der Titelleiste, 24 px hoch.
+    let pill = |text: &str, fill, color| {
+        egui::Button::new(theme::medium(text, 12.0).color(color))
+            .fill(fill)
+            .stroke(Stroke::NONE)
+            .rounding(Rounding::same(12.0))
+            .min_size(egui::vec2(0.0, 24.0))
+    };
+
+    match badge {
+        UpdateBadge::None => {}
+        UpdateBadge::Checking => {
+            ui.label(small("Suche nach Updates…", theme::MUTED));
+            ui.add(egui::Spinner::new().size(12.0).color(theme::MUTED));
         }
-    });
+        UpdateBadge::UpToDate => {
+            ui.label(small("Aktuell", theme::MUTED)).on_hover_text("Keine neuere Version verfügbar");
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 3.0, theme::ACCENT);
+        }
+        UpdateBadge::Update { version, dismissed: false } => {
+            let clicked = with_detail(ui.add(pill(&format!("Update auf v{version}"), theme::ACCENT, theme::ACCENT_TEXT)))
+                .clicked();
+            if clicked {
+                action = Some(BannerAction::Install);
+            }
+            if ui.add(theme::link_button("Später", theme::MUTED, 12.0)).clicked() {
+                action = Some(BannerAction::Later);
+            }
+        }
+        UpdateBadge::Update { version, dismissed: true } => {
+            let link = theme::link_button(format!("v{version} verfügbar"), theme::ACCENT, 12.0);
+            if with_detail(ui.add(link)).on_hover_text("Klicken zum Aktualisieren").clicked() {
+                action = Some(BannerAction::Install);
+            }
+        }
+        UpdateBadge::Security { version } => {
+            let button = pill(&format!("Sicherheitsupdate v{version}"), theme::DANGER, theme::ACCENT_TEXT);
+            if with_detail(ui.add(button)).clicked() {
+                action = Some(BannerAction::Install);
+            }
+        }
+        UpdateBadge::Stale => {
+            with_detail(ui.label(small("Update-Status nicht bestätigt", theme::MUTED)));
+        }
+        UpdateBadge::Rejected => {
+            with_detail(ui.label(small("Update nicht verifiziert", theme::DANGER)));
+        }
+        UpdateBadge::InstallFailed => {
+            if ui.add(theme::link_button("×", theme::MUTED, 14.0)).on_hover_text("Schließen").clicked() {
+                action = Some(BannerAction::DismissInstallFailure);
+            }
+            with_detail(ui.label(small("Update fehlgeschlagen", theme::DANGER)));
+        }
+    }
+
+    if !status.is_empty() {
+        if *badge != UpdateBadge::None {
+            ui.label(small("·", theme::BORDER));
+        }
+        let color = if status_error { theme::DANGER } else { theme::MUTED };
+        ui.add(egui::Label::new(small(status, color)).truncate());
+    }
     action
+}
+
+/// Großes Schild für den Startbildschirm, aus `assets/icon/aegis-256.png`.
+fn splash_logo_image() -> egui::ColorImage {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/aegis-256.png"))
+        .expect("eingebettetes App-Icon ist ein gültiges PNG");
+    egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba)
 }
 
 /// Mini-Schild aus `assets/icon/aegis-mark-32.png` (erzeugt aus `aegis-mark.svg`).
@@ -2217,6 +2420,53 @@ mod tests {
             assert!(app.current_pin.is_empty() && app.new_pin.is_empty() && app.current_master.is_empty());
             assert!(!app.show_pin_form);
         }
+    }
+
+    fn available(security: bool) -> UpdateStatus {
+        UpdateStatus::Available { checked_at: 1, version: "0.9.0".parse().unwrap(), security }
+    }
+
+    #[test]
+    fn splash_waits_offers_or_leaves() {
+        let ms = Duration::from_millis;
+        let none = UpdateStatus::None { checked_at: 1 };
+        // Prüfung läuft: warten, bis höchstens SPLASH_MAX.
+        assert_eq!(splash_step(ms(100), true, None), SplashStep::Wait);
+        assert_eq!(splash_step(SPLASH_MAX, true, None), SplashStep::Leave);
+        // Schnelles Ergebnis „kein Update“: erst nach der Mindestzeit weiter.
+        assert_eq!(splash_step(ms(100), false, Some(&none)), SplashStep::Wait);
+        assert_eq!(splash_step(SPLASH_MIN, false, Some(&none)), SplashStep::Leave);
+        // Update gefunden: anbieten, auch nach SPLASH_MAX (der Nutzer entscheidet).
+        assert_eq!(splash_step(ms(100), false, Some(&available(false))), SplashStep::Offer);
+        assert_eq!(splash_step(SPLASH_MAX * 2, false, Some(&available(true))), SplashStep::Offer);
+        // Altes Ergebnis während einer neuen Prüfung zählt noch nicht.
+        assert_eq!(splash_step(ms(100), true, Some(&available(false))), SplashStep::Wait);
+    }
+
+    #[test]
+    fn update_badge_states() {
+        let none = UpdateStatus::None { checked_at: 1 };
+        let update = Banner::Update { version: "0.9.0".into() };
+        assert_eq!(update_badge(&Banner::Hidden, false, None, false), UpdateBadge::None);
+        assert_eq!(update_badge(&Banner::Hidden, true, None, false), UpdateBadge::Checking);
+        assert_eq!(update_badge(&Banner::Hidden, false, Some(&none), false), UpdateBadge::UpToDate);
+        assert_eq!(update_badge(&Banner::Hidden, true, Some(&none), false), UpdateBadge::Checking);
+        // Ein gefundenes Update bleibt sichtbar, auch während erneut geprüft wird.
+        assert_eq!(
+            update_badge(&update, true, None, false),
+            UpdateBadge::Update { version: "0.9.0".into(), dismissed: false }
+        );
+        assert_eq!(
+            update_badge(&update, false, None, true),
+            UpdateBadge::Update { version: "0.9.0".into(), dismissed: true }
+        );
+        let failed = Banner::InstallFailed { message: "x".into() };
+        assert_eq!(update_badge(&failed, true, None, false), UpdateBadge::InstallFailed);
+    }
+
+    #[test]
+    fn version_label_matches_cargo() {
+        assert_eq!(app_version(), format!("v{}", env!("CARGO_PKG_VERSION")));
     }
 
     #[test]
