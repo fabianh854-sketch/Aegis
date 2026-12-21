@@ -51,13 +51,13 @@ Releases werden **lokal gebaut und signiert**, nicht in GitHub Actions. `.github
 
 ## Download prüfen
 
-Öffentlicher Schlüssel (minisign, Key-ID `61B77B041B1F5258`), gilt ab v0.3.1:
+Öffentlicher Schlüssel (minisign, Key-ID `61B77B041B1F5258`), gilt ab v0.3.2:
 
 ```
 RWRYUh8bBHu3Yf4urLMnCQHUtXhixoE04+ywzqGR977xc3XHk8Gj91cG
 ```
 
-Releases bis v0.2.1 sind mit dem alten Schlüssel signiert (Key-ID `C4FE01C4EC24E778`, `RWR45yTsxAH+xHgzb35rEMu0rj9MgdWjFK9okZwflgA5TPikEYDPXK8M`). Dessen privater Teil ging verloren; deshalb erkennt eine installierte v0.2.1 oder älter v0.3.1 nicht als gültiges Update. v0.3.1 einmal von Hand herunterladen und installieren, danach laufen Updates wieder automatisch.
+Releases bis v0.2.1 sind mit dem alten Schlüssel signiert (Key-ID `C4FE01C4EC24E778`, `RWR45yTsxAH+xHgzb35rEMu0rj9MgdWjFK9okZwflgA5TPikEYDPXK8M`). Dessen privater Teil ging verloren; deshalb erkennt eine installierte v0.2.1 oder älter v0.3.2 nicht als gültiges Update. v0.3.2 einmal von Hand herunterladen und installieren, danach laufen Updates wieder automatisch.
 
 Diesen Schlüssel nur aus dem README im Repository nehmen, nicht von der Release-Seite, damit eine Manipulation dort nicht reicht. So prüfst du einen Download von Hand:
 
