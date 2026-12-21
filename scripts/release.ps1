@@ -14,7 +14,8 @@
       4. cargo deny, Tests, Release-Build, Cargo.lock unverändert.
       5. Übernommenes min_secure anzeigen und bestätigen lassen (j/n), dann Manifest bauen und signieren
          (das Werkzeug fragt das Schlüsselpasswort selbst ab; dieses Skript sieht es nie).
-      6. Zip + .sha256 bauen, Release mit allen Dateien auf GitHub veröffentlichen.
+      6. Zip + .sha256 und Installer (aegis-vX.Y.Z-setup.exe, mit den signierten Dateien) + .sha256 bauen,
+         Release mit allen Dateien auf GitHub veröffentlichen.
 
     Gebaut wird in einem frischen Ordner unter $env:TEMP; ins Repository wird nie geschrieben.
 
@@ -346,7 +347,27 @@ try {
     $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     "$zipHash  $zipName.zip" | Out-File -Encoding ascii -LiteralPath "$zip.sha256"
 
-    $uploadList = @($zip, "$zip.sha256") + @($ReleaseFiles | ForEach-Object { Join-Path $upload $_ })
+    # ---------------------------------------------------------------- 6b. Installer
+    # Der Installer bettet genau die signierten Dateien aus dem Upload-Ordner ein (aegis.exe, aegis-updater.exe,
+    # Manifest, Signatur) und prüft Signatur und Prüfsummen vor jeder Installation selbst noch einmal.
+    Write-Host ''
+    Write-Host '== Installer ==' -ForegroundColor Cyan
+    $env:AEGIS_PAYLOAD_DIR = $upload
+    $env:RUSTFLAGS = '-C target-feature=+crt-static'
+    try {
+        Invoke-Native cargo @('build', '--release', '--locked', '-p', 'aegis-setup')
+    }
+    finally {
+        Remove-Item Env:AEGIS_PAYLOAD_DIR -ErrorAction SilentlyContinue
+        $env:RUSTFLAGS = $OldRustFlags
+    }
+    $setupName = "aegis-$Tag-setup.exe"
+    $setup = Join-Path $upload $setupName
+    Copy-Item -LiteralPath (Join-Path $TargetDir 'release\aegis-setup.exe') -Destination $setup
+    $setupHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$setupHash  $setupName" | Out-File -Encoding ascii -LiteralPath "$setup.sha256"
+
+    $uploadList = @($setup, "$setup.sha256", $zip, "$zip.sha256") + @($ReleaseFiles | ForEach-Object { Join-Path $upload $_ })
 
     # ---------------------------------------------------------------- 7. Veröffentlichen
     Write-Host ''

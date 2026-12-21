@@ -10,10 +10,23 @@ Aegis selbst arbeitet vollständig offline; nur der getrennte Updater (`aegis-up
 - `crates/aegis-update`: Prüfung signierter Update-Manifeste (Signatur, Ablauf, Versionen, Prüfsummen).
 - `crates/aegis-updater`: Der einzige Teil mit Netzwerkzugriff (`aegis-updater.exe`), nur über `curl.exe` von Windows.
 - `crates/aegis-sign`: Signierwerkzeug des Maintainers. Wird nicht ausgeliefert.
+- `crates/aegis-setup`: Installer (`aegis-vX.Y.Z-setup.exe`). Enthält die signierten Programmdateien des Releases und prüft sie vor dem Installieren; installiert pro Benutzer, ohne Adminrechte.
 - `scripts/`: Skripte für Schlüssel, Release und Manifest-Erneuerung (PowerShell 7).
 - `deny.toml`: Prüft Lizenzen, Sicherheitslücken und verbotene Netzwerk-Crates.
 
-## Starten
+## Installieren
+
+`aegis-vX.Y.Z-setup.exe` von der Release-Seite starten und dem Assistenten folgen:
+
+- Installiert nach `%LOCALAPPDATA%\Programs\Aegis`, nur für dein Benutzerkonto und **ohne Administratorrechte**. So kann der Updater später ohne UAC-Abfrage aktualisieren.
+- Legt eine Verknüpfung im Startmenü an (Desktop optional) und einen Eintrag unter **Einstellungen → Apps** mit Version und Größe.
+- Prüft vor dem Kopieren Signatur und Prüfsummen der eingebetteten Programmdateien wie der Updater; ein veränderter Installer bricht ab.
+- Erkennt eine vorhandene Installation und aktualisiert sie im selben Ordner. Tresor, PIN und Einstellungen bleiben erhalten.
+- **Deinstallieren** über Einstellungen → Apps → Aegis. Der Tresor (`%APPDATA%\Aegis`) bleibt erhalten, außer du wählst ausdrücklich „Auch meinen Tresor und die Einstellungen löschen“.
+
+Der Installer ist nicht mit einem Code-Signing-Zertifikat signiert; Windows SmartScreen kann deshalb beim ersten Start warnen („Weitere Informationen“ → „Trotzdem ausführen“). Echtheit prüfen: siehe „Download prüfen“.
+
+## Entwickeln
 
 ```powershell
 cargo test --workspace
@@ -57,7 +70,7 @@ Releases werden **lokal gebaut und signiert**, nicht in GitHub Actions. `.github
 RWRYUh8bBHu3Yf4urLMnCQHUtXhixoE04+ywzqGR977xc3XHk8Gj91cG
 ```
 
-Releases bis v0.2.1 sind mit dem alten Schlüssel signiert (Key-ID `C4FE01C4EC24E778`, `RWR45yTsxAH+xHgzb35rEMu0rj9MgdWjFK9okZwflgA5TPikEYDPXK8M`). Dessen privater Teil ging verloren; deshalb erkennt eine installierte v0.2.1 oder älter v0.3.2 nicht als gültiges Update. v0.3.2 einmal von Hand herunterladen und installieren, danach laufen Updates wieder automatisch.
+Releases bis v0.2.1 sind mit dem alten Schlüssel signiert (Key-ID `C4FE01C4EC24E778`, `RWR45yTsxAH+xHgzb35rEMu0rj9MgdWjFK9okZwflgA5TPikEYDPXK8M`). Dessen privater Teil ging verloren; deshalb erkennt eine installierte v0.2.1 oder älter v0.3.2 nicht als gültiges Update. v0.3.2 oder neuer einmal von Hand herunterladen und installieren, danach laufen Updates wieder automatisch. Ab v0.3.3 vertraut Aegis nur noch dem neuen Schlüssel.
 
 Diesen Schlüssel nur aus dem README im Repository nehmen, nicht von der Release-Seite, damit eine Manipulation dort nicht reicht. So prüfst du einen Download von Hand:
 

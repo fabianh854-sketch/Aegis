@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/aegis-core", "crates/aegis-app", "crates/aegis-update", "crates/aegis-sign", "crates/aegis-updater"]
+members = ["crates/aegis-core", "crates/aegis-app", "crates/aegis-update", "crates/aegis-sign", "crates/aegis-updater", "crates/aegis-setup"]
 
 [workspace.package]
 edition = "2021"
-version = "0.3.2"
+version = "0.3.3"
 license = "Apache-2.0"

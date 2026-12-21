@@ -149,18 +149,22 @@ function Get-DownloadNotes {
         [switch]$Security
     )
     $zip = "aegis-$Tag-windows-x64.zip"
+    $setup = "aegis-$Tag-setup.exe"
     $securityLine = if ($Security) {
         "> **Sicherheitsupdate:** Bitte zeitnah aktualisieren.`n`n"
     } else { '' }
     return @"
 $securityLine## Download
 
-**Zum Installieren brauchst du nur eine Datei: ``$zip``**
-Entpacken und ``aegis.exe`` starten. ``aegis.exe`` und ``aegis-updater.exe`` müssen im selben Ordner bleiben.
+**Zum Installieren brauchst du nur eine Datei: ``$setup``**
+Starten und dem Assistenten folgen – ohne Administratorrechte, mit Startmenü-Eintrag und Deinstallation unter „Apps“.
+Windows SmartScreen kann beim ersten Start warnen („Unbekannter Herausgeber“): „Weitere Informationen“ → „Trotzdem ausführen“.
 
 | Datei | Wofür |
 |---|---|
-| ``$zip`` | **Die App** – enthält ``aegis.exe``, ``aegis-updater.exe``, README und Lizenzen |
+| ``$setup`` | **Der Installer** – installiert oder aktualisiert Aegis, prüft vorher die Signatur der Programmdateien |
+| ``$zip`` | Ohne Installation: entpacken und ``aegis.exe`` starten (``aegis-updater.exe`` im selben Ordner lassen) |
+| ``$setup.sha256`` | Prüfsumme des Installers |
 | ``aegis.exe``, ``aegis-updater.exe`` | Lädt der eingebaute Updater automatisch – nicht von Hand nötig |
 | ``aegis-manifest.json``, ``aegis-manifest.json.minisig`` | Signiertes Manifest für den Updater – nicht von Hand nötig |
 | ``$zip.sha256`` | Prüfsumme der Zip |
