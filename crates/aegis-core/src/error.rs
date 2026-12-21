@@ -31,4 +31,7 @@ pub enum AegisError {
 
     #[error("Aktuelles Passwort ist falsch")]
     WrongPassword,
+
+    #[error("Falsche PIN")]
+    WrongPin,
 }

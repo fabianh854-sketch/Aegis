@@ -21,6 +21,10 @@ const MAX_P_COST: u32 = 16;
 #[derive(Debug, Default, Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct Vault {
     pub entries: Vec<Entry>,
+    /// 6-stellige PIN zum Entsperren nach dem Sperren. Liegt nur verschlüsselt im Tresor.
+    /// Fehlt in Dateien älterer Versionen; dann wird sie nach dem Entsperren festgelegt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]

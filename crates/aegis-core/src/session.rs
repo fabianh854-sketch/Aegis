@@ -39,13 +39,30 @@ impl Session {
 
     /// Öffnet einen Tresor. Die Parameter im Kopf werden vor der Ableitung geprüft.
     pub fn open(path: &Path, master: &[u8]) -> Result<Session, AegisError> {
+        Self::load(path, |header| crypto::derive_key(master, &header.salt, &header.params))
+    }
+
+    /// Öffnet den Tresor mit einem bereits bekannten Schlüssel (PIN-Entsperren).
+    pub(crate) fn open_with_key(path: &Path, key: Zeroizing<[u8; KEY_LEN]>) -> Result<Session, AegisError> {
+        Self::load(path, move |_| Ok(key))
+    }
+
+    fn load(
+        path: &Path,
+        key_for: impl FnOnce(&Header) -> Result<Zeroizing<[u8; KEY_LEN]>, AegisError>,
+    ) -> Result<Session, AegisError> {
         let data = fs::read(path)?;
         let header = Header::parse(&data)?;
-        let key = crypto::derive_key(master, &header.salt, &header.params)?;
+        let key = key_for(&header)?;
         let plaintext =
             Zeroizing::new(crypto::open(&key, &header.nonce, &data[..HEADER_LEN], &data[HEADER_LEN..])?);
         let vault = serde_json::from_slice(&plaintext)?;
         Ok(Session { path: path.to_path_buf(), header, key, vault })
+    }
+
+    /// Kopie von Pfad und Schlüssel, um im Hintergrund eine [`PinLock`](crate::PinLock) zu bauen.
+    pub fn pin_key(&self) -> crate::PinKey {
+        crate::PinKey::new(self.path.clone(), self.key.clone())
     }
 
     pub fn vault(&self) -> &Vault {
@@ -146,7 +163,8 @@ mod tests {
     }
 
     fn with_entry(title: &str) -> Vault {
-        Vault { entries: vec![entry(title)] }
+        // `Vault` hat ein Drop (ZeroizeOnDrop), daher kein `..Default::default()`.
+        Vault { entries: vec![entry(title)], pin: None }
     }
 
     #[test]
