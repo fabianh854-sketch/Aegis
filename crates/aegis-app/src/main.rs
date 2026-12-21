@@ -1,8 +1,10 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod attempts;
 mod clipboard;
 mod generator;
+mod pin_rules;
 mod settings;
 mod task;
 mod theme;

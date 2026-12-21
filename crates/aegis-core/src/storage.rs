@@ -77,6 +77,63 @@ pub(crate) fn create_new(path: &Path, data: &[u8]) -> Result<(), AegisError> {
     Ok(())
 }
 
+/// Macht den Tresor unbrauchbar und löscht ihn: Datei, Backup und liegen gebliebene Temp-Dateien.
+/// Versucht immer alle Dateien und meldet danach den ersten Fehler. Kopien an anderen Orten bleiben,
+/// und auf SSDs kann der Datenträger überschriebene Blöcke noch eine Weile behalten.
+pub fn destroy_vault(path: &Path) -> Result<(), AegisError> {
+    let mut targets = vec![path.to_path_buf(), backup_path(path)];
+    let mut result = Ok(());
+    match temp_files(path) {
+        Ok(files) => targets.extend(files),
+        Err(e) => result = Err(e.into()),
+    }
+    for file in targets {
+        result = result.and(destroy_file(&file));
+    }
+    result
+}
+
+/// `vault.aegis.<hex>.tmp` neben `path`: Reste, falls das Speichern einmal abgebrochen wurde.
+fn temp_files(path: &Path) -> io::Result<Vec<PathBuf>> {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return Ok(Vec::new()) };
+    let prefix = format!("{}.", name.to_string_lossy());
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(&prefix) && name.ends_with(".tmp") {
+            found.push(entry.path());
+        }
+    }
+    Ok(found)
+}
+
+/// Überschreibt die Datei mit Zufallswerten und löscht sie. Fehlt sie, ist nichts zu tun.
+fn destroy_file(path: &Path) -> Result<(), AegisError> {
+    let overwritten = overwrite(path);
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        // Gelöscht zählt auch dann, wenn das Überschreiben vorher nicht ging.
+        Ok(()) => Ok(()),
+        // Nicht löschbar, aber überschrieben: Der Inhalt ist trotzdem weg, die Datei bleibt aber liegen.
+        Err(e) => overwritten.and(Err(e.into())),
+    }
+}
+
+fn overwrite(path: &Path) -> Result<(), AegisError> {
+    let mut file = OpenOptions::new().write(true).open(path)?;
+    let mut left = file.metadata()?.len();
+    while left > 0 {
+        let block: [u8; 4096] = crypto::random_bytes()?;
+        let n = left.min(block.len() as u64);
+        file.write_all(&block[..n as usize])?;
+        left -= n;
+    }
+    file.sync_all()?;
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -135,5 +192,41 @@ pub(crate) mod tests {
         let path = temp_dir("createfresh").join("vault.aegis");
         create_new(&path, b"neu").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"neu");
+    }
+
+    #[test]
+    fn destroy_removes_vault_backup_and_temp_files_only() {
+        let dir = temp_dir("destroy");
+        let path = dir.join("vault.aegis");
+        for name in ["vault.aegis", "vault.aegis.bak", "vault.aegis.0011223344556677.tmp", "settings.json", "vault.aegis.txt"] {
+            std::fs::write(dir.join(name), b"inhalt").unwrap();
+        }
+        destroy_vault(&path).unwrap();
+        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["settings.json", "vault.aegis.txt"]);
+    }
+
+    /// Ein zweiter Name für dieselbe Datei zeigt, was vor dem Löschen hineingeschrieben wurde.
+    #[test]
+    fn destroy_overwrites_before_deleting() {
+        let dir = temp_dir("overwrite");
+        let path = dir.join("vault.aegis");
+        std::fs::write(&path, [7u8; 5000]).unwrap();
+        std::fs::hard_link(&path, dir.join("zweiter-name")).unwrap();
+        destroy_vault(&path).unwrap();
+        let rest = std::fs::read(dir.join("zweiter-name")).unwrap();
+        assert_eq!(rest.len(), 5000);
+        assert!(!rest.windows(8).any(|w| w == [7u8; 8]), "alter Inhalt ist noch da");
+    }
+
+    #[test]
+    fn destroy_reports_what_could_not_be_deleted() {
+        let dir = temp_dir("destroy_fail");
+        let path = dir.join("vault.aegis");
+        std::fs::write(&path, b"inhalt").unwrap();
+        std::fs::create_dir(backup_path(&path)).unwrap(); // lässt sich nicht als Datei löschen
+        assert!(destroy_vault(&path).is_err());
+        assert!(!path.exists(), "der Rest wird trotzdem gelöscht");
     }
 }
