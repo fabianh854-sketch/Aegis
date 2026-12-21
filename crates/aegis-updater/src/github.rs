@@ -50,8 +50,10 @@ struct ApiAsset {
 /// Liest die Antwort von `/releases`. Entwürfe, Vorabversionen und Tags, die keine
 /// Version sind, fallen weg; Dateien nur mit URL von der festen Release-Herkunft.
 pub fn parse_releases(json: &[u8]) -> Result<Vec<ReleaseRef>, UpdateError> {
+    // Den Fehlertext von serde_json nicht übernehmen: Er zitiert Werte aus der unsignierten Liste,
+    // und die Meldung erscheint in der Oberfläche.
     let releases: Vec<ApiRelease> = serde_json::from_slice(json)
-        .map_err(|e| UpdateError::BadFormat(format!("Release-Liste: {e}")))?;
+        .map_err(|_| UpdateError::BadFormat("Release-Liste von GitHub nicht lesbar".into()))?;
     Ok(releases
         .into_iter()
         .filter(|r| !r.draft && !r.prerelease)
@@ -94,8 +96,9 @@ fn load_manifest(
 
 /// Prüfung samt der zugehörigen Releases (für die Installation).
 ///
-/// Geprüft werden nur Releases über `installed` (die anderen kann [`decide`] weder anbieten
-/// noch ablehnen), absteigend nach Tag-Version, höchstens [`MAX_CANDIDATES`].
+/// Geprüft werden Releases über `installed`, absteigend nach Tag-Version, höchstens
+/// [`MAX_CANDIDATES`]. Gibt es keine, wird das höchste übrige Release geprüft: Sein Manifest muss
+/// bestätigen, dass es nichts Neueres gibt.
 pub fn check_releases(
     fetch: &dyn Fetch,
     installed: Version,
@@ -103,12 +106,10 @@ pub fn check_releases(
     now: u64,
 ) -> Result<(Decision, Vec<ReleaseRef>), UpdateError> {
     let json = fetch.get(RELEASES_URL)?;
-    let mut releases: Vec<ReleaseRef> = parse_releases(&json)?
-        .into_iter()
-        .filter(|r| r.tag > installed)
-        .collect();
+    let mut releases = parse_releases(&json)?;
     releases.sort_by_key(|r| std::cmp::Reverse(r.tag));
-    releases.truncate(MAX_CANDIDATES);
+    let newer = releases.iter().filter(|r| r.tag > installed).count();
+    releases.truncate(newer.clamp(1, MAX_CANDIDATES));
 
     let mut candidates = Vec::with_capacity(releases.len());
     for release in &releases {
@@ -228,8 +229,68 @@ mod tests {
             check(&fetch, v("0.2.0"), &[&key.public()], NOW),
             Ok(Decision::UpToDate)
         );
-        // Ohne vertrauenswürdige Schlüssel gibt es nichts zu prüfen, was nicht neuer ist.
-        assert_eq!(check(&fetch, v("0.2.0"), &[], NOW), Ok(Decision::UpToDate));
+        // Ohne vertrauenswürdigen Schlüssel ist „nichts Neues“ nicht bestätigt.
+        assert_eq!(
+            check(&fetch, v("0.2.0"), &[], NOW),
+            Ok(Decision::Unconfirmed)
+        );
+    }
+
+    #[test]
+    fn check_detects_hidden_release_once_installed_manifest_expires() {
+        // v0.3.0 ist erschienen, wurde aber aus der unsignierten Liste entfernt.
+        let key = Key::new();
+        let mut fetch = FakeFetch::default();
+        let entries = vec![publish(&mut fetch, &key, "v0.2.0")];
+        set_releases(&mut fetch, entries);
+        let expired_at = test_manifest("0.2.0").expires_at;
+        assert_eq!(
+            check(&fetch, v("0.2.0"), &[&key.public()], expired_at + 1),
+            Ok(Decision::Stale {
+                version: v("0.2.0"),
+                expired_at
+            })
+        );
+    }
+
+    #[test]
+    fn check_unconfirmed_when_nothing_is_signed() {
+        let key = Key::new();
+        let mut fetch = FakeFetch::default();
+        for entries in [vec![], vec![release_entry("v0.2.0", false, false, &[])]] {
+            set_releases(&mut fetch, entries);
+            assert_eq!(
+                check(&fetch, v("0.2.0"), &[&key.public()], NOW),
+                Ok(Decision::Unconfirmed)
+            );
+        }
+    }
+
+    #[test]
+    fn check_without_newer_release_fetches_only_the_highest_manifest() {
+        let key = Key::new();
+        let mut fetch = FakeFetch::default();
+        let entries = ["v0.1.0", "v0.3.0", "v0.2.0"]
+            .map(|tag| publish(&mut fetch, &key, tag))
+            .to_vec();
+        set_releases(&mut fetch, entries);
+        let counting = CountingFetch::new(&fetch);
+        assert_eq!(
+            check(&counting, v("0.3.0"), &[&key.public()], NOW),
+            Ok(Decision::UpToDate)
+        );
+        let manifests = counting.requested(MANIFEST_ASSET);
+        assert_eq!(manifests.len(), 1, "{manifests:?}");
+        assert!(manifests[0].contains("v0.3.0"));
+    }
+
+    #[test]
+    fn parse_error_does_not_quote_the_unsigned_list() {
+        // serde_json zitiert unbekannte Werte; der Text landet sonst in der Oberfläche.
+        let json = r#"[{"tag_name":"v1.0.0","draft":"Ruf 0900-1234 an","prerelease":false}]"#;
+        let text = parse_releases(json.as_bytes()).unwrap_err().to_string();
+        assert!(!text.contains("0900"), "{text}");
+        assert!(text.contains("Release-Liste"), "{text}");
     }
 
     #[test]

@@ -15,6 +15,8 @@ pub enum Banner {
     Update { version: String },
     Security { version: String },
     Stale { since: u64 },
+    /// Kein gültiges Manifest gefunden: Ob es ein Update gibt, ist offen.
+    Unconfirmed,
     /// `clock`: abgelehnt, weil das Manifest „noch nicht gültig“ ist (Systemuhr geht nach).
     Rejected { version: String, clock: bool },
     /// Fehler bei der letzten Installation (aus `update.json` beim Start).
@@ -51,7 +53,10 @@ pub fn check_notice(status: &UpdateStatus) -> Option<(String, bool)> {
     match status {
         UpdateStatus::None { .. } => Some(("Kein Update verfügbar".to_string(), false)),
         UpdateStatus::Error { message, .. } => Some((format!("Update-Prüfung fehlgeschlagen: {message}"), true)),
-        UpdateStatus::Available { .. } | UpdateStatus::Stale { .. } | UpdateStatus::Rejected { .. } => None,
+        UpdateStatus::Available { .. }
+        | UpdateStatus::Stale { .. }
+        | UpdateStatus::Rejected { .. }
+        | UpdateStatus::Unconfirmed { .. } => None,
     }
 }
 
@@ -70,6 +75,7 @@ pub fn banner_for(status: Option<&UpdateStatus>, dismissed: bool) -> Banner {
             version: version.to_string(),
             clock: reason == aegis_update::REASON_CLOCK,
         },
+        Some(UpdateStatus::Unconfirmed { .. }) => Banner::Unconfirmed,
         Some(UpdateStatus::None { .. } | UpdateStatus::Error { .. }) | None => Banner::Hidden,
     }
 }
@@ -81,6 +87,9 @@ pub fn banner_text(banner: &Banner) -> Option<String> {
         Banner::Security { version } => Some(format!("Sicherheitsupdate v{version} verfügbar")),
         Banner::Update { version } => Some(format!("Neue Version v{version} verfügbar")),
         Banner::Stale { since } => Some(format!("Update-Status nicht bestätigt – seit {}", format_date(*since))),
+        Banner::Unconfirmed => {
+            Some("Update-Status nicht bestätigt – kein gültiges, signiertes Manifest gefunden".to_string())
+        }
         Banner::Rejected { version, clock: false } => {
             Some(format!("Update v{version} konnte nicht verifiziert werden – nicht installiert"))
         }
@@ -204,6 +213,15 @@ mod tests {
         let s = UpdateStatus::Stale { checked_at: 5, version: v("0.1.1"), expired_at: 1_700_000_000 };
         assert_eq!(banner_for(Some(&s), false), Banner::Stale { since: 1_700_000_000 });
         assert_eq!(banner_for(Some(&s), true), Banner::Stale { since: 1_700_000_000 });
+    }
+
+    #[test]
+    fn unconfirmed_status_is_shown_and_never_reads_as_up_to_date() {
+        let s = UpdateStatus::Unconfirmed { checked_at: 5 };
+        assert_eq!(banner_for(Some(&s), false), Banner::Unconfirmed);
+        assert_eq!(banner_for(Some(&s), true), Banner::Unconfirmed);
+        assert_eq!(check_notice(&s), None, "die Hinweisleiste zeigt es");
+        assert!(banner_text(&Banner::Unconfirmed).unwrap().starts_with("Update-Status nicht bestätigt"));
     }
 
     #[test]

@@ -128,12 +128,14 @@ pub fn verify(json: &[u8], sig: &str, keys: &[&str], now: u64) -> Result<Manifes
 /// Ergebnis der Auswahl unter allen veröffentlichten Releases.
 #[derive(Debug, PartialEq)]
 pub enum Decision {
+    /// Kein neueres Release, bestätigt durch ein gültiges, nicht abgelaufenes Manifest.
     UpToDate,
     Available {
         manifest: Manifest,
         security: bool,
     },
-    /// Neueres Release, dessen Manifest abgelaufen ist.
+    /// Das höchste signierte Manifest ist abgelaufen. Ob es Neueres gibt, ist damit offen,
+    /// auch wenn `version` schon installiert ist.
     Stale {
         version: Version,
         expired_at: u64,
@@ -143,6 +145,8 @@ pub enum Decision {
         version: Version,
         reason: String,
     },
+    /// Kein neueres Release sichtbar, aber auch kein gültiges Manifest, das das bestätigt.
+    Unconfirmed,
 }
 
 /// `candidates`: (Tag-Version, Ergebnis von [`verify`] ohne Ablaufprüfung oder Fehler).
@@ -190,9 +194,17 @@ pub fn decide(
                 }
             }
         }
-        _ => match rejected {
-            Some((version, reason)) => Decision::Rejected { version, reason },
-            None => Decision::UpToDate,
+        best => match (rejected, best) {
+            (Some((version, reason)), _) => Decision::Rejected { version, reason },
+            // Die Release-Liste ist nicht signiert. „Nichts Neues“ gilt deshalb nur mit einem
+            // frischen Manifest: Es wird nur für das höchste Release erneuert und läuft ab, wenn
+            // jemand ein neueres versteckt.
+            (None, Some(m)) if now <= m.expires_at => Decision::UpToDate,
+            (None, Some(m)) => Decision::Stale {
+                version: m.version,
+                expired_at: m.expires_at,
+            },
+            (None, None) => Decision::Unconfirmed,
         },
     }
 }
@@ -568,7 +580,7 @@ mod tests {
             (v("0.1.0"), Err(UpdateError::BadSignature)),
             (v("0.0.9"), Err(UpdateError::BadSignature)),
         ];
-        assert_eq!(decide(v("0.1.0"), cands, NOW), Decision::UpToDate);
+        assert_eq!(decide(v("0.1.0"), cands, NOW), Decision::Unconfirmed);
     }
 
     #[test]
@@ -577,7 +589,35 @@ mod tests {
             decide(v("0.2.0"), vec![ok("0.2.0"), ok("0.1.0")], NOW),
             Decision::UpToDate
         );
-        assert_eq!(decide(v("0.2.0"), vec![], NOW), Decision::UpToDate);
+        // Eigener Build über dem neuesten Release: dessen frisches Manifest genügt.
+        assert_eq!(
+            decide(v("0.3.0"), vec![ok("0.2.0")], NOW),
+            Decision::UpToDate
+        );
+    }
+
+    #[test]
+    fn decide_up_to_date_needs_a_valid_manifest() {
+        // Die Release-Liste selbst ist nicht signiert: „nichts Neues“ allein beweist nichts.
+        assert_eq!(decide(v("0.2.0"), vec![], NOW), Decision::Unconfirmed);
+        let bad = (v("0.2.0"), Err(UpdateError::BadSignature));
+        assert_eq!(decide(v("0.2.0"), vec![bad], NOW), Decision::Unconfirmed);
+    }
+
+    #[test]
+    fn decide_stale_when_installed_release_is_expired() {
+        // Sonst ließe sich ein neueres Release beliebig lange verstecken.
+        let m = manifest("0.2.0");
+        let expired_at = m.expires_at;
+        let cands = || vec![(v("0.2.0"), Ok(m.clone()))];
+        assert_eq!(decide(v("0.2.0"), cands(), expired_at), Decision::UpToDate);
+        assert_eq!(
+            decide(v("0.2.0"), cands(), expired_at + 1),
+            Decision::Stale {
+                version: v("0.2.0"),
+                expired_at
+            }
+        );
     }
 
     #[test]

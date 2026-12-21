@@ -46,7 +46,7 @@ Beim Start fragt Aegis (wenn eingeschaltet) im Hintergrund bei GitHub nach einer
 
 - **Aegis selbst hat kein Netzwerk.** `aegis.exe` enthält keinen Netzwerkcode. Nur das getrennte Programm `aegis-updater.exe` im selben Ordner redet mit GitHub (ausschließlich HTTPS über das in Windows enthaltene `curl.exe`) und lädt nur Release-Dateien von `fabianh854-sketch/Aegis`.
 - Jedes Release enthält ein **signiertes Manifest** (`aegis-manifest.json` und `aegis-manifest.json.minisig`). Der Updater übernimmt Version, Sicherheitsstatus und Prüfsummen ausschließlich aus einem Manifest, dessen Signatur zum fest eingebauten öffentlichen Schlüssel passt. Kein Download wird ausgeführt oder installiert, bevor Signatur und Prüfsummen stimmen.
-- Ältere Versionen werden nie installiert (kein Downgrade). Manifeste sind nur 7 Tage gültig; ein abgelaufenes wird nie installiert und Aegis zeigt dann „Update-Status nicht bestätigt“.
+- Ältere Versionen werden nie installiert (kein Downgrade). Manifeste sind nur 7 Tage gültig; ein abgelaufenes wird nie installiert und Aegis zeigt dann „Update-Status nicht bestätigt“. Das gilt auch, wenn die neueste Version schon installiert ist: „Aktuell“ erscheint nur mit einem gültigen, nicht abgelaufenen Manifest. So fällt spätestens nach 7 Tagen auf, wenn jemand ein neueres Release versteckt.
 - Ein **Sicherheitsupdate** wird rot angezeigt. Installiert wird erst nach deinem Klick auf „Aktualisieren“: Der Tresor wird gesperrt, `aegis.exe` und `aegis-updater.exe` werden zusammen ersetzt, Aegis startet neu. Bei einem Fehler bleiben die alten Dateien.
 - **Abschalten:** Einstellungen → „Beim Start nach Updates suchen“. Dann wird bei keinem Start nachgefragt. Fehlt `aegis-updater.exe`, tut Aegis nichts in dieser Richtung.
 
@@ -60,7 +60,7 @@ Releases werden **lokal gebaut und signiert**, nicht in GitHub Actions. `.github
 2. **Pro Release:** Version in `Cargo.toml` erhöhen, committen, Tag `vX.Y.Z` auf diesen Commit setzen und pushen, dann
    `pwsh scripts\release.ps1 -Version X.Y.Z` (bei einem Sicherheitsupdate zusätzlich `-Security`; beim allerersten Release mit Manifest einmalig `-FirstSignedRelease`, sonst bricht das Skript ab, wenn dem Vorgänger ein signiertes Manifest fehlt).
    Das Skript bricht ab bei schmutzigem Arbeitsbaum, falschem Tag, falscher Cargo-Version oder leerem `TRUSTED_KEYS`. Es zeigt alle Commits seit dem letzten Release und verlangt die Eingabe `geprüft`, führt `cargo deny check`, die Tests und den Release-Build aus, baut Manifest und Zip, fragt das Schlüsselpasswort (das Skript speichert es nie) und veröffentlicht das Release mit Zip, `.sha256`, `aegis.exe`, `aegis-updater.exe`, Manifest und Signatur.
-3. **Wöchentlich:** `pwsh scripts\refresh-manifest.ps1`. Manifeste laufen nach 7 Tagen ab; wird das vergessen, meldet der Updater „Update-Status nicht bestätigt“. Das Skript signiert das Manifest des Releases mit der höchsten Version mit neuem Gültigkeitszeitraum neu (Version, Prüfsummen und `min_secure` bleiben gleich; das Skript prüft das vor dem Hochladen).
+3. **Wöchentlich:** `pwsh scripts\refresh-manifest.ps1`. Manifeste laufen nach 7 Tagen ab; wird das vergessen, meldet Aegis bei allen Nutzern „Update-Status nicht bestätigt“, auch bei denen mit der neuesten Version. Das Skript signiert das Manifest des Releases mit der höchsten Version mit neuem Gültigkeitszeitraum neu (Version, Prüfsummen und `min_secure` bleiben gleich; das Skript prüft das vor dem Hochladen).
 
 ## Download prüfen
 

@@ -34,6 +34,10 @@ pub enum UpdateStatus {
         version: Version,
         reason: String,
     },
+    /// Kein gültiges Manifest gefunden: Ob es ein Update gibt, ist offen.
+    Unconfirmed {
+        checked_at: u64,
+    },
     Error {
         checked_at: u64,
         message: String,
@@ -51,6 +55,7 @@ impl UpdateStatus {
             | Self::Available { checked_at, .. }
             | Self::Stale { checked_at, .. }
             | Self::Rejected { checked_at, .. }
+            | Self::Unconfirmed { checked_at }
             | Self::Error { checked_at, .. } => *checked_at,
         }
     }
@@ -170,12 +175,14 @@ mod tests {
                 message: "Hash".into(),
                 during_install: true,
             },
+            UpdateStatus::Unconfirmed { checked_at: 7 },
         ];
         for (i, s) in all.iter().enumerate() {
             write_status(&path, s).unwrap();
             assert_eq!(read_status(&path).as_ref(), Some(s));
             assert_eq!(s.checked_at(), i as u64 + 1);
         }
+        write_status(&path, &all[5]).unwrap();
         let json = fs::read_to_string(&path).unwrap();
         assert!(json.contains("\"status\":\"error\""), "{json}");
         assert!(json.contains("\"during_install\":true"), "{json}");
