@@ -1,0 +1,17 @@
+[package]
+name = "aegis-setup"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+aegis-update = { path = "../aegis-update" }
+eframe = "0.29"
+# Der Installer ist nur für Windows gedacht (wie Aegis selbst).
+# Verknüpfungen (.lnk) im Startmenü und auf dem Desktop, ohne COM und ohne externe Befehle.
+mslnk = "0.1.8"
+# Eintrag unter „Apps“ (HKCU, ohne Administratorrechte).
+winreg = "0.56"
+
+[build-dependencies]
+embed-resource = "3.0"

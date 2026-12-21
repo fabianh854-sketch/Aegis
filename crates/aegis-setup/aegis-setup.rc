@@ -1,0 +1,4 @@
+// Windows-Ressourcen des Installers: dasselbe Icon wie aegis.exe und ein Manifest.
+1 ICON "../aegis-app/assets/icon/aegis.ico"
+// RT_MANIFEST (24): ohne „asInvoker“ würde Windows wegen „setup“ im Dateinamen Adminrechte verlangen.
+1 24 "aegis-setup.manifest"

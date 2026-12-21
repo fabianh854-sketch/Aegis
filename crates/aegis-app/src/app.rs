@@ -278,6 +278,7 @@ impl AegisApp {
             app.persisted = settings::load(&path);
         }
         app.updater = updates::updater_path();
+        updates::sync_registered_version();
         // Genau einmal und vor der Startprüfung lesen: Diese überschreibt update.json gleich.
         let last = aegis_update::status_path().and_then(|path| aegis_update::read_status(&path));
         app.install_failure = updates::install_failure(last.as_ref(), aegis_update::now());

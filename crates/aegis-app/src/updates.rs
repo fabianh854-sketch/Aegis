@@ -120,6 +120,28 @@ pub fn updater_path() -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+/// Eintrag des Installers unter „Apps“ (HKCU).
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Aegis";
+
+/// Hält die Version unter „Apps“ aktuell, nachdem der Updater `aegis.exe` ersetzt hat.
+/// Nur wenn Aegis aus dem dort eingetragenen Ordner läuft; ohne Installer gibt es keinen Eintrag.
+pub fn sync_registered_version() {
+    use winreg::{enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE}, RegKey};
+    let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(UNINSTALL_KEY, KEY_READ | KEY_SET_VALUE) else {
+        return;
+    };
+    let Ok(location) = key.get_value::<String, _>("InstallLocation") else { return };
+    let Some(running_dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) else {
+        return;
+    };
+    let same_dir = Path::new(&location).canonicalize().ok() == running_dir.canonicalize().ok();
+    let current = env!("CARGO_PKG_VERSION");
+    if same_dir && key.get_value::<String, _>("DisplayVersion").ok().as_deref() != Some(current) {
+        // Fehler hier sind egal: Es geht nur um die Anzeige unter „Apps“.
+        let _ = key.set_value("DisplayVersion", &current);
+    }
+}
+
 pub fn spawn_check(updater: &Path) -> std::io::Result<()> {
     spawn(updater, &["--check".to_string()])
 }
