@@ -3,6 +3,7 @@
 
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
@@ -113,6 +114,8 @@ pub enum MasterFailure {
 pub struct MasterAttempts {
     count: u32,
     wait_until: Option<Instant>,
+    /// Die Datei ließ sich nicht schreiben: Dann gilt der Stand im Speicher.
+    unsaved: bool,
 }
 
 impl MasterAttempts {
@@ -129,7 +132,7 @@ impl MasterAttempts {
         // Höchstens die Wartezeit der Stufe, auch wenn jemand die Uhr zurückgestellt hat.
         let left = Duration::from_secs(until.saturating_sub(unix_seconds(clock)));
         let wait = master_wait(count).unwrap_or_default().min(left);
-        Some(Self { count, wait_until: (!wait.is_zero()).then(|| now + wait) })
+        Some(Self { count, wait_until: (!wait.is_zero()).then(|| now + wait), unsaved: false })
     }
 
     pub fn count(&self) -> u32 {
@@ -141,9 +144,12 @@ impl MasterAttempts {
         time_left(self.wait_until, now)
     }
 
-    /// Übernimmt einen höheren Stand aus der Datei (z. B. von einem zweiten Aegis-Fenster).
+    /// Vor jedem Versuch aufrufen: Übernimmt den Stand aus der Datei, falls ein zweites Aegis-Fenster
+    /// inzwischen Fehlversuche gezählt oder entsperrt hat (dann fehlt die Datei).
     pub fn refresh(&mut self, vault: &Path, now: Instant, clock: SystemTime) {
-        if let Some(stored) = Self::read(vault, now, clock).filter(|stored| stored.count > self.count) {
+        let stored = Self::load(vault, now, clock);
+        // Gleicher Stand: die eigene Wartezeit behalten, sie hängt nicht an der verstellbaren Uhr.
+        if stored.count > self.count || (stored.count < self.count && !self.unsaved) {
             *self = stored;
         }
     }
@@ -188,9 +194,10 @@ impl MasterAttempts {
     }
 
     /// Lässt sich die Datei nicht schreiben, zählt die laufende App im Speicher weiter.
-    fn save(&self, vault: &Path, until: u64) {
+    fn save(&mut self, vault: &Path, until: u64) {
         let path = tries_path(vault);
-        let _ = if self.count == 0 { fs::remove_file(path) } else { fs::write(path, format!("{} {until}", self.count)) };
+        let result = if self.count == 0 { fs::remove_file(path) } else { fs::write(path, format!("{} {until}", self.count)) };
+        self.unsaved = result.is_err_and(|e| e.kind() != ErrorKind::NotFound);
     }
 }
 
@@ -436,17 +443,6 @@ mod tests {
         assert_eq!((loaded.count(), loaded.waiting(now)), (4, None));
     }
 
-    #[test]
-    fn deleting_the_file_does_not_reset_a_running_app() {
-        let vault = temp_vault("deleted");
-        let (now, clock) = (Instant::now(), SystemTime::now());
-        let mut a = MasterAttempts::load(&vault, now, clock);
-        a.begin(&vault, now, clock);
-        fs::remove_file(tries_path(&vault)).unwrap();
-        a.begin(&vault, now, clock);
-        assert_eq!(MasterAttempts::load(&vault, now, clock).count(), 2);
-    }
-
     /// Zwei Aegis-Fenster: Das zweite übernimmt Zähler und Wartezeit des ersten.
     #[test]
     fn refresh_adopts_attempts_of_another_window() {
@@ -458,6 +454,36 @@ mod tests {
         second.refresh(&vault, now, clock);
         assert_eq!(second.count(), 5);
         assert!(second.waiting(now).is_some());
+    }
+
+    /// Sonst könnte ein Fenster den Tresor löschen, obwohl im anderen gerade richtig entsperrt wurde.
+    #[test]
+    fn unlocking_in_another_window_resets_this_one_too() {
+        let vault = temp_vault("two-unlock");
+        let (now, clock) = (Instant::now(), SystemTime::now());
+        let mut first = MasterAttempts::load(&vault, now, clock);
+        let mut second = MasterAttempts::load(&vault, now, clock);
+        wrong_masters(&mut second, &vault, 4, now, clock);
+        first.refresh(&vault, now, clock);
+        first.clear(&vault);
+        second.refresh(&vault, now, clock);
+        second.begin(&vault, now, clock);
+        assert_eq!(second.failure(true), MasterFailure::Retry { left: 4, then: None });
+    }
+
+    #[test]
+    fn keeps_counting_in_memory_when_the_file_cannot_be_written() {
+        let vault = temp_vault("readonly");
+        fs::create_dir(tries_path(&vault)).unwrap(); // Ordner statt Datei: Schreiben scheitert
+        let (now, clock) = (Instant::now(), SystemTime::now());
+        let mut a = MasterAttempts::load(&vault, now, clock);
+        for n in 1..=5 {
+            a.refresh(&vault, now, clock);
+            a.begin(&vault, now, clock);
+            assert_eq!(a.count(), n);
+        }
+        a.refresh(&vault, now, clock);
+        assert_eq!(a.waiting(now), Some(MINUTE));
     }
 
     #[test]

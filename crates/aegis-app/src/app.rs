@@ -53,6 +53,9 @@ const UNLOCK_PIN_ID: &str = "unlock_pin";
 const CURRENT_PIN_ID: &str = "current_pin";
 const NEW_PIN_ID: &str = "new_pin";
 const NEW_PIN_CONFIRM_ID: &str = "new_pin_confirm";
+/// Folge des letzten Versuchs, wenn das Löschen eingeschaltet ist („noch 1 Versuch, dann …“).
+const VAULT_DELETED_NEXT: &str = "wird der Tresor gelöscht";
+
 /// Womit gerade entsperrt wird.
 #[derive(Clone, Copy, PartialEq)]
 enum UnlockKind {
@@ -193,6 +196,8 @@ pub struct AegisApp {
     settings: Settings,
     /// Dauerhafte Einstellungen (`settings.json`).
     persisted: settings::Persisted,
+    /// Ort von `settings.json`; `None`, wenn er nicht bestimmt werden kann.
+    settings_path: Option<PathBuf>,
     /// Warnung vor dem Einschalten von „Tresor löschen“ ist offen.
     confirm_delete_vault: bool,
     show_master_form: bool,
@@ -256,6 +261,7 @@ impl Default for AegisApp {
             gen_password,
             settings: Settings { auto_lock: true, clear_clipboard: true },
             persisted: settings::Persisted::default(),
+            settings_path: None,
             confirm_delete_vault: false,
             show_master_form: false,
             current_master: Zeroizing::default(),
@@ -278,9 +284,8 @@ impl AegisApp {
     /// Startet die App: lädt die Einstellungen und sucht bei Bedarf im Hintergrund nach Updates.
     pub fn new() -> Self {
         let mut app = Self::default();
-        if let Some(path) = settings::path() {
-            app.persisted = settings::load(&path);
-        }
+        app.settings_path = settings::path();
+        app.reload_persisted();
         app.load_master_attempts();
         app.updater = updates::updater_path();
         updates::sync_registered_version();
@@ -293,6 +298,13 @@ impl AegisApp {
             app.splash = Some(Splash { shown_at: Instant::now() });
         }
         app
+    }
+
+    /// Liest `settings.json` neu, z. B. weil ein zweites Aegis-Fenster etwas geändert hat.
+    fn reload_persisted(&mut self) {
+        if let Some(path) = &self.settings_path {
+            self.persisted = settings::load(path);
+        }
     }
 
     fn load_master_attempts(&mut self) {
@@ -612,7 +624,7 @@ impl AegisApp {
         self.editor = None;
         self.password.zeroize();
         self.confirm.zeroize();
-        self.search.clear();
+        self.search.zeroize();
         self.current_master.zeroize();
         self.new_master.zeroize();
         self.new_master_confirm.zeroize();
@@ -708,12 +720,24 @@ impl AegisApp {
             ui.add_space(4.0);
             let color = if self.status_error { theme::DANGER } else { theme::MUTED };
             ui.label(RichText::new(&self.status).size(13.0).color(color));
-        } else if self.master_attempts.count() > 0 && !busy && !first_start {
-            // Nach einem Neustart: Jemand hat es vorher schon versucht.
+        } else if let Some(text) = self.earlier_failures().filter(|_| !busy && !first_start) {
             ui.add_space(4.0);
-            let text = format!("{} seit dem letzten Entsperren", wrong_masters_text(self.master_attempts.count()));
             ui.label(RichText::new(text).size(13.0).color(theme::DANGER));
         }
+    }
+
+    /// Hinweis nach einem Neustart: Jemand hat es vorher schon mit falschen Master-Passwörtern versucht.
+    fn earlier_failures(&self) -> Option<String> {
+        let count = self.master_attempts.count();
+        if count == 0 {
+            return None;
+        }
+        let text = format!("{} seit dem letzten Entsperren", wrong_masters_text(count));
+        Some(match self.master_attempts.failure(self.persisted.delete_vault_after_failures) {
+            // Wer vor dem Löschen steht, muss das vor dem nächsten Versuch wissen.
+            MasterFailure::Retry { left, then: None } => retry_text(&text, left, None, VAULT_DELETED_NEXT),
+            _ => text,
+        })
     }
 
     /// Prüft die Eingaben sofort und startet die Schlüsselableitung im Hintergrund.
@@ -895,9 +919,10 @@ impl AegisApp {
         self.password.zeroize();
         forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID]);
         ctx.memory_mut(|m| m.request_focus(egui::Id::new(UNLOCK_PASSWORD_ID)));
+        self.reload_persisted(); // Löschen nur, wenn es wirklich noch eingeschaltet ist
         let text = match self.master_attempts.failure(self.persisted.delete_vault_after_failures) {
             MasterFailure::Retry { left, then } => {
-                retry_text("Falsches Master-Passwort", left, then, "wird der Tresor gelöscht")
+                retry_text("Falsches Master-Passwort", left, then, VAULT_DELETED_NEXT)
             }
             MasterFailure::Wait(_) => wrong_masters_text(self.master_attempts.count()),
             MasterFailure::Destroy => {
@@ -918,7 +943,7 @@ impl AegisApp {
         self.pin_lock = None;
         match result {
             Ok(()) => self.set_status("Der Tresor wurde nach 5 falschen Master-Passwörtern gelöscht", true),
-            Err(e) => self.set_status(format!("Der Tresor konnte nicht vollständig gelöscht werden: {e}"), true),
+            Err(e) => self.set_status(format!("Der Tresor konnte nicht vollständig gelöscht werden ({e}). Bitte lösche im Ordner Aegis die Dateien vault.aegis und vault.aegis.bak von Hand"), true),
         }
     }
 
@@ -1723,8 +1748,8 @@ impl AegisApp {
 
     /// Speichert die dauerhaften Einstellungen sofort; Fehler erscheinen rot in der Statusleiste.
     fn save_persisted(&mut self) {
-        let result = match settings::path() {
-            Some(path) => settings::save(&path, &self.persisted).map_err(|e| e.to_string()),
+        let result = match &self.settings_path {
+            Some(path) => settings::save(path, &self.persisted).map_err(|e| e.to_string()),
             None => Err("APPDATA nicht gesetzt".to_string()),
         };
         if let Err(e) = result {
@@ -2665,6 +2690,51 @@ mod tests {
                 master(&mut app, &ctx, MASTER);
                 assert!(app.session.is_some(), "der Zähler beginnt nach dem Entsperren neu");
             }
+        }
+
+        /// Wer nach einem Neustart vor dem letzten Versuch steht, muss die Folge kennen.
+        #[test]
+        fn restart_still_warns_before_the_vault_is_deleted() {
+            let (mut app, ctx) = ready("delete-warn");
+            app.lock(&ctx);
+            for _ in 0..4 {
+                master(&mut app, &ctx, "falsch");
+            }
+            let mut app = app_at(app.path.clone());
+            assert_eq!(app.earlier_failures().unwrap(), "4 falsche Master-Passwörter seit dem letzten Entsperren");
+            app.persisted.delete_vault_after_failures = true;
+            assert_eq!(
+                app.earlier_failures().unwrap(),
+                "4 falsche Master-Passwörter seit dem letzten Entsperren – noch 1 Versuch, dann wird der Tresor gelöscht"
+            );
+        }
+
+        /// In einem zweiten Fenster ausgeschaltet: Dann darf auch dieses nicht mehr löschen.
+        #[test]
+        fn deletion_follows_the_setting_on_disk() {
+            let (mut app, ctx) = ready("delete-setting");
+            let path = app.path.clone().unwrap();
+            let file = path.with_file_name("settings.json");
+            app.settings_path = Some(file.clone());
+            app.persisted.delete_vault_after_failures = true;
+            settings::save(&file, &settings::Persisted::default()).unwrap();
+            app.lock(&ctx);
+            for _ in 0..5 {
+                master(&mut app, &ctx, "falsch");
+            }
+            assert!(path.exists());
+        }
+
+        #[test]
+        fn lock_overwrites_the_search_text() {
+            let (mut app, ctx) = ready("search");
+            app.search = "Bank".into();
+            app.lock(&ctx);
+            assert!(app.search.is_empty());
+            // `zeroize` nullt den Puffer; `clear` ließe den Text im Speicher stehen.
+            let start = app.search.as_ptr();
+            // SAFETY: Der Puffer gehört `app.search` und war mit 4 Bytes gefüllt, also initialisiert.
+            assert_eq!(unsafe { std::slice::from_raw_parts(start, 4) }, [0; 4]);
         }
 
         /// PIN aus einer älteren Version, die heute nicht mehr erlaubt ist.
