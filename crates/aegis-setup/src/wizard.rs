@@ -72,7 +72,6 @@ pub struct Wizard {
     step: Option<Step>,
     outcome: Option<Result<(), String>>,
     mark: Option<egui::TextureHandle>,
-    logo: Option<egui::TextureHandle>,
 }
 
 impl Wizard {
@@ -106,7 +105,6 @@ impl Wizard {
             step: None,
             outcome: None,
             mark: None,
-            logo: None,
         }
     }
 
@@ -228,11 +226,6 @@ impl eframe::App for Wizard {
             .mark
             .get_or_insert_with(|| ctx.load_texture("mark", png(include_bytes!("../../aegis-app/assets/icon/aegis-mark-32.png")), egui::TextureOptions::LINEAR))
             .id();
-        let logo = self
-            .logo
-            .get_or_insert_with(|| ctx.load_texture("logo", png(include_bytes!("../../aegis-app/assets/icon/aegis-256.png")), egui::TextureOptions::LINEAR))
-            .id();
-
         let window = egui::Frame::none().fill(theme::PANEL).stroke(Stroke::new(1.0, theme::BORDER)).rounding(Rounding::same(12.0));
         egui::CentralPanel::default().frame(window).show(ctx, |ui| {
             let rect = ui.max_rect();
@@ -241,7 +234,7 @@ impl eframe::App for Wizard {
 
             let body = Rect::from_min_max(egui::pos2(rect.left(), title.bottom()), rect.max);
             let side = Rect::from_min_size(body.min, egui::vec2(SIDEBAR_WIDTH, body.height()));
-            self.sidebar(ui, side, logo);
+            self.sidebar(ui, side);
 
             // Keine Trennlinien wie in der App: Seitenleiste, Inhalt und Knöpfe trennt nur der Abstand.
             let main = Rect::from_min_max(egui::pos2(side.right(), body.top()), body.max);
@@ -281,16 +274,15 @@ impl Wizard {
 
     /// Linke Spalte wie die Seitenleiste der App: ohne eigene Fläche und ohne Rand, der aktuelle
     /// Schritt mit runder Auswahlfläche (36 px hoch, Symbol links, Text 14 px).
-    fn sidebar(&self, ui: &mut egui::Ui, rect: Rect, logo: egui::TextureId) {
-        let inner = rect.shrink2(egui::vec2(14.0, 20.0));
+    fn sidebar(&self, ui: &mut egui::Ui, rect: Rect) {
+        // Oben auf Höhe der Seitenüberschrift; das Schild steht schon in der Titelleiste.
+        let inner = Rect::from_min_max(rect.min + egui::vec2(14.0, CONTENT_PADDING.y), rect.max - egui::vec2(14.0, 20.0));
         let mut ui = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
         // Kopf eingerückt wie die Symbole der Schritte darunter.
         ui.horizontal(|ui| {
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add(egui::Image::new((logo, egui::vec2(48.0, 48.0))));
-                ui.add_space(10.0);
                 ui.label(theme::heading("Aegis", 22.0));
                 let subtitle = if matches!(self.mode, Mode::Uninstall { .. }) { "Deinstallation" } else { "Installation" };
                 ui.label(theme::muted(subtitle, 13.0));
