@@ -1,4 +1,4 @@
-//! Farben, Schriften und Stil aus dem Claude-Design-Entwurf (`design/Aegis Screens.dc.html`).
+//! Farben, Schriften und Stil nach dem ursprünglichen Design-Entwurf (nur noch im Git-Verlauf).
 //! Die Farbwerte sind aus den oklch-Angaben des Entwurfs nach sRGB umgerechnet.
 
 use eframe::egui::{

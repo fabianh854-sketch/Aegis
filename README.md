@@ -12,6 +12,7 @@ Aegis selbst arbeitet vollständig offline; nur der getrennte Updater (`aegis-up
 - `crates/aegis-sign`: Signierwerkzeug des Maintainers. Wird nicht ausgeliefert.
 - `crates/aegis-setup`: Installer (`aegis-vX.Y.Z-setup.exe`). Enthält die signierten Programmdateien des Releases und prüft sie vor dem Installieren; installiert pro Benutzer, ohne Adminrechte.
 - `scripts/`: Skripte für Schlüssel, Release und Manifest-Erneuerung (PowerShell 7).
+- `docs/`: [Offene Punkte](docs/offene-punkte.md) und die Konzepte hinter größeren Änderungen (`docs/konzepte/`, Stand jeweils zum genannten Datum).
 - `deny.toml`: Prüft Lizenzen, Sicherheitslücken und verbotene Netzwerk-Crates.
 
 ## Installieren
@@ -50,7 +51,7 @@ Beim Start fragt Aegis (wenn eingeschaltet) im Hintergrund bei GitHub nach einer
 - Ein **Sicherheitsupdate** wird rot angezeigt. Installiert wird erst nach deinem Klick auf „Aktualisieren“: Der Tresor wird gesperrt, `aegis.exe` und `aegis-updater.exe` werden zusammen ersetzt, Aegis startet neu. Bei einem Fehler bleiben die alten Dateien.
 - **Abschalten:** Einstellungen → „Beim Start nach Updates suchen“. Dann wird bei keinem Start nachgefragt. Fehlt `aegis-updater.exe`, tut Aegis nichts in dieser Richtung.
 
-Wer von v0.1.0 kommt, installiert das erste Release mit Updater einmal von Hand (Zip entpacken). Davor bitte „Download prüfen“ lesen.
+Wer v0.2.1 oder älter nutzt, installiert die aktuelle Version einmal von Hand. Der Grund steht unter „Download prüfen“.
 
 ## Release erstellen
 

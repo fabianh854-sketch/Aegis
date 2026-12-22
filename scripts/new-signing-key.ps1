@@ -49,8 +49,8 @@ try {
   4. aegis.key niemals committen, hochladen oder per Mail/Chat verschicken.
   5. Zwei-Faktor-Anmeldung bei GitHub aktivieren, falls noch nicht geschehen.
   6. Danach (neues Release): Version in Cargo.toml erhöhen, committen, Tag setzen und pushen,
-     dann scripts\release.ps1 -Version X.Y.Z ausführen. Das erste Release mit Updater
-     müssen Nutzer von v0.1.0 einmal manuell installieren.
+     dann scripts\release.ps1 -Version X.Y.Z ausführen. Vertraut die
+     installierte Version dem neuen Schlüssel noch nicht, muss man das Release einmal von Hand installieren.
 "@
 }
 catch {
