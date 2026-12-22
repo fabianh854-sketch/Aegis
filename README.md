@@ -26,7 +26,7 @@ Aegis selbst arbeitet vollständig offline; nur der getrennte Updater (`aegis-up
 - Erkennt eine vorhandene Installation und aktualisiert sie im selben Ordner. Eine neuere Version ersetzt er nie durch eine ältere, und bei einem Fehler bleiben die alten Programmdateien. Tresor, PIN und Einstellungen bleiben erhalten.
 - **Deinstallieren** über Einstellungen → Apps → Aegis. Der Tresor (`%APPDATA%\Aegis`) bleibt erhalten, außer du wählst ausdrücklich „Auch meinen Tresor und die Einstellungen löschen“.
 
-Der Installer ist nicht mit einem Code-Signing-Zertifikat signiert; Windows SmartScreen kann deshalb beim ersten Start warnen („Weitere Informationen“ → „Trotzdem ausführen“). Echtheit prüfen: siehe „Download prüfen“.
+Der Installer ist nicht mit einem Code-Signing-Zertifikat signiert; Windows SmartScreen kann deshalb beim ersten Start warnen („Weitere Informationen“ → „Trotzdem ausführen“). Die Warnung bleibt auch bei einem echten Installer. Ob er echt ist, zeigt seine Signatur: siehe „Download prüfen“.
 
 ## Entwickeln
 
@@ -63,7 +63,7 @@ Releases werden **lokal gebaut und signiert**, nicht in GitHub Actions. `.github
 1. **Einmalig:** `pwsh scripts\new-signing-key.ps1` erzeugt das Schlüsselpaar in `%USERPROFILE%\.aegis-signing\` (Passwort mit mindestens 12 Zeichen). Den ausgegebenen öffentlichen Schlüssel in `crates/aegis-update/src/keys.rs` (`TRUSTED_KEYS`) und im README unter „Download prüfen“ eintragen, beides committen. `aegis.key` zusätzlich offline sichern und nie committen. Solange `TRUSTED_KEYS` leer ist, lehnt alles ab.
 2. **Pro Release:** Version in `Cargo.toml` erhöhen, committen, Tag `vX.Y.Z` auf diesen Commit setzen und pushen, dann
    `pwsh scripts\release.ps1 -Version X.Y.Z` (bei einem Sicherheitsupdate zusätzlich `-Security`; beim allerersten Release mit Manifest einmalig `-FirstSignedRelease`, sonst bricht das Skript ab, wenn dem Vorgänger ein signiertes Manifest fehlt).
-   Das Skript bricht ab bei schmutzigem Arbeitsbaum, falschem Tag, falscher Cargo-Version oder leerem `TRUSTED_KEYS`. Es zeigt alle Commits seit dem letzten Release und verlangt die Eingabe `geprüft`, führt `cargo deny check`, die Tests und den Release-Build aus, baut Manifest und Zip, fragt das Schlüsselpasswort (das Skript speichert es nie) und veröffentlicht das Release mit Zip, `.sha256`, `aegis.exe`, `aegis-updater.exe`, Manifest und Signatur.
+   Das Skript bricht ab bei schmutzigem Arbeitsbaum, falschem Tag, falscher Cargo-Version oder leerem `TRUSTED_KEYS`. Es zeigt alle Commits seit dem letzten Release und verlangt die Eingabe `geprüft`, führt `cargo deny check`, die Tests und den Release-Build aus, baut Manifest, Zip und Installer, fragt das Schlüsselpasswort zweimal (für das Manifest und danach für den fertigen Installer; das Skript speichert es nie) und veröffentlicht das Release mit Installer, Zip, `.sha256`, `aegis.exe`, `aegis-updater.exe`, Manifest und Signaturen.
 3. **Wöchentlich:** `pwsh scripts\refresh-manifest.ps1`. Manifeste laufen nach 7 Tagen ab; wird das vergessen, meldet Aegis bei allen Nutzern „Update-Status nicht bestätigt“, auch bei denen mit der neuesten Version. Das Skript signiert das Manifest des Releases mit der höchsten Version mit neuem Gültigkeitszeitraum neu (Version, Prüfsummen und `min_secure` bleiben gleich; das Skript prüft das vor dem Hochladen).
 
 ## Download prüfen
@@ -76,9 +76,19 @@ RWRYUh8bBHu3Yf4urLMnCQHUtXhixoE04+ywzqGR977xc3XHk8Gj91cG
 
 Releases bis v0.2.1 sind mit dem alten Schlüssel signiert (Key-ID `C4FE01C4EC24E778`, `RWR45yTsxAH+xHgzb35rEMu0rj9MgdWjFK9okZwflgA5TPikEYDPXK8M`). Dessen privater Teil ging verloren; deshalb erkennt eine installierte v0.2.1 oder älter v0.3.2 nicht als gültiges Update. v0.3.2 oder neuer einmal von Hand herunterladen und installieren, danach laufen Updates wieder automatisch. Ab v0.3.3 vertraut Aegis nur noch dem neuen Schlüssel.
 
-Diesen Schlüssel nur aus dem README im Repository nehmen, nicht von der Release-Seite, damit eine Manipulation dort nicht reicht. So prüfst du einen Download von Hand:
+Diesen Schlüssel nur aus dem README im Repository nehmen, nicht von der Release-Seite, damit eine Manipulation dort nicht reicht. Zum Prüfen brauchst du [minisign](https://jedisct1.github.io/minisign/).
 
-1. Manifest und Signatur herunterladen (`aegis-manifest.json`, `aegis-manifest.json.minisig`) und mit [minisign](https://jedisct1.github.io/minisign/) prüfen:
+**Installer (ab v0.3.6), vor dem ersten Start:** `aegis-vX.Y.Z-setup.exe` und `aegis-vX.Y.Z-setup.exe.minisig` in denselben Ordner laden, dann:
+
+```powershell
+minisign -Vm aegis-vX.Y.Z-setup.exe -P <öffentlicher Schlüssel>
+```
+
+Die Ausgabe muss „Signature and comment signature verified“ enthalten und unter „Trusted comment“ genau den Dateinamen mit der erwarteten Version nennen. Steht dort eine andere Version, hat jemand einen alten Installer umbenannt. Schlägt die Prüfung fehl oder fehlt die Signatur, den Installer nicht starten.
+
+**Zip oder einzelne Programme:**
+
+1. Manifest und Signatur herunterladen (`aegis-manifest.json`, `aegis-manifest.json.minisig`) und mit minisign prüfen:
 
    ```powershell
    minisign -Vm aegis-manifest.json -P <öffentlicher Schlüssel>
