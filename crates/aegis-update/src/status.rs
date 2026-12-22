@@ -73,11 +73,7 @@ pub fn write_status(path: &Path, status: &UpdateStatus) -> Result<(), UpdateErro
         fs::create_dir_all(parent).map_err(io_err)?;
     }
     let mut name = path.as_os_str().to_owned();
-    name.push(format!(
-        ".{}-{}.tmp",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
+    name.push(format!(".{}-{}.tmp", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
     let tmp = PathBuf::from(name);
 
     let result = (|| -> std::io::Result<()> {
@@ -101,9 +97,7 @@ pub fn read_status(path: &Path) -> Option<UpdateStatus> {
 }
 
 fn env_dir(var: &str) -> Option<PathBuf> {
-    std::env::var_os(var)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+    std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 /// `%APPDATA%\Aegis\update.json`
@@ -118,10 +112,7 @@ pub fn staging_dir() -> Option<PathBuf> {
 
 /// Aktuelle Zeit in Unix-Sekunden.
 pub fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -150,31 +141,11 @@ mod tests {
         let path = dir.join("update.json");
         let all = [
             UpdateStatus::None { checked_at: 1 },
-            UpdateStatus::Available {
-                checked_at: 2,
-                version: v("0.2.0"),
-                security: true,
-            },
-            UpdateStatus::Stale {
-                checked_at: 3,
-                version: v("0.2.0"),
-                expired_at: 99,
-            },
-            UpdateStatus::Rejected {
-                checked_at: 4,
-                version: v("0.2.0"),
-                reason: "Signatur".into(),
-            },
-            UpdateStatus::Error {
-                checked_at: 5,
-                message: "offline".into(),
-                during_install: false,
-            },
-            UpdateStatus::Error {
-                checked_at: 6,
-                message: "Hash".into(),
-                during_install: true,
-            },
+            UpdateStatus::Available { checked_at: 2, version: v("0.2.0"), security: true },
+            UpdateStatus::Stale { checked_at: 3, version: v("0.2.0"), expired_at: 99 },
+            UpdateStatus::Rejected { checked_at: 4, version: v("0.2.0"), reason: "Signatur".into() },
+            UpdateStatus::Error { checked_at: 5, message: "offline".into(), during_install: false },
+            UpdateStatus::Error { checked_at: 6, message: "Hash".into(), during_install: true },
             UpdateStatus::Unconfirmed { checked_at: 7 },
         ];
         for (i, s) in all.iter().enumerate() {
@@ -193,18 +164,10 @@ mod tests {
         // So schrieb der Updater vor dem Feld `during_install`.
         let dir = temp_dir("old-error");
         let path = dir.join("update.json");
-        fs::write(
-            &path,
-            r#"{"status":"error","checked_at":9,"message":"offline"}"#,
-        )
-        .unwrap();
+        fs::write(&path, r#"{"status":"error","checked_at":9,"message":"offline"}"#).unwrap();
         assert_eq!(
             read_status(&path),
-            Some(UpdateStatus::Error {
-                checked_at: 9,
-                message: "offline".into(),
-                during_install: false
-            })
+            Some(UpdateStatus::Error { checked_at: 9, message: "offline".into(), during_install: false })
         );
     }
 
@@ -227,15 +190,9 @@ mod tests {
         let path = dir.join("update.json");
         write_status(&path, &UpdateStatus::None { checked_at: 1 }).unwrap();
         write_status(&path, &UpdateStatus::None { checked_at: 2 }).unwrap();
-        let names: Vec<_> = fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
+        let names: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names, vec![std::ffi::OsString::from("update.json")]);
-        assert_eq!(
-            read_status(&path),
-            Some(UpdateStatus::None { checked_at: 2 })
-        );
+        assert_eq!(read_status(&path), Some(UpdateStatus::None { checked_at: 2 }));
     }
 
     #[test]
@@ -243,10 +200,7 @@ mod tests {
         let dir = temp_dir("parent");
         let path = dir.join("Aegis").join("update.json");
         write_status(&path, &UpdateStatus::None { checked_at: 7 }).unwrap();
-        assert_eq!(
-            read_status(&path),
-            Some(UpdateStatus::None { checked_at: 7 })
-        );
+        assert_eq!(read_status(&path), Some(UpdateStatus::None { checked_at: 7 }));
     }
 
     #[test]

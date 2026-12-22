@@ -60,8 +60,7 @@ impl Session {
         let data = fs::read(path)?;
         let header = Header::parse(&data)?;
         let key = key_for(&header)?;
-        let plaintext =
-            Zeroizing::new(crypto::open(&key, &header.nonce, &data[..HEADER_LEN], &data[HEADER_LEN..])?);
+        let plaintext = Zeroizing::new(crypto::open(&key, &header.nonce, &data[..HEADER_LEN], &data[HEADER_LEN..])?);
         let vault = serde_json::from_slice(&plaintext)?;
         Ok(Session { path: path.to_path_buf(), header, key, vault })
     }
@@ -261,10 +260,7 @@ mod tests {
         let path = temp_dir("s_cm_wrong").join("vault.aegis");
         let mut s = Session::create(&path, b"master", &fast()).unwrap();
         let before = fs::read(&path).unwrap();
-        assert!(matches!(
-            s.change_master(b"falsch", b"neues-passwort", &fast()),
-            Err(AegisError::WrongPassword)
-        ));
+        assert!(matches!(s.change_master(b"falsch", b"neues-passwort", &fast()), Err(AegisError::WrongPassword)));
         assert_eq!(fs::read(&path).unwrap(), before);
     }
 

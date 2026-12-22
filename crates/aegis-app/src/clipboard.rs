@@ -132,7 +132,11 @@ mod tests {
             Ok(())
         }
         fn read(&mut self) -> Option<String> {
-            if self.unreadable { None } else { Some(self.content.clone().unwrap_or_default()) }
+            if self.unreadable {
+                None
+            } else {
+                Some(self.content.clone().unwrap_or_default())
+            }
         }
         fn clear(&mut self) -> bool {
             self.content = None;

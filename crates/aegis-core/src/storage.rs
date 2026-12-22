@@ -198,11 +198,14 @@ pub(crate) mod tests {
     fn destroy_removes_vault_backup_and_temp_files_only() {
         let dir = temp_dir("destroy");
         let path = dir.join("vault.aegis");
-        for name in ["vault.aegis", "vault.aegis.bak", "vault.aegis.0011223344556677.tmp", "settings.json", "vault.aegis.txt"] {
+        for name in
+            ["vault.aegis", "vault.aegis.bak", "vault.aegis.0011223344556677.tmp", "settings.json", "vault.aegis.txt"]
+        {
             std::fs::write(dir.join(name), b"inhalt").unwrap();
         }
         destroy_vault(&path).unwrap();
-        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        let mut left: Vec<_> =
+            std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["settings.json", "vault.aegis.txt"]);
     }

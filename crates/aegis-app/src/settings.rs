@@ -34,10 +34,7 @@ pub fn path() -> Option<PathBuf> {
 
 /// Liest die Einstellungen; jedes Problem (fehlt, kaputt) ergibt die Standardwerte.
 pub fn load(path: &Path) -> Persisted {
-    fs::read(path)
-        .ok()
-        .and_then(|data| serde_json::from_slice(&data).ok())
-        .unwrap_or_default()
+    fs::read(path).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
 }
 
 /// Schreibt atomar: Temp-Datei im selben Ordner, dann umbenennen.

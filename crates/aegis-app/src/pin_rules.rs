@@ -83,7 +83,10 @@ mod tests {
 
     #[test]
     fn at_most_two_different_digits() {
-        assert_all("höchstens zwei verschiedene Ziffern", &["000000", "121212", "111222", "100000", "696969", "111112"]);
+        assert_all(
+            "höchstens zwei verschiedene Ziffern",
+            &["000000", "121212", "111222", "100000", "696969", "111112"],
+        );
     }
 
     #[test]

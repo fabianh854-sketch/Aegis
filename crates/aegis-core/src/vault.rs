@@ -90,12 +90,8 @@ mod tests {
     }
 
     fn header_with(m: u32, t: u32, p: u32) -> [u8; HEADER_LEN] {
-        Header {
-            params: KdfParams { m_cost: m, t_cost: t, p_cost: p },
-            salt: [0; SALT_LEN],
-            nonce: [0; NONCE_LEN],
-        }
-        .encode()
+        Header { params: KdfParams { m_cost: m, t_cost: t, p_cost: p }, salt: [0; SALT_LEN], nonce: [0; NONCE_LEN] }
+            .encode()
     }
 
     #[test]
@@ -117,10 +113,7 @@ mod tests {
     #[test]
     fn zero_and_large_time_or_parallelism_rejected() {
         for (m, t, p) in [(0, 1, 1), (8, 0, 1), (8, 17, 1), (8, 1, 0), (8, 1, 17), (1_048_577, 1, 1)] {
-            assert!(
-                matches!(Header::parse(&header_with(m, t, p)), Err(AegisError::UnsafeParams)),
-                "m={m} t={t} p={p}"
-            );
+            assert!(matches!(Header::parse(&header_with(m, t, p)), Err(AegisError::UnsafeParams)), "m={m} t={t} p={p}");
         }
         assert!(Header::parse(&header_with(1_048_576, 16, 16)).is_ok());
     }

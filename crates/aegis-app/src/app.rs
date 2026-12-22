@@ -6,8 +6,8 @@ use std::{
 
 use aegis_core::{AegisError, Entry, KdfParams, MasterChange, PinLock, Session, Vault};
 use eframe::egui::{
-    self, Align, Align2, FontId, Layout, Margin, Pos2, Rect, RichText, Rounding, Sense, Stroke,
-    UiBuilder, ViewportCommand,
+    self, Align, Align2, FontId, Layout, Margin, Pos2, Rect, RichText, Rounding, Sense, Stroke, UiBuilder,
+    ViewportCommand,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -101,7 +101,7 @@ struct UpdatePoll {
     manual: bool,
 }
 
-/// Klick in der Hinweisleiste.
+/// Klick auf den Update-Hinweis.
 enum BannerAction {
     Install,
     Later,
@@ -323,12 +323,14 @@ impl AegisApp {
         }
     }
 
-    /// Startbildschirm (Entwurf 00): Schild, Name, Version und Stand der Update-Prüfung.
+    /// Startbildschirm: Schild, Name, Version und Stand der Update-Prüfung.
     /// Ist ein Update da, wird es hier angeboten; sonst geht es von allein zum Entsperren.
     fn splash_view(&mut self, ui: &mut egui::Ui) -> Option<BannerAction> {
         let logo = self
             .logo
-            .get_or_insert_with(|| ui.ctx().load_texture("aegis-logo", splash_logo_image(), egui::TextureOptions::LINEAR))
+            .get_or_insert_with(|| {
+                ui.ctx().load_texture("aegis-logo", splash_logo_image(), egui::TextureOptions::LINEAR)
+            })
             .id();
         let offer = match &self.update_status {
             Some(UpdateStatus::Available { version, security, .. }) if self.update_poll.is_none() => {
@@ -407,7 +409,7 @@ impl AegisApp {
         Ok(())
     }
 
-    /// Liest alle 2 s die Statusdatei, bis ein Ergebnis dieser Prüfung da ist (höchstens 2 Minuten).
+    /// Liest regelmäßig die Statusdatei, bis ein Ergebnis dieser Prüfung da ist (höchstens 2 Minuten).
     fn poll_update_status(&mut self, ctx: &egui::Context, now: Instant) {
         let Some(poll) = &mut self.update_poll else { return };
         if now >= poll.next_read {
@@ -516,7 +518,7 @@ impl AegisApp {
         // Ein Fenster ohne Windows-Rahmen: eigener Rand mit Radius 12 und eigene Titelleiste.
         let window = egui::Frame::none()
             .fill(theme::PANEL)
-            .stroke(Stroke::new(1.0, theme::BORDER))
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
             .rounding(Rounding::same(12.0));
         let mark = self
             .mark
@@ -549,8 +551,7 @@ impl AegisApp {
                 egui::pos2(title_rect.right() - WINDOW_BUTTONS_WIDTH - 10.0, title_rect.bottom()),
             );
             let detail = updates::banner_text(&banner);
-            let mut banner_action =
-                title_notices(ui, notices, &badge, detail.as_deref(), status, self.status_error);
+            let mut banner_action = title_notices(ui, notices, &badge, detail.as_deref(), status, self.status_error);
 
             let content = Rect::from_min_max(egui::pos2(app_rect.left(), title_rect.bottom()), app_rect.max);
             let mut content_ui = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
@@ -589,7 +590,9 @@ impl AegisApp {
     /// Offener Tresor ohne brauchbare PIN (neu, aus älterer Version oder inzwischen verboten):
     /// erst eine PIN festlegen.
     fn needs_pin(&self) -> bool {
-        self.session.as_ref().is_some_and(|s| s.vault().pin.as_deref().is_none_or(|pin| pin_rules::weakness(pin).is_some()))
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.vault().pin.as_deref().is_none_or(|pin| pin_rules::weakness(pin).is_some()))
     }
 
     /// Verwirft die PIN-Sperre, wenn das Master-Passwort zu lange nicht eingegeben wurde.
@@ -633,7 +636,8 @@ impl AegisApp {
         self.new_pin_confirm.zeroize();
         // Der Undo-Verlauf aller Felder enthält Klartext: Master-Passwort, Einträge, Notizen.
         forget_all_text_edits(ctx);
-        self.regenerate(); // das zuletzt gezeigte Passwort kann inzwischen in Gebrauch sein
+        // Das zuletzt gezeigte Passwort kann inzwischen in Gebrauch sein.
+        self.regenerate();
         // Ist die PIN-Sperre noch nicht fertig, gilt diesmal das Master-Passwort. Sonst würde der
         // Bildschirm später mitten in der Eingabe auf PIN umspringen.
         self.pin_wrap = None;
@@ -646,7 +650,7 @@ impl AegisApp {
         self.nav = Nav::Entries;
     }
 
-    // ---- Entsperren (Entwurf 01) -------------------------------------------
+    // ---- Entsperren --------------------------------------------------------
 
     fn unlock_view(&mut self, ui: &mut egui::Ui, now: Instant) {
         // Ersteinrichtung genau dann, wenn es noch keine Tresordatei gibt.
@@ -1100,7 +1104,7 @@ impl AegisApp {
 
     fn main_view(&mut self, ui: &mut egui::Ui) {
         let rect = ui.max_rect();
-        // Der Eintrag (Entwurf 03) hat keine Seitenleiste, die Übersichten schon.
+        // Der Eintrag hat keine Seitenleiste, die Übersichten schon.
         let sidebar_width = match (self.editor.is_some(), self.sidebar_open) {
             (true, _) => 0.0,
             (false, true) => SIDEBAR_OPEN_WIDTH,
@@ -1118,9 +1122,8 @@ impl AegisApp {
         } else {
             egui::vec2(32.0, 28.0)
         };
-        let mut main_ui = ui.new_child(
-            UiBuilder::new().max_rect(main.shrink2(padding)).layout(Layout::top_down(Align::Min)),
-        );
+        let mut main_ui =
+            ui.new_child(UiBuilder::new().max_rect(main.shrink2(padding)).layout(Layout::top_down(Align::Min)));
         if self.session.is_none() {
             return;
         }
@@ -1135,7 +1138,7 @@ impl AegisApp {
         }
     }
 
-    /// Seitenleiste (Entwurf 02 aufgeklappt, 02b eingeklappt).
+    /// Seitenleiste, aufgeklappt oder eingeklappt.
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         let open = self.sidebar_open;
         let outer = ui.max_rect();
@@ -1160,14 +1163,15 @@ impl AegisApp {
         }
 
         let lock_width = if open { inner.width() } else { 36.0 };
-        let lock_rect = Rect::from_min_size(egui::pos2(inner.left(), inner.bottom() - 36.0), egui::vec2(lock_width, 36.0));
+        let lock_rect =
+            Rect::from_min_size(egui::pos2(inner.left(), inner.bottom() - 36.0), egui::vec2(lock_width, 36.0));
         let mut lock_ui = ui.new_child(UiBuilder::new().max_rect(lock_rect));
         if nav_button(&mut lock_ui, false, Icon::Door, "Sperren", open) {
             self.lock(lock_ui.ctx());
         }
     }
 
-    // ---- Einträge (Entwurf 02) ---------------------------------------------
+    // ---- Einträge ----------------------------------------------------------
 
     fn entries_view(&mut self, ui: &mut egui::Ui) {
         let query = self.search.to_lowercase();
@@ -1217,7 +1221,7 @@ impl AegisApp {
             theme::scroll_area(ui, |ui| {
                 egui::Frame::none()
                     .fill(theme::SURFACE)
-                    .stroke(Stroke::new(1.0, theme::BORDER))
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER))
                     .rounding(Rounding::same(12.0))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -1241,7 +1245,7 @@ impl AegisApp {
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                             let details = egui::Button::new(RichText::new("Details").size(13.0))
                                                 .fill(egui::Color32::TRANSPARENT)
-                                                .stroke(Stroke::new(1.0, theme::BORDER))
+                                                .stroke(Stroke::new(1.0_f32, theme::BORDER))
                                                 .min_size(egui::vec2(0.0, 30.0));
                                             if ui.add(details).clicked() {
                                                 open_index = Some(*index);
@@ -1262,7 +1266,7 @@ impl AegisApp {
                                 );
                             }
                             if n < last {
-                                ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, theme::BORDER));
+                                ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, theme::BORDER));
                             }
                         }
                     });
@@ -1292,7 +1296,7 @@ impl AegisApp {
         });
     }
 
-    // ---- Eintrag (Entwurf 03) ----------------------------------------------
+    // ---- Eintrag -----------------------------------------------------------
 
     fn editor_view(&mut self, ui: &mut egui::Ui) {
         let is_new = self.editor.as_ref().is_none_or(|e| e.index.is_none());
@@ -1357,7 +1361,7 @@ impl AegisApp {
         let focused = ui.memory(|m| m.has_focus(password_id));
         egui::Frame::none()
             .fill(theme::SURFACE)
-            .stroke(Stroke::new(1.0, if focused { theme::ACCENT } else { theme::BORDER }))
+            .stroke(Stroke::new(1.0_f32, if focused { theme::ACCENT } else { theme::BORDER }))
             .rounding(Rounding::same(8.0))
             .inner_margin(Margin::symmetric(14.0, 12.0))
             .show(ui, |ui| {
@@ -1473,7 +1477,7 @@ impl AegisApp {
         }
     }
 
-    // ---- Passwortgenerator (Entwurf 04) ------------------------------------
+    // ---- Passwortgenerator -------------------------------------------------
 
     /// Kopiert ein Geheimnis geschützt. Klappt das nicht, normal kopieren und darauf hinweisen.
     fn copy_secret(&mut self, ctx: &egui::Context, secret: &str) {
@@ -1544,13 +1548,8 @@ impl AegisApp {
         regenerate |= toggle_row(ui, "Kleinbuchstaben", None, &mut self.gen_opts.lower, 40.0);
         regenerate |= toggle_row(ui, "Zahlen", None, &mut self.gen_opts.digits, 40.0);
         regenerate |= toggle_row(ui, "Symbole", None, &mut self.gen_opts.symbols, 40.0);
-        regenerate |= toggle_row(
-            ui,
-            "Mehrdeutige Zeichen ausschließen",
-            None,
-            &mut self.gen_opts.exclude_ambiguous,
-            40.0,
-        );
+        regenerate |=
+            toggle_row(ui, "Mehrdeutige Zeichen ausschließen", None, &mut self.gen_opts.exclude_ambiguous, 40.0);
 
         if copy {
             let secret = self.gen_password.clone();
@@ -1561,7 +1560,7 @@ impl AegisApp {
         }
     }
 
-    // ---- Einstellungen (Entwurf 05) ----------------------------------------
+    // ---- Einstellungen -----------------------------------------------------
 
     fn settings_view(&mut self, ui: &mut egui::Ui) {
         let mut change_master = false;
@@ -1578,20 +1577,9 @@ impl AegisApp {
                 &mut self.settings.auto_lock,
                 72.0,
             );
-            toggle_row(
-                ui,
-                "Zwischenablage nach 30 Sekunden leeren",
-                None,
-                &mut self.settings.clear_clipboard,
-                52.0,
-            );
-            if toggle_row(
-                ui,
-                "Beim Start nach Updates suchen",
-                None,
-                &mut self.persisted.check_updates_on_start,
-                52.0,
-            ) {
+            toggle_row(ui, "Zwischenablage nach 30 Sekunden leeren", None, &mut self.settings.clear_clipboard, 52.0);
+            if toggle_row(ui, "Beim Start nach Updates suchen", None, &mut self.persisted.check_updates_on_start, 52.0)
+            {
                 self.save_persisted();
             }
 
@@ -1633,7 +1621,9 @@ impl AegisApp {
 
             // Offenes Formular: der Button schließt es wieder.
             let label = if self.show_master_form { "Abbrechen" } else { "Master-Passwort ändern" };
-            if setting_row(ui, "Master-Passwort ändern", None, BUTTON_ROW_HEIGHT, |ui| ui.add(row_button(label)).clicked()) {
+            if setting_row(ui, "Master-Passwort ändern", None, BUTTON_ROW_HEIGHT, |ui| {
+                ui.add(row_button(label)).clicked()
+            }) {
                 self.show_master_form = !self.show_master_form;
                 self.current_master.zeroize();
                 self.new_master.zeroize();
@@ -1697,8 +1687,7 @@ impl AegisApp {
                 Err(problem) => problem.clone(),
             };
             setting_row(ui, "Speicherort", None, 0.0, |ui| {
-                ui.add(egui::Label::new(theme::muted(shown.clone(), 13.0).monospace()).truncate())
-                    .on_hover_text(shown);
+                ui.add(egui::Label::new(theme::muted(shown.clone(), 13.0).monospace()).truncate()).on_hover_text(shown);
             });
             ui.add_space(16.0);
 
@@ -1706,7 +1695,9 @@ impl AegisApp {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 10.0;
                 ui.label(theme::muted("Verschlüsselung", 13.0));
-                ui.label(RichText::new("Argon2id zur Schlüsselableitung, XChaCha20-Poly1305 zur Verschlüsselung").size(14.0));
+                ui.label(
+                    RichText::new("Argon2id zur Schlüsselableitung, XChaCha20-Poly1305 zur Verschlüsselung").size(14.0),
+                );
                 ui.label(theme::muted("vault.aegis · AEGS · v1", 13.0).monospace());
             });
         });
@@ -1745,7 +1736,7 @@ impl AegisApp {
         });
     }
 
-    /// Speichert die dauerhaften Einstellungen sofort; Fehler erscheinen rot in der Statusleiste.
+    /// Speichert die dauerhaften Einstellungen sofort; Fehler erscheinen rot in der Titelleiste.
     fn save_persisted(&mut self) {
         let result = match &self.settings_path {
             Some(path) => settings::save(path, &self.persisted).map_err(|e| e.to_string()),
@@ -1766,11 +1757,7 @@ impl AegisApp {
             return;
         }
         let Some(session) = self.session.as_mut() else { return };
-        let result = session.change_master(
-            self.current_master.as_bytes(),
-            self.new_master.as_bytes(),
-            &self.kdf,
-        );
+        let result = session.change_master(self.current_master.as_bytes(), self.new_master.as_bytes(), &self.kdf);
         self.current_master.zeroize();
         forget_text_edits(ctx, &[CURRENT_MASTER_ID]);
         match result {
@@ -1859,7 +1846,7 @@ fn wrong_masters_text(count: u32) -> String {
 /// Steht während einer Wartezeit an der Stelle des Entsperren-Knopfs, gleich hoch.
 fn wait_notice(ui: &mut egui::Ui, left: Duration) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(320.0, 44.0), Sense::hover());
-    ui.painter().rect(rect, Rounding::same(8.0), theme::SURFACE, Stroke::new(1.0, theme::BORDER));
+    ui.painter().rect(rect, Rounding::same(8.0), theme::SURFACE, Stroke::new(1.0_f32, theme::BORDER));
     let text = format!("Nächster Versuch in {}", countdown(left));
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(15.0), theme::MUTED);
     ui.ctx().request_repaint_after(left.min(Duration::from_millis(250)));
@@ -1933,7 +1920,8 @@ fn title_bar(ui: &mut egui::Ui, rect: Rect, mark: egui::TextureId, sidebar_toggl
     let mut toggled = false;
     if let Some(open) = sidebar_toggle {
         // 28 × 28, rahmenlos wie die Navigation; Hover-Fläche wie bei Minimieren.
-        let spot = Rect::from_center_size(egui::pos2(version.right() + 12.0 + 14.0, rect.center().y), egui::vec2(28.0, 28.0));
+        let spot =
+            Rect::from_center_size(egui::pos2(version.right() + 12.0 + 14.0, rect.center().y), egui::vec2(28.0, 28.0));
         left_end = spot.right();
         let label = if open { "Seitenleiste einklappen" } else { "Seitenleiste ausklappen" };
         let response = ui.interact(spot, egui::Id::new("sidebar_toggle"), Sense::click()).on_hover_text(label);
@@ -1954,7 +1942,7 @@ fn title_bar(ui: &mut egui::Ui, rect: Rect, mark: egui::TextureId, sidebar_toggl
         let rounding = Rounding { ne: 12.0, ..Rounding::ZERO };
         painter.rect_filled(close_rect, rounding, theme::DANGER.gamma_multiply(0.35));
     }
-    let line = Stroke::new(1.0, theme::TEXT);
+    let line = Stroke::new(1.0_f32, theme::TEXT);
     let c = min_rect.center();
     painter.line_segment([c - egui::vec2(5.0, 0.0), c + egui::vec2(5.0, 0.0)], line);
     let c = close_rect.center();
@@ -1988,7 +1976,7 @@ enum UpdateBadge {
     InstallFailed,
 }
 
-/// Leitet den Hinweis aus Hinweisleisten-Zustand, laufender Prüfung und letztem Ergebnis ab.
+/// Leitet das Abzeichen aus Update-Hinweis, laufender Prüfung und letztem Ergebnis ab.
 /// Eine laufende Prüfung verdeckt nur „Aktuell“ und „nichts“, nie ein gefundenes Update.
 fn update_badge(banner: &Banner, checking: bool, status: Option<&UpdateStatus>, dismissed: bool) -> UpdateBadge {
     match banner {
@@ -2045,8 +2033,9 @@ fn title_notices(
             ui.painter().circle_filled(dot.center(), 3.0, theme::ACCENT);
         }
         UpdateBadge::Update { version, dismissed: false } => {
-            let clicked = with_detail(ui.add(pill(&format!("Update auf v{version}"), theme::ACCENT, theme::ACCENT_TEXT)))
-                .clicked();
+            let clicked =
+                with_detail(ui.add(pill(&format!("Update auf v{version}"), theme::ACCENT, theme::ACCENT_TEXT)))
+                    .clicked();
             if clicked {
                 action = Some(BannerAction::Install);
             }
@@ -2347,11 +2336,7 @@ fn length_slider(ui: &mut egui::Ui, value: &mut usize, min: usize, max: usize) -
 }
 
 fn avatar(ui: &mut egui::Ui, title: &str) {
-    let letter = title
-        .chars()
-        .next()
-        .map(|c| c.to_uppercase().to_string())
-        .unwrap_or_else(|| "?".into());
+    let letter = title.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
     // Fest 36 × 36 gezeichnet, damit die Zeile nicht die ganze Breite einnimmt.
     let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), Sense::hover());
     ui.painter().rect_filled(rect, 8.0, theme::PANEL);
@@ -2665,7 +2650,10 @@ mod tests {
             app.lock(&ctx);
             for left in ["4 Versuche", "3 Versuche", "2 Versuche", "1 Versuch"] {
                 master(&mut app, &ctx, "falsch");
-                assert_eq!(app.status, format!("Falsches Master-Passwort – noch {left}, dann wird der Tresor gelöscht"));
+                assert_eq!(
+                    app.status,
+                    format!("Falsches Master-Passwort – noch {left}, dann wird der Tresor gelöscht")
+                );
                 assert!(path.exists());
             }
             master(&mut app, &ctx, "falsch");

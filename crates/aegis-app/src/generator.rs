@@ -19,32 +19,16 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self {
-            length: 20,
-            upper: true,
-            lower: true,
-            digits: true,
-            symbols: true,
-            exclude_ambiguous: true,
-        }
+        Self { length: 20, upper: true, lower: true, digits: true, symbols: true, exclude_ambiguous: true }
     }
 }
 
 /// Erzeugt ein Passwort. Gibt `None` zurück, wenn keine Zeichengruppe aktiv ist.
 pub fn generate(opts: &Options) -> Option<String> {
     let mut pool: Vec<char> = Vec::new();
-    for (enabled, chars) in [
-        (opts.lower, LOWER),
-        (opts.upper, UPPER),
-        (opts.digits, DIGITS),
-        (opts.symbols, SYMBOLS),
-    ] {
+    for (enabled, chars) in [(opts.lower, LOWER), (opts.upper, UPPER), (opts.digits, DIGITS), (opts.symbols, SYMBOLS)] {
         if enabled {
-            pool.extend(
-                chars
-                    .chars()
-                    .filter(|c| !(opts.exclude_ambiguous && AMBIGUOUS.contains(*c))),
-            );
+            pool.extend(chars.chars().filter(|c| !(opts.exclude_ambiguous && AMBIGUOUS.contains(*c))));
         }
     }
     if pool.is_empty() || opts.length == 0 {
@@ -115,13 +99,7 @@ mod tests {
 
     #[test]
     fn no_character_group_returns_none() {
-        let opts = Options {
-            lower: false,
-            upper: false,
-            digits: false,
-            symbols: false,
-            ..Default::default()
-        };
+        let opts = Options { lower: false, upper: false, digits: false, symbols: false, ..Default::default() };
         assert!(generate(&opts).is_none());
     }
 

@@ -67,9 +67,8 @@ impl PinLock {
         let pin_key = crypto::derive_key(pin, &self.salt, &self.params)?;
         let mut wrapped = self.wrapped.clone();
         memory::unprotect(&mut wrapped)?;
-        let plain = Zeroizing::new(
-            crypto::open(&pin_key, &self.nonce, AAD, &wrapped).map_err(|_| AegisError::WrongPin)?,
-        );
+        let plain =
+            Zeroizing::new(crypto::open(&pin_key, &self.nonce, AAD, &wrapped).map_err(|_| AegisError::WrongPin)?);
         let key: [u8; KEY_LEN] = plain[..].try_into().map_err(|_| AegisError::Format)?;
         Session::open_with_key(&self.path, Zeroizing::new(key))
     }
@@ -85,7 +84,8 @@ mod tests {
     }
 
     fn vault_with(title: &str) -> Vault {
-        let entry = Entry { title: title.into(), username: String::new(), password: String::new(), notes: String::new() };
+        let entry =
+            Entry { title: title.into(), username: String::new(), password: String::new(), notes: String::new() };
         Vault { entries: vec![entry], pin: Some("482915".into()) }
     }
 

@@ -412,7 +412,8 @@ mod tests {
     }
 
     fn file_names(dir: &Path) -> Vec<String> {
-        let mut names: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        let mut names: Vec<_> =
+            fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         names
     }
@@ -436,7 +437,8 @@ mod tests {
         fs::write(dir.join("aegis.exe"), b"alt").unwrap();
         fs::write(dir.join("aegis-updater.exe"), b"alt").unwrap();
         // Lesbar, aber nicht ersetzbar, wie eine laufende .exe.
-        let lock = fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(dir.join("aegis-updater.exe")).unwrap();
+        let lock =
+            fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(dir.join("aegis-updater.exe")).unwrap();
         let files: [(&str, &[u8]); 3] = [("aegis.exe", b"neu"), (UNINSTALLER, b"neu"), ("aegis-updater.exe", b"neu")];
         let problem = replace_files(&dir, &files).unwrap_err();
         drop(lock);

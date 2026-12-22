@@ -1,0 +1,3 @@
+# Nah am bisherigen Stil: bis 120 Zeichen, kurze Ausdrücke bleiben in einer Zeile.
+max_width = 120
+use_small_heuristics = "Max"

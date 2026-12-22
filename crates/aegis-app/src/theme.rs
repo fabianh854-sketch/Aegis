@@ -1,9 +1,7 @@
 //! Farben, Schriften und Stil nach dem ursprünglichen Design-Entwurf (nur noch im Git-Verlauf).
 //! Die Farbwerte sind aus den oklch-Angaben des Entwurfs nach sRGB umgerechnet.
 
-use eframe::egui::{
-    self, Color32, FontFamily, FontId, Margin, RichText, Rounding, Stroke, TextStyle,
-};
+use eframe::egui::{self, Color32, FontFamily, FontId, Margin, RichText, Rounding, Stroke, TextStyle};
 
 pub const PANEL: Color32 = Color32::from_rgb(0x0c, 0x0d, 0x0f); // oklch(0.16 …) Fenster, Seitenleiste
 pub const SURFACE: Color32 = Color32::from_rgb(0x14, 0x16, 0x19); // oklch(0.20 …) Felder, Listen
@@ -77,7 +75,7 @@ pub fn apply(ctx: &egui::Context) {
     v.extreme_bg_color = SURFACE;
     v.override_text_color = Some(TEXT);
     v.selection.bg_fill = ACCENT.gamma_multiply(0.3);
-    v.selection.stroke = Stroke::new(1.0, ACCENT); // Rahmen eines fokussierten Eingabefelds
+    v.selection.stroke = Stroke::new(1.0_f32, ACCENT); // Rahmen eines fokussierten Eingabefelds
     widget(&mut v.widgets.noninteractive, PANEL);
     widget(&mut v.widgets.inactive, SURFACE);
     widget(&mut v.widgets.hovered, SURFACE_HI);
@@ -102,9 +100,9 @@ pub fn apply(ctx: &egui::Context) {
 fn widget(w: &mut egui::style::WidgetVisuals, fill: Color32) {
     w.bg_fill = fill;
     w.weak_bg_fill = fill;
-    w.bg_stroke = Stroke::new(1.0, BORDER);
+    w.bg_stroke = Stroke::new(1.0_f32, BORDER);
     w.rounding = Rounding::same(8.0);
-    w.fg_stroke = Stroke::new(1.0, TEXT);
+    w.fg_stroke = Stroke::new(1.0_f32, TEXT);
 }
 
 // ---- Text ----------------------------------------------------------------
@@ -138,15 +136,13 @@ pub fn accent_button(text: impl Into<String>) -> egui::Button<'static> {
 pub fn secondary_button(text: impl Into<String>) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text).size(14.0).color(TEXT))
         .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .min_size(egui::vec2(0.0, 36.0))
 }
 
 /// Textlink ohne Rahmen (z. B. „Kopieren“, „Löschen“).
 pub fn link_button(text: impl Into<String>, color: Color32, size: f32) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text).size(size).color(color))
-        .frame(false)
-        .small()
+    egui::Button::new(RichText::new(text).size(size).color(color)).frame(false).small()
 }
 
 // ---- Flächen und Felder --------------------------------------------------
@@ -160,7 +156,7 @@ pub fn plain_card(fill: Color32, margin: Margin) -> egui::Frame {
 pub fn card() -> egui::Frame {
     egui::Frame::none()
         .fill(SURFACE)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .rounding(Rounding::same(12.0))
         .inner_margin(Margin::same(16.0))
 }
@@ -195,11 +191,9 @@ pub fn scroll_area<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui
     };
     let v = &mut style.visuals;
     v.extreme_bg_color = Color32::TRANSPARENT;
-    for (w, color) in [
-        (&mut v.widgets.inactive, BORDER),
-        (&mut v.widgets.hovered, MUTED),
-        (&mut v.widgets.active, MUTED),
-    ] {
+    for (w, color) in
+        [(&mut v.widgets.inactive, BORDER), (&mut v.widgets.hovered, MUTED), (&mut v.widgets.active, MUTED)]
+    {
         w.bg_fill = color;
         w.rounding = Rounding::same(SCROLL_BAR_WIDTH / 2.0);
     }

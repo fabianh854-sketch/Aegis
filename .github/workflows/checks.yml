@@ -1,4 +1,4 @@
-# Prüft Pull Requests mit Clippy und cargo deny. Veröffentlicht nichts und braucht keine Geheimnisse.
+# Prüft Pull Requests mit rustfmt, Clippy und cargo deny. Veröffentlicht nichts und braucht keine Geheimnisse.
 
 name: Prüfungen
 
@@ -13,6 +13,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  format:
+    name: rustfmt
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Version und rustfmt stehen in rust-toolchain.toml, der Stil in rustfmt.toml.
+      - name: Rust installieren
+        run: rustup toolchain install
+
+      - name: Formatierung
+        run: cargo fmt --all -- --check
+
   clippy:
     name: Clippy
     runs-on: windows-latest
@@ -31,9 +47,8 @@ jobs:
       - name: Cargo-Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      # Die eine Ausnahme fällt weg, sobald die bestehenden Stellen bereinigt sind.
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings -A float_literal_f32_fallback
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   deny:
     name: cargo deny
