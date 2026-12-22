@@ -11,11 +11,18 @@ pub enum AegisError {
     #[error("Keine Zufallsquelle verfügbar")]
     Random,
 
+    #[error("Speicherschutz von Windows nicht verfügbar")]
+    MemoryProtection,
+
     #[error("Schlüsselableitung fehlgeschlagen")]
     Kdf,
 
     #[error("Falsches Passwort oder beschädigte Datei")]
     Crypto,
+
+    /// Das Passwort passt zum Backup, aber nicht mehr zur Tresordatei.
+    #[error("Das Passwort stimmt, aber die Tresordatei ist beschädigt. Im selben Ordner liegt eine Sicherung (vault.aegis.bak)")]
+    Damaged,
 
     #[error("Ungültiges Dateiformat")]
     Format,

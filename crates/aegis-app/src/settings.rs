@@ -15,11 +15,13 @@ use serde::{Deserialize, Serialize};
 pub struct Persisted {
     /// Beim Start im Hintergrund nach Updates suchen.
     pub check_updates_on_start: bool,
+    /// Tresor nach 5 falschen Master-Passwörtern hintereinander löschen.
+    pub delete_vault_after_failures: bool,
 }
 
 impl Default for Persisted {
     fn default() -> Self {
-        Self { check_updates_on_start: true }
+        Self { check_updates_on_start: true, delete_vault_after_failures: false }
     }
 }
 
@@ -81,13 +83,14 @@ mod tests {
         assert!(load(&dir.join("settings.json")).check_updates_on_start);
         fs::write(dir.join("leer.json"), "{}").unwrap();
         assert!(load(&dir.join("leer.json")).check_updates_on_start);
+        assert!(!load(&dir.join("leer.json")).delete_vault_after_failures, "Löschen ist nie von allein an");
     }
 
     #[test]
     fn settings_roundtrip_and_corrupt_falls_back() {
         let dir = temp_dir("roundtrip");
         let path = dir.join("sub").join("settings.json"); // Ordner wird angelegt
-        let off = Persisted { check_updates_on_start: false };
+        let off = Persisted { check_updates_on_start: false, delete_vault_after_failures: true };
         save(&path, &off).unwrap();
         assert_eq!(load(&path), off);
         save(&path, &Persisted::default()).unwrap(); // überschreibt
