@@ -21,7 +21,7 @@ Aegis selbst arbeitet vollständig offline; nur der getrennte Updater (`aegis-up
 - Installiert nach `%LOCALAPPDATA%\Programs\Aegis`, nur für dein Benutzerkonto und **ohne Administratorrechte**. So kann der Updater später ohne UAC-Abfrage aktualisieren.
 - Legt eine Verknüpfung im Startmenü an (Desktop optional) und einen Eintrag unter **Einstellungen → Apps** mit Version und Größe.
 - Prüft vor dem Kopieren Signatur und Prüfsummen der eingebetteten Programmdateien wie der Updater; ein veränderter Installer bricht ab.
-- Erkennt eine vorhandene Installation und aktualisiert sie im selben Ordner. Tresor, PIN und Einstellungen bleiben erhalten.
+- Erkennt eine vorhandene Installation und aktualisiert sie im selben Ordner. Eine neuere Version ersetzt er nie durch eine ältere, und bei einem Fehler bleiben die alten Programmdateien. Tresor, PIN und Einstellungen bleiben erhalten.
 - **Deinstallieren** über Einstellungen → Apps → Aegis. Der Tresor (`%APPDATA%\Aegis`) bleibt erhalten, außer du wählst ausdrücklich „Auch meinen Tresor und die Einstellungen löschen“.
 
 Der Installer ist nicht mit einem Code-Signing-Zertifikat signiert; Windows SmartScreen kann deshalb beim ersten Start warnen („Weitere Informationen“ → „Trotzdem ausführen“). Echtheit prüfen: siehe „Download prüfen“.
@@ -36,6 +36,7 @@ cargo run -p aegis-app
 ## Prüfen
 
 ```powershell
+cargo clippy --workspace --all-targets -- -D warnings -A float_literal_f32_fallback
 cargo deny check
 cargo build --release --offline
 ```

@@ -283,8 +283,7 @@ impl Default for AegisApp {
 impl AegisApp {
     /// Startet die App: lädt die Einstellungen und sucht bei Bedarf im Hintergrund nach Updates.
     pub fn new() -> Self {
-        let mut app = Self::default();
-        app.settings_path = settings::path();
+        let mut app = Self { settings_path: settings::path(), ..Self::default() };
         app.reload_persisted();
         app.load_master_attempts();
         app.updater = updates::updater_path();

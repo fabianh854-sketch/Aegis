@@ -8,6 +8,9 @@ targets = ["x86_64-pc-windows-msvc"]
 
 [advisories]
 yanked = "deny"
+# Auch indirekte Abhängigkeiten prüfen; neuere cargo-deny-Versionen melden sonst nur direkte.
+unmaintained = "all"
+unsound = "all"
 ignore = [
     # `paste` ist ein Proc-Makro (läuft nur beim Kompilieren, kein Code in der .exe) und gilt als
     # nicht mehr gepflegt – keine Sicherheitslücke. Kommt über eframe 0.29 → accesskit_windows.

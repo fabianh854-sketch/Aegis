@@ -1,0 +1,6 @@
+# Feste Rust-Version für Entwicklung, Prüfungen und Release. So bricht kein Release, nur weil
+# inzwischen eine neue Rust-Version erschienen ist. rustup lädt sie beim ersten cargo-Aufruf selbst.
+# Beim Anheben auch `toolchain` in .github/workflows/release.yml anpassen.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

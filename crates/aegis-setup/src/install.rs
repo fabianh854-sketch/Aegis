@@ -8,6 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use aegis_update::Version;
+
 use crate::payload::Payload;
 
 const DISPLAY_NAME: &str = "Aegis";
@@ -86,6 +88,20 @@ pub fn find_existing() -> Option<Existing> {
     Some(Existing { dir: PathBuf::from(dir), version })
 }
 
+/// Warum dieser Installer die vorhandene Version nicht ersetzen darf; `None`, wenn nichts dagegen
+/// spricht. Wie beim Updater gibt es kein Downgrade: Es brächte geschlossene Sicherheitslücken zurück.
+/// Fehlt das Programm im eingetragenen Ordner, wird nichts Neueres ersetzt.
+pub fn downgrade_problem(existing: &Existing, new: Version) -> Option<String> {
+    let installed: Version = existing.version.parse().ok()?;
+    (installed > new && existing.dir.join("aegis.exe").is_file()).then(|| {
+        format!(
+            "Installiert ist bereits Aegis v{installed}. Dieser Installer enthält die ältere Version v{new} \
+             und könnte geschlossene Sicherheitslücken zurückbringen. Bitte den neuesten Installer \
+             von der Release-Seite verwenden."
+        )
+    })
+}
+
 /// Installiert oder aktualisiert. `register`: Eintrag unter „Apps“ schreiben (in Tests aus).
 /// `setup_exe` wird als Deinstallationsprogramm in den Programmordner kopiert.
 pub fn install(
@@ -126,27 +142,68 @@ pub fn install(
     Ok(())
 }
 
-/// Schreibt erst alle Dateien als `.new` und benennt sie dann um. Läuft Aegis gerade, scheitert
-/// schon das erste Umbenennen und es bleibt der alte Stand (ohne `.new`-Reste).
+/// Schreibt erst alle Dateien als `.new`, sichert die alten als `.old` und ersetzt sie dann. Läuft
+/// Aegis gerade, scheitert schon das erste Ersetzen. Jede Störung stellt den alten Stand wieder her,
+/// damit nie Programmdateien aus zwei Versionen nebeneinander liegen.
 fn replace_files(dir: &Path, files: &[(&str, &[u8])]) -> Result<(), String> {
-    let staged: Vec<(PathBuf, PathBuf)> = files.iter().map(|(name, _)| (dir.join(format!("{name}.new")), dir.join(name))).collect();
-    let cleanup = || staged.iter().for_each(|(new, _)| drop(fs::remove_file(new)));
-
-    for ((new, _), (name, data)) in staged.iter().zip(files) {
-        if let Err(e) = fs::write(new, data) {
-            cleanup();
-            return Err(format!("{name} konnte nicht geschrieben werden: {e}"));
+    let staged: Vec<Staged> = files.iter().map(|(name, _)| Staged::new(dir, name)).collect();
+    let result = write_and_swap(&staged, files);
+    // Bei Erfolg wie bei Fehlern nichts liegen lassen. Eine `.old`, die sich nicht zurückspielen ließ,
+    // bleibt: Sie ist die einzige Kopie der alten Datei.
+    for file in &staged {
+        let _ = fs::remove_file(&file.new);
+        if file.target.exists() && !matches!(&result, Err((_, kept)) if kept.contains(&file.old)) {
+            let _ = fs::remove_file(&file.old);
         }
     }
-    for (new, target) in &staged {
-        if let Err(e) = fs::rename(new, target) {
-            cleanup();
-            return Err(if is_in_use(&e) {
-                "Aegis läuft gerade. Bitte Aegis schließen und erneut versuchen.".into()
-            } else {
-                format!("{} konnte nicht ersetzt werden: {e}", target.display())
-            });
+    result.map_err(|(problem, _)| problem)
+}
+
+/// Pfade einer Programmdatei während des Ersetzens.
+struct Staged {
+    new: PathBuf,
+    old: PathBuf,
+    target: PathBuf,
+}
+
+impl Staged {
+    fn new(dir: &Path, name: &str) -> Self {
+        Self { new: dir.join(format!("{name}.new")), old: dir.join(format!("{name}.old")), target: dir.join(name) }
+    }
+}
+
+/// Fehler: die Meldung und alle `.old`-Dateien, die sich nicht zurückspielen ließen.
+fn write_and_swap(staged: &[Staged], files: &[(&str, &[u8])]) -> Result<(), (String, Vec<PathBuf>)> {
+    for (file, (name, data)) in staged.iter().zip(files) {
+        fs::write(&file.new, data).map_err(|e| (format!("{name} konnte nicht geschrieben werden: {e}"), Vec::new()))?;
+    }
+    // Kopieren statt umbenennen: Eine laufende .exe ließe sich umbenennen, und Aegis liefe unbemerkt weiter.
+    let mut had_old = Vec::with_capacity(staged.len());
+    for (file, (name, _)) in staged.iter().zip(files) {
+        match fs::copy(&file.target, &file.old) {
+            Ok(_) => had_old.push(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => had_old.push(false),
+            Err(e) => return Err((format!("{name} konnte nicht gesichert werden: {e}"), Vec::new())),
         }
+    }
+    for (done, file) in staged.iter().enumerate() {
+        let Err(e) = fs::rename(&file.new, &file.target) else { continue };
+        let mut problem = if is_in_use(&e) {
+            "Aegis läuft gerade. Bitte Aegis schließen und erneut versuchen.".to_string()
+        } else {
+            format!("{} konnte nicht ersetzt werden: {e}", file.target.display())
+        };
+        let mut kept = Vec::new();
+        for (file, had_old) in staged[..done].iter().zip(&had_old).rev() {
+            let restored = if *had_old { fs::rename(&file.old, &file.target) } else { fs::remove_file(&file.target) };
+            if let Err(e) = restored {
+                problem.push_str(&format!(" {} konnte nicht wiederhergestellt werden: {e}", file.target.display()));
+                if *had_old {
+                    kept.push(file.old.clone());
+                }
+            }
+        }
+        return Err((problem, kept));
     }
     Ok(())
 }
@@ -336,6 +393,57 @@ mod tests {
         run(&root, &Options { dir: p.default_dir.clone(), start_menu: true, desktop: false }).unwrap();
         assert!(p.start_menu.join(SHORTCUT).is_file());
         assert!(!p.desktop.join(SHORTCUT).exists());
+    }
+
+    #[test]
+    fn older_installer_never_replaces_a_newer_version() {
+        let dir = temp("downgrade");
+        fs::write(dir.join("aegis.exe"), b"neu").unwrap();
+        let existing = |version: &str| Existing { dir: dir.clone(), version: version.into() };
+        let new: Version = "0.3.9".parse().unwrap();
+        let problem = downgrade_problem(&existing("0.3.10"), new).unwrap();
+        assert!(problem.contains("v0.3.10") && problem.contains("v0.3.9"), "{problem}");
+        for allowed in ["0.3.9", "0.3.8", "", "unbekannt"] {
+            assert_eq!(downgrade_problem(&existing(allowed), new), None, "{allowed:?}");
+        }
+        // Programm von Hand gelöscht, nur der Eintrag unter „Apps“ ist noch da.
+        fs::remove_file(dir.join("aegis.exe")).unwrap();
+        assert_eq!(downgrade_problem(&existing("0.3.10"), new), None);
+    }
+
+    fn file_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn update_leaves_no_backup_files() {
+        let dir = temp("no-leftovers");
+        replace_files(&dir, &[("aegis.exe", b"alt"), ("aegis-updater.exe", b"alt")]).unwrap();
+        replace_files(&dir, &[("aegis.exe", b"neu"), ("aegis-updater.exe", b"neu")]).unwrap();
+        assert_eq!(fs::read(dir.join("aegis.exe")).unwrap(), b"neu");
+        assert_eq!(file_names(&dir), ["aegis-updater.exe", "aegis.exe"]);
+    }
+
+    /// Die zweite Datei ist gesperrt: Die schon ersetzte erste und die neu dazugekommene müssen zurück.
+    #[cfg(windows)]
+    #[test]
+    fn failed_update_restores_every_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let dir = temp("rollback");
+        fs::write(dir.join("aegis.exe"), b"alt").unwrap();
+        fs::write(dir.join("aegis-updater.exe"), b"alt").unwrap();
+        // Lesbar, aber nicht ersetzbar, wie eine laufende .exe.
+        let lock = fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(dir.join("aegis-updater.exe")).unwrap();
+        let files: [(&str, &[u8]); 3] = [("aegis.exe", b"neu"), (UNINSTALLER, b"neu"), ("aegis-updater.exe", b"neu")];
+        let problem = replace_files(&dir, &files).unwrap_err();
+        drop(lock);
+        assert!(problem.contains("Aegis läuft gerade"), "{problem}");
+        assert_eq!(fs::read(dir.join("aegis.exe")).unwrap(), b"alt");
+        assert_eq!(fs::read(dir.join("aegis-updater.exe")).unwrap(), b"alt");
+        assert_eq!(file_names(&dir), ["aegis-updater.exe", "aegis.exe"]);
     }
 
     #[test]

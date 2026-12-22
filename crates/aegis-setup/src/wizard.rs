@@ -29,6 +29,11 @@ const BUTTON_HEIGHT: f32 = 36.0;
 const BUTTON_BOTTOM: f32 = 24.0;
 const BUTTON_GAP: f32 = 16.0;
 const LICENSE: &str = include_str!("../../../LICENSE");
+/// Lizenzen der Schriften, die in aegis.exe und im Installer stecken; sie müssen mitgeliefert werden.
+const FONT_LICENSES: [(&str, &str); 2] = [
+    ("Schriften IBM Plex Sans und IBM Plex Mono", include_str!("../../aegis-app/assets/fonts/OFL-IBMPlex.txt")),
+    ("Schrift Source Serif 4", include_str!("../../aegis-app/assets/fonts/OFL-SourceSerif.txt")),
+];
 
 /// Was der Installer tun soll.
 pub enum Mode {
@@ -78,6 +83,11 @@ impl Wizard {
     pub fn new(mode: Mode, payload: Result<Payload, String>) -> Self {
         let places = Places::current();
         let existing = install::find_existing();
+        // Ohne Programmdateien bietet der Assistent nur noch „Schließen“ an.
+        let payload = payload.and_then(|p| match existing.as_ref().and_then(|e| install::downgrade_problem(e, p.version)) {
+            Some(problem) => Err(problem),
+            None => Ok(p),
+        });
         let dir_text = match (&mode, &existing, &places) {
             (Mode::Uninstall { dir }, _, _) => dir.display().to_string(),
             (_, Some(e), _) => e.dir.display().to_string(),
@@ -382,6 +392,13 @@ impl Wizard {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 for paragraph in reflow(LICENSE) {
                     ui.label(RichText::new(paragraph).size(12.5).color(theme::MUTED));
+                }
+                for (fonts, license) in FONT_LICENSES {
+                    ui.add_space(8.0);
+                    ui.label(theme::medium(fonts, 13.0));
+                    for paragraph in reflow(license) {
+                        ui.label(RichText::new(paragraph).size(12.5).color(theme::MUTED));
+                    }
                 }
             });
         });
