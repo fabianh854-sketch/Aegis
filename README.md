@@ -92,9 +92,20 @@ Diesen Schlüssel nur aus dem README im Repository nehmen, nicht von der Release
    Die Werte unter `files` müssen mit den Hashes übereinstimmen (Kleinschreibung beachten: das Manifest nutzt Kleinbuchstaben, `Get-FileHash` Großbuchstaben).
 3. Für die Zip gilt zusätzlich die Datei `aegis-vX.Y.Z-windows-x64.zip.sha256`; sie schützt nur vor Übertragungsfehlern, nicht vor Manipulation. Maßgeblich ist das signierte Manifest.
 
+## Sperren und PIN
+
+- Beim Start brauchst du dein Master-Passwort. Nach dem Sperren reicht die 6-stellige PIN, höchstens 8 Stunden lang.
+- Nach je 5 falschen Eingaben wartest du, bei PIN und Master-Passwort getrennt gezählt: 60 Sekunden, 3, 10 und 30 Minuten, 2 und 8 Stunden, 1 Tag. Danach hilft statt der PIN nur noch das Master-Passwort; beim Master-Passwort bleibt es bei 1 Tag. Der Zähler des Master-Passworts übersteht einen Neustart.
+- Nach dem Entsperren zeigt Aegis, wie viele falsche Eingaben es vorher gab.
+- Leicht erratbare PINs (Datumsangaben, Zahlenfolgen, Wiederholungen, Tastenmuster) sind verboten.
+- **Tresor löschen (standardmäßig aus):** In den Einstellungen kannst du festlegen, dass Aegis Tresor und Backup nach 5 falschen Master-Passwörtern unwiderruflich löscht. Bewahre dann eine Kopie an einem anderen Ort auf.
+
+Wartezeiten und Löschen bremsen nur Raten in Aegis selbst. Wer die Tresordatei kopiert, umgeht beides; davor schützt ein starkes Master-Passwort.
+
 ## Datenspeicherung
 
 Der Vault liegt unter `%APPDATA%\Aegis\vault.aegis`.
 Vor jedem Speichern wird die bisherige Datei als `vault.aegis.bak` gesichert.
 Nach einem Wechsel des Master-Passworts wird auch das Backup ersetzt, damit keine Kopie mit dem alten Passwort bleibt.
-Die Update-Einstellung steht in `%APPDATA%\Aegis\settings.json`, das Ergebnis der letzten Update-Prüfung in `%APPDATA%\Aegis\update.json`.
+Falsche Master-Passwörter zählt `vault.aegis.tries`; nach dem Entsperren wird die Datei gelöscht.
+Die Einstellungen zu Updates und zum Löschen des Tresors stehen in `%APPDATA%\Aegis\settings.json`, das Ergebnis der letzten Update-Prüfung in `%APPDATA%\Aegis\update.json`.

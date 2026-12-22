@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 use crate::{
     crypto::{self, KdfParams, KEY_LEN, NONCE_LEN, SALT_LEN},
     error::AegisError,
+    memory,
     session::Session,
 };
 
@@ -35,7 +36,9 @@ impl PinKey {
         let salt = crypto::random_bytes::<SALT_LEN>()?;
         let nonce = crypto::random_bytes::<NONCE_LEN>()?;
         let pin_key = crypto::derive_key(pin, &salt, params)?;
-        let wrapped = crypto::seal(&pin_key, &nonce, AAD, &self.key[..])?;
+        // 32 Byte Schlüssel + 16 Byte Prüfwert: ein Vielfaches der Blockgröße des Speicherschutzes.
+        let mut wrapped = crypto::seal(&pin_key, &nonce, AAD, &self.key[..])?;
+        memory::protect(&mut wrapped)?;
         Ok(PinLock { path: self.path, params: params.clone(), salt, nonce, wrapped })
     }
 }
@@ -47,6 +50,8 @@ pub struct PinLock {
     params: KdfParams,
     salt: [u8; SALT_LEN],
     nonce: [u8; NONCE_LEN],
+    /// Mit der PIN verschlüsselt und zusätzlich durch Windows geschützt ([`memory`]): Sonst ließen sich
+    /// mit einer Kopie des Programmspeichers alle PINs ohne Wartezeit durchprobieren.
     wrapped: Vec<u8>,
 }
 
@@ -60,8 +65,10 @@ impl PinLock {
     /// mit anderem Master-Passwort gespeichert) kommen unverändert zurück.
     pub fn unlock(&self, pin: &[u8]) -> Result<Session, AegisError> {
         let pin_key = crypto::derive_key(pin, &self.salt, &self.params)?;
+        let mut wrapped = self.wrapped.clone();
+        memory::unprotect(&mut wrapped)?;
         let plain = Zeroizing::new(
-            crypto::open(&pin_key, &self.nonce, AAD, &self.wrapped).map_err(|_| AegisError::WrongPin)?,
+            crypto::open(&pin_key, &self.nonce, AAD, &wrapped).map_err(|_| AegisError::WrongPin)?,
         );
         let key: [u8; KEY_LEN] = plain[..].try_into().map_err(|_| AegisError::Format)?;
         Session::open_with_key(&self.path, Zeroizing::new(key))
@@ -123,6 +130,17 @@ mod tests {
         let a = s.pin_key().wrap(b"482915", &fast()).unwrap();
         let b = s.pin_key().wrap(b"482915", &fast()).unwrap();
         assert_ne!(a.wrapped, b.wrapped);
+    }
+
+    /// Wer den Speicher der App kopiert, soll PINs nicht außerhalb durchprobieren können.
+    #[test]
+    fn resting_lock_does_not_open_with_the_pin_key_alone() {
+        let path = temp_dir("pin_rest").join("vault.aegis");
+        let s = Session::create(&path, b"master", &fast()).unwrap();
+        let lock = s.pin_key().wrap(b"482915", &fast()).unwrap();
+        let pin_key = crypto::derive_key(b"482915", &lock.salt, &fast()).unwrap();
+        assert!(crypto::open(&pin_key, &lock.nonce, AAD, &lock.wrapped).is_err());
+        assert!(lock.clone().unlock(b"482915").is_ok());
     }
 
     #[test]

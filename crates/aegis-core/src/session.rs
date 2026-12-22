@@ -39,7 +39,13 @@ impl Session {
 
     /// Öffnet einen Tresor. Die Parameter im Kopf werden vor der Ableitung geprüft.
     pub fn open(path: &Path, master: &[u8]) -> Result<Session, AegisError> {
-        Self::load(path, |header| crypto::derive_key(master, &header.salt, &header.params))
+        let open = |path: &Path| Self::load(path, |header| crypto::derive_key(master, &header.salt, &header.params));
+        match open(path) {
+            // Falsches Passwort und kaputte Datei sehen hier gleich aus. Öffnet das Passwort das
+            // Backup, ist es richtig und die Datei beschädigt.
+            Err(AegisError::Crypto) if open(&storage::backup_path(path)).is_ok() => Err(AegisError::Damaged),
+            result => result,
+        }
     }
 
     /// Öffnet den Tresor mit einem bereits bekannten Schlüssel (PIN-Entsperren).
@@ -200,12 +206,28 @@ mod tests {
         assert!(matches!(Session::open(&path, b"falsch"), Err(AegisError::Crypto)));
     }
 
+    /// Sonst würde ein richtiges Passwort als Fehlversuch zählen, nur weil die Datei kaputt ist.
+    #[test]
+    fn right_password_on_damaged_file_is_reported_as_damage() {
+        let path = temp_dir("s_damaged").join("vault.aegis");
+        let mut s = Session::create(&path, b"master", &fast()).unwrap();
+        s.commit(with_entry("A")).unwrap();
+        s.commit(with_entry("B")).unwrap();
+        drop(s);
+        let mut data = fs::read(&path).unwrap();
+        data[20] ^= 0x01; // Salz im Dateikopf
+        fs::write(&path, &data).unwrap();
+        assert!(matches!(Session::open(&path, b"master"), Err(AegisError::Damaged)));
+        assert!(matches!(Session::open(&path, b"falsch"), Err(AegisError::Crypto)));
+    }
+
     #[test]
     fn tampered_file_fails() {
         let path = temp_dir("s_tamper").join("vault.aegis");
         let mut s = Session::create(&path, b"master", &fast()).unwrap();
         s.commit(with_entry("A")).unwrap();
         drop(s);
+        fs::remove_file(backup_path(&path)).unwrap();
         let mut data = fs::read(&path).unwrap();
         let last = data.len() - 1;
         data[last] ^= 0x01;
