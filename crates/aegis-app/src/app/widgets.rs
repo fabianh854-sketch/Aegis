@@ -17,6 +17,10 @@ pub(super) enum Icon {
     Key,
     Gear,
     Door,
+    Plus,
+    Open,
+    Back,
+    Close,
 }
 
 /// Eintrag der Seitenleiste: 36 px hoch, Symbol links, Text 14 px. Eingeklappt nur das Symbol.
@@ -50,8 +54,8 @@ pub(super) fn nav_button(ui: &mut egui::Ui, selected: bool, icon: Icon, label: &
     response.on_hover_text(label).clicked()
 }
 
-/// Navigationssymbole als feine Linienzeichnungen, ca. 12 × 12 px, ohne gefüllte Flächen.
-fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egui::Color32) {
+/// Symbole als feine Linienzeichnungen, ca. 12 × 12 px, ohne gefüllte Flächen.
+pub(super) fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egui::Color32) {
     let stroke = Stroke::new(ICON_STROKE, color);
     let p = |dx: f32, dy: f32| egui::pos2(c.x + dx, c.y + dy);
     match icon {
@@ -99,7 +103,36 @@ fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egui::Color32)
             painter.line_segment([p(-6.0, 5.5), p(6.0, 5.5)], stroke);
             painter.circle_filled(p(1.6, 0.0), 0.95, color);
         }
+        Icon::Plus => {
+            painter.line_segment([p(-5.5, 0.0), p(5.5, 0.0)], stroke);
+            painter.line_segment([p(0.0, -5.5), p(0.0, 5.5)], stroke);
+        }
+        Icon::Open => {
+            painter.add(egui::Shape::line(vec![p(-2.0, -4.5), p(2.5, 0.0), p(-2.0, 4.5)], stroke));
+        }
+        Icon::Back => {
+            painter.line_segment([p(-6.0, 0.0), p(6.0, 0.0)], stroke);
+            painter.add(egui::Shape::line(vec![p(-1.5, -4.5), p(-6.0, 0.0), p(-1.5, 4.5)], stroke));
+        }
+        Icon::Close => {
+            painter.line_segment([p(-3.5, -3.5), p(3.5, 3.5)], stroke);
+            painter.line_segment([p(-3.5, 3.5), p(3.5, -3.5)], stroke);
+        }
     }
+}
+
+/// Quadratischer Knopf nur mit Symbol. `label` erscheint beim Überfahren und ist der Name für
+/// Vorleseprogramme.
+pub(super) fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str, size: f32, accent: bool) -> bool {
+    let (button, color) = if accent {
+        (theme::accent_button(""), theme::ACCENT_TEXT)
+    } else {
+        (theme::secondary_button(""), theme::TEXT)
+    };
+    let response = ui.add_sized(egui::Vec2::splat(size), button.min_size(egui::Vec2::ZERO));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    draw_icon(ui.painter(), icon, response.rect.center(), color);
+    response.on_hover_text(label).clicked()
 }
 
 pub(super) fn avatar(ui: &mut egui::Ui, title: &str) {

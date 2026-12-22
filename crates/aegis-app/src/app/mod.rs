@@ -110,6 +110,8 @@ pub struct AegisApp {
     /// Startbildschirm mit Update-Prüfung; nur nach dem Öffnen der App, nie nach dem Sperren.
     splash: Option<Splash>,
     search: String,
+    /// Das Suchfeld ist aufgeklappt; sonst steht dort nur die Lupe.
+    search_open: bool,
     focus_search: bool,
     editor: Option<Editor>,
     /// War beim letzten Durchlauf ein Eintrag offen? Nach dem Schließen wird sein Textverlauf gelöscht.
@@ -192,6 +194,7 @@ impl Default for AegisApp {
             logo: None,
             splash: None,
             search: String::new(),
+            search_open: false,
             focus_search: false,
             editor: None,
             editor_was_open: false,
@@ -419,7 +422,7 @@ impl AegisApp {
         ui.spacing_mut().item_spacing.y = if open { 2.0 } else { 10.0 };
         if !open && nav_button(&mut ui, false, Icon::Search, "Suchen", open) {
             self.nav = Nav::Entries;
-            self.focus_search = true;
+            self.open_search();
         }
         let items = [
             (Nav::Entries, Icon::List, "Alle Einträge"),
@@ -451,6 +454,7 @@ impl AegisApp {
         self.password.zeroize();
         self.confirm.zeroize();
         self.search.zeroize();
+        self.search_open = false;
         self.current_master.zeroize();
         self.new_master.zeroize();
         self.new_master_confirm.zeroize();

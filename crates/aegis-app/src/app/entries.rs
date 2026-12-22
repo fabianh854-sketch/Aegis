@@ -2,11 +2,11 @@
 
 use aegis_core::{Entry, Session};
 use aegis_ui::theme;
-use eframe::egui::{self, Align, FontId, Layout, Margin, RichText, Rounding, Stroke};
-use zeroize::Zeroizing;
+use eframe::egui::{self, Align, FontId, Layout, Margin, Rounding, Stroke};
+use zeroize::{Zeroize, Zeroizing};
 
 use super::{
-    widgets::{avatar, strength_bars},
+    widgets::{avatar, draw_icon, icon_button, strength_bars, Icon},
     AegisApp,
 };
 
@@ -18,7 +18,7 @@ pub(super) struct Editor {
     original: Entry,
     pub(super) reveal: bool,
     confirm_delete: bool,
-    confirm_cancel: bool,
+    confirm_discard: bool,
 }
 
 impl AegisApp {
@@ -45,19 +45,11 @@ impl AegisApp {
             ui.set_min_height(36.0);
             ui.label(theme::heading("Einträge", 28.0));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(theme::accent_button("+ Neuer Eintrag")).clicked() {
-                    new_entry = true;
-                }
-                let search = ui.add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .hint_text(theme::muted("Suchen", 13.0))
-                        .font(FontId::proportional(13.0))
-                        .margin(Margin::symmetric(10.0, 9.0))
-                        .desired_width(200.0),
-                );
-                if self.focus_search {
-                    search.request_focus();
-                    self.focus_search = false;
+                new_entry = icon_button(ui, Icon::Plus, "Neuer Eintrag", 36.0, true);
+                if self.search_open {
+                    self.search_field(ui);
+                } else if icon_button(ui, Icon::Search, "Suchen", 36.0, false) {
+                    self.open_search();
                 }
             });
         });
@@ -92,11 +84,7 @@ impl AegisApp {
                                             ui.label(theme::muted(username.as_str(), 13.0));
                                         });
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            let details = egui::Button::new(RichText::new("Details").size(13.0))
-                                                .fill(egui::Color32::TRANSPARENT)
-                                                .stroke(Stroke::new(1.0_f32, theme::BORDER))
-                                                .min_size(egui::vec2(0.0, 30.0));
-                                            if ui.add(details).clicked() {
+                                            if icon_button(ui, Icon::Open, "Details", 32.0, false) {
                                                 open_index = Some(*index);
                                             }
                                         });
@@ -130,6 +118,52 @@ impl AegisApp {
         }
     }
 
+    pub(super) fn open_search(&mut self) {
+        self.search_open = true;
+        self.focus_search = true;
+    }
+
+    /// Aufgeklapptes Suchfeld mit Lupe und Kreuz. Klappt ohne Suchtext von selbst wieder zu; mit
+    /// Suchtext bleibt es offen, damit immer zu sehen ist, warum Einträge fehlen.
+    fn search_field(&mut self, ui: &mut egui::Ui) {
+        let id = egui::Id::new("entry_search");
+        if std::mem::take(&mut self.focus_search) {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let focused = ui.memory(|m| m.has_focus(id));
+        let mut close = false;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(220.0, 36.0), egui::Sense::hover());
+        let border = Stroke::new(1.0_f32, if focused { theme::ACCENT } else { theme::BORDER });
+        ui.painter().rect(rect, 8.0, theme::SURFACE, border);
+        draw_icon(ui.painter(), Icon::Search, egui::pos2(rect.left() + 17.0, rect.center().y), theme::MUTED);
+
+        let cross = egui::Rect::from_min_max(egui::pos2(rect.right() - 32.0, rect.top()), rect.max);
+        let cross = ui.interact(cross, id.with("close"), egui::Sense::click());
+        cross.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Suche schließen"));
+        let color = if cross.hovered() { theme::TEXT } else { theme::MUTED };
+        draw_icon(ui.painter(), Icon::Close, cross.rect.center(), color);
+        close |= cross.on_hover_text("Suche schließen").clicked();
+
+        let text = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 34.0, rect.top()),
+            egui::pos2(rect.right() - 34.0, rect.bottom()),
+        );
+        let field = egui::TextEdit::singleline(&mut self.search)
+            .id(id)
+            .frame(false)
+            .margin(Margin::ZERO)
+            .hint_text(theme::muted("Suchen", 13.0))
+            .font(FontId::proportional(13.0))
+            .vertical_align(Align::Center);
+        let field = ui.put(text, field);
+        close |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+        close |= self.search.is_empty() && !field.has_focus();
+        if close {
+            self.search.zeroize();
+            self.search_open = false;
+        }
+    }
+
     pub(super) fn open_editor(&mut self, index: Option<usize>) {
         let entry = match (index, &self.session) {
             (Some(i), Some(session)) => session.vault().entries[i].clone(),
@@ -141,7 +175,7 @@ impl AegisApp {
             entry,
             reveal: false,
             confirm_delete: false,
-            confirm_cancel: false,
+            confirm_discard: false,
         });
     }
 
@@ -152,24 +186,29 @@ impl AegisApp {
             Some(e) if !e.entry.title.trim().is_empty() => e.entry.title.clone(),
             _ => "Neuer Eintrag".to_string(),
         };
-        let confirm_cancel = self.editor.as_ref().is_some_and(|e| e.confirm_cancel);
+        let confirm_discard = self.editor.as_ref().is_some_and(|e| e.confirm_discard);
         let mut save = false;
-        let mut cancel = false;
+        let mut back = false;
+        let mut discard = false;
         let mut delete = false;
         let mut copy = false;
 
         ui.horizontal(|ui| {
             ui.set_min_height(36.0);
-            ui.label(theme::heading(heading, 28.0));
+            ui.spacing_mut().item_spacing.x = 14.0;
+            back = icon_button(ui, Icon::Back, "Zurück", 36.0, false);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if ui.add(theme::accent_button("Speichern")).clicked() {
                     save = true;
                 }
-                let label = if confirm_cancel { "Änderungen verwerfen?" } else { "Abbrechen" };
-                if ui.add(theme::secondary_button(label)).clicked() {
-                    cancel = true;
+                if confirm_discard && ui.add(theme::secondary_button("Änderungen verwerfen")).clicked() {
+                    discard = true;
                 }
+                // Zuletzt, damit ein langer Titel vor den Knöpfen endet statt darunter.
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(egui::Label::new(theme::heading(heading, 28.0)).truncate());
+                });
             });
         });
         ui.add_space(14.0);
@@ -258,14 +297,13 @@ impl AegisApp {
             }
         }
 
-        // Abbrechen mit ungespeicherten Änderungen braucht einen zweiten Klick.
-        if cancel {
-            if editor.entry != editor.original && !editor.confirm_cancel {
-                editor.confirm_cancel = true;
-            } else {
-                self.editor = None;
-                self.status.clear();
-            }
+        // Der Pfeil verwirft nie ungespeicherte Änderungen, auch nicht bei einem Doppelklick. Gibt es
+        // welche, erscheint neben „Speichern“ ein eigener Knopf zum Verwerfen.
+        let changed = editor.entry != editor.original;
+        editor.confirm_discard = changed && (editor.confirm_discard || back);
+        if discard || (back && !changed) {
+            self.editor = None;
+            self.status.clear();
         }
         if copy {
             if let Some(editor) = self.editor.as_ref() {
