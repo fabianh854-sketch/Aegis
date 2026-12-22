@@ -443,7 +443,7 @@ impl AegisApp {
         let lock_rect =
             Rect::from_min_size(egui::pos2(inner.left(), inner.bottom() - 36.0), egui::vec2(lock_width, 36.0));
         let mut lock_ui = ui.new_child(UiBuilder::new().max_rect(lock_rect));
-        if nav_button(&mut lock_ui, false, Icon::Door, "Sperren", open) {
+        if nav_button(&mut lock_ui, false, Icon::Exit, "Sperren", open) {
             self.lock(lock_ui.ctx());
         }
     }

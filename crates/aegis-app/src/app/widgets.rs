@@ -16,7 +16,7 @@ pub(super) enum Icon {
     List,
     Key,
     Gear,
-    Door,
+    Exit,
     Plus,
     Open,
     Back,
@@ -31,7 +31,7 @@ pub(super) fn nav_button(ui: &mut egui::Ui, selected: bool, icon: Icon, label: &
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 36.0), Sense::click());
     // Sperren ist im Entwurf rot markiert.
     let color = match icon {
-        Icon::Door => theme::DANGER,
+        Icon::Exit => theme::DANGER,
         _ if selected => theme::TEXT,
         _ => theme::MUTED,
     };
@@ -98,12 +98,12 @@ pub(super) fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egu
             painter.add(egui::Shape::closed_line(outline, stroke));
             painter.circle_stroke(c, 1.9, stroke);
         }
-        Icon::Door => {
-            // Geschlossene Tür mit Knauf, oben leicht abgeschrägt. Auf halben Pixeln, damit sie scharf ist.
-            let outline =
-                [p(-2.5, -5.5), p(2.5, -5.5), p(3.5, -4.5), p(3.5, 5.5), p(-3.5, 5.5), p(-3.5, -4.5)].to_vec();
-            painter.add(egui::Shape::closed_line(outline, stroke));
-            painter.circle_filled(p(1.0, 0.5), 0.95, color);
+        Icon::Exit => {
+            // Offener Türrahmen, aus dem ein Pfeil nach rechts zeigt. Auf halben Pixeln, damit er scharf ist.
+            let frame = [p(0.5, -5.5), p(-3.5, -5.5), p(-4.5, -4.5), p(-4.5, 4.5), p(-3.5, 5.5), p(0.5, 5.5)];
+            painter.add(egui::Shape::line(frame.to_vec(), stroke));
+            painter.line_segment([p(-1.5, 0.5), p(5.5, 0.5)], stroke);
+            painter.add(egui::Shape::line(vec![p(3.0, -2.0), p(5.5, 0.5), p(3.0, 3.0)], stroke));
         }
         Icon::Plus => {
             painter.line_segment([p(-5.5, 0.0), p(5.5, 0.0)], stroke);
