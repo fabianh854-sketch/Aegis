@@ -20,7 +20,7 @@ use std::{
 };
 
 use aegis_core::{KdfParams, PinLock, Session, Vault, VaultFiles};
-use aegis_ui::theme;
+use aegis_ui::{theme, window_buttons};
 use aegis_update::UpdateStatus;
 use eframe::egui::{self, Align, Layout, Rect, Rounding, Stroke, UiBuilder};
 use zeroize::{Zeroize, Zeroizing};
@@ -31,7 +31,6 @@ use self::{
     secret_fields::forget_all_text_edits,
     title_bar::{
         repeats_badge, title_bar, title_mark_image, title_notices, update_badge, UpdateBadge, TITLE_BAR_HEIGHT,
-        WINDOW_BUTTONS_WIDTH,
     },
     unlock::{UnlockKind, UnlockResult},
     update_check::{BannerAction, Splash, UpdatePoll},
@@ -339,7 +338,7 @@ impl AegisApp {
             let status = if unlocked { self.status.as_str() } else { "" };
             let notices = Rect::from_min_max(
                 egui::pos2(left_end + 16.0, title_rect.top()),
-                egui::pos2(title_rect.right() - WINDOW_BUTTONS_WIDTH - 10.0, title_rect.bottom()),
+                egui::pos2(title_rect.right() - window_buttons::WIDTH - 10.0, title_rect.bottom()),
             );
             let detail = updates::banner_text(&banner);
             let mut banner_action = title_notices(ui, notices, &badge, detail.as_deref(), status, self.status_error);
