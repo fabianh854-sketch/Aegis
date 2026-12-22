@@ -8,7 +8,7 @@ use std::{
 
 use aegis_update::UpdateStatus;
 
-/// Was die Hinweisleiste unter der Titelleiste zeigt.
+/// Update-Hinweis rechts in der Titelleiste und auf dem Startbildschirm.
 #[derive(Debug, PartialEq)]
 pub enum Banner {
     Hidden,
@@ -48,7 +48,7 @@ pub fn select_banner(install_failure: Option<&str>, status: Option<&UpdateStatus
 }
 
 /// Rückmeldung für „Jetzt nach Updates suchen“: (Text, ist Fehler).
-/// `None`, wenn die Hinweisleiste das Ergebnis zeigt.
+/// `None`, wenn der Update-Hinweis das Ergebnis zeigt.
 pub fn check_notice(status: &UpdateStatus) -> Option<(String, bool)> {
     match status {
         UpdateStatus::None { .. } => Some(("Kein Update verfügbar".to_string(), false)),
@@ -80,7 +80,7 @@ pub fn banner_for(status: Option<&UpdateStatus>, dismissed: bool) -> Banner {
     }
 }
 
-/// Text der Hinweisleiste; `None`, wenn sie verborgen ist.
+/// Ausführlicher Text des Update-Hinweises; `None`, wenn es keinen gibt.
 pub fn banner_text(banner: &Banner) -> Option<String> {
     match banner {
         Banner::Hidden => None,
@@ -220,7 +220,7 @@ mod tests {
         let s = UpdateStatus::Unconfirmed { checked_at: 5 };
         assert_eq!(banner_for(Some(&s), false), Banner::Unconfirmed);
         assert_eq!(banner_for(Some(&s), true), Banner::Unconfirmed);
-        assert_eq!(check_notice(&s), None, "die Hinweisleiste zeigt es");
+        assert_eq!(check_notice(&s), None, "der Update-Hinweis zeigt es");
         assert!(banner_text(&Banner::Unconfirmed).unwrap().starts_with("Update-Status nicht bestätigt"));
     }
 
@@ -322,7 +322,7 @@ mod tests {
             check_notice(&err),
             Some(("Update-Prüfung fehlgeschlagen: Netzwerkfehler: offline".to_string(), true))
         );
-        // Diese Ergebnisse zeigt die Hinweisleiste.
+        // Diese Ergebnisse zeigt der Update-Hinweis.
         assert_eq!(check_notice(&available(false)), None);
         let rejected = UpdateStatus::Rejected { checked_at: 1, version: v("0.1.1"), reason: "Signatur".into() };
         assert_eq!(check_notice(&rejected), None);
