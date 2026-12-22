@@ -13,7 +13,7 @@ mod testutil;
 use std::path::{Path, PathBuf};
 
 use aegis_update::{
-    installed, now, staging_dir, status_path, write_status, Decision, UpdateError, UpdateStatus, APP_EXE, TRUSTED_KEYS,
+    installed, now, staging_dir, status_path, write_status, Decision, KeySet, UpdateError, UpdateStatus, APP_EXE,
 };
 
 use crate::{
@@ -78,7 +78,7 @@ fn run_check(fetch: &dyn Fetch) -> UpdateStatus {
     if let Ok(target) = target_dir() {
         cleanup_old(&target);
     }
-    match check(fetch, installed(), TRUSTED_KEYS, now()) {
+    match check(fetch, installed(), &KeySet::BUILT_IN, now()) {
         Ok(decision) => status_from(&decision, now()),
         Err(e) => error_status(&e, false),
     }
@@ -97,7 +97,7 @@ enum Installed {
 /// Prüft erneut (update.json ist nicht vertrauenswürdig), lädt, prüft, wartet und ersetzt.
 fn install(fetch: &dyn Fetch, target: &Path, wait_pid: u32) -> Result<Installed, UpdateError> {
     cleanup_old(target);
-    let (decision, releases) = check_releases(fetch, installed(), TRUSTED_KEYS, now())?;
+    let (decision, releases) = check_releases(fetch, installed(), &KeySet::BUILT_IN, now())?;
     let Decision::Available { manifest, .. } = decision else {
         return Ok(Installed::NotAvailable(status_from(&decision, now())));
     };

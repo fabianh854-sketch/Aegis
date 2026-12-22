@@ -15,6 +15,10 @@ pub const UPDATER_EXE: &str = "aegis-updater.exe";
 pub const MANIFEST_NAME: &str = "aegis-manifest.json";
 /// Signatur zu [`MANIFEST_NAME`].
 pub const SIGNATURE_NAME: &str = "aegis-manifest.json.minisig";
+/// Vom Notfallschlüssel signierter Schlüsselwechsel; liegt seit dem ersten Wechsel jedem Release bei.
+pub const KEY_CHANGE_NAME: &str = "aegis-key.json";
+/// Signatur zu [`KEY_CHANGE_NAME`].
+pub const KEY_CHANGE_SIGNATURE_NAME: &str = "aegis-key.json.minisig";
 /// HKCU: Eintrag unter „Einstellungen → Apps“. Der Installer legt ihn an, die App hält die Version aktuell.
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Aegis";
 

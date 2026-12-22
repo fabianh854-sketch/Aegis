@@ -9,7 +9,8 @@ use std::{
 };
 
 use aegis_update::{
-    sha256_hex, FileEntry, Manifest, UpdateError, Version, MANIFEST_NAME, SIGNATURE_NAME, VALIDITY_SECS,
+    sha256_hex, FileEntry, KeyChange, Manifest, UpdateError, Version, KEY_CHANGE_NAME, KEY_CHANGE_SIGNATURE_NAME,
+    MANIFEST_NAME, SIGNATURE_NAME, VALIDITY_SECS,
 };
 use serde_json::{json, Value};
 
@@ -131,6 +132,17 @@ pub fn publish(fetch: &mut FakeFetch, key: &Key, tag: &str) -> Value {
         assets.push((name, url));
     }
     release_entry(tag, false, false, &assets)
+}
+
+/// Legt einem veröffentlichten Release einen mit `signer` signierten Schlüsselwechsel bei.
+pub fn attach_key_change(fetch: &mut FakeFetch, entry: &mut Value, tag: &str, signer: &Key, change: &KeyChange) {
+    let json = serde_json::to_vec(change).unwrap();
+    let sig = signer.sign(&json).into_bytes();
+    for (name, data) in [(KEY_CHANGE_NAME, json), (KEY_CHANGE_SIGNATURE_NAME, sig)] {
+        let url = asset_url(tag, name);
+        fetch.files.insert(url.clone(), data);
+        entry["assets"].as_array_mut().unwrap().push(json!({ "name": name, "browser_download_url": url, "size": 1 }));
+    }
 }
 
 pub fn set_releases(fetch: &mut FakeFetch, entries: Vec<Value>) {

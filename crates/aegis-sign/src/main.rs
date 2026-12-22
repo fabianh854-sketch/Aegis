@@ -1,10 +1,15 @@
 //! Lokales Signierwerkzeug des Maintainers für Manifeste und Installer (wird nie ausgeliefert).
 //!
-//! `keygen`, `manifest` und `refresh`; siehe `usage()`.
+//! `keygen`, `manifest`, `refresh` und für den Notfall `recovery-keygen`, `recovery-check`, `rotate`;
+//! siehe `usage()`.
 
 mod build;
+mod recovery;
 
-use aegis_update::{now, Manifest, Version, MANIFEST_NAME, SIGNATURE_NAME, TRUSTED_KEYS};
+use aegis_update::{
+    now, write_atomic, KeySet, Manifest, Version, KEY_CHANGE_NAME, KEY_CHANGE_SIGNATURE_NAME, MANIFEST_NAME,
+    RECOVERY_KEYS, SIGNATURE_NAME, TRUSTED_KEYS,
+};
 use minisign::{KeyPair, PublicKey, SecretKey};
 use std::{
     collections::HashMap,
@@ -19,9 +24,15 @@ fn usage() -> String {
      aegis-sign setup --version X.Y.Z --key <aegis.key> --file <aegis-vX.Y.Z-setup.exe>\n  \
      aegis-sign manifest --version X.Y.Z --key <aegis.key> --app <aegis.exe> \
      --updater <aegis-updater.exe> [--previous <manifest.json> --previous-sig <manifest.json.minisig>] [--security] --out <ordner>\n  \
-     aegis-sign refresh --key <aegis.key> --manifest <json> --sig <minisig> --out <ordner>"
+     aegis-sign refresh --key <aegis.key> --manifest <json> --sig <minisig> --out <ordner>\n  \
+     aegis-sign recovery-keygen --dir <ordner auf dem stick>\n  \
+     aegis-sign recovery-check --key <notfall.key>\n  \
+     aegis-sign rotate --recovery-key <notfall.key> --dir <schlüsselordner> --repo <repository>"
         .to_string()
 }
+
+const RECOVERY_KEY_FILE: &str = "notfall.key";
+const RECOVERY_PUB_FILE: &str = "notfall.pub";
 
 /// Zerlegt `--name wert`-Paare und Schalter; unbekannte oder doppelte Angaben sind Fehler.
 fn parse_flags(
@@ -116,38 +127,175 @@ fn keygen(args: &[String]) -> Result<(), String> {
         ));
     }
     // Passwort vor dem Anlegen der Dateien abfragen und prüfen.
-    let password = rpassword::prompt_password("Passwort für den Signierschlüssel: ")
-        .map_err(|e| format!("Passwort lesen: {e}"))?;
-    let confirm = rpassword::prompt_password("Passwort wiederholen: ").map_err(|e| format!("Passwort lesen: {e}"))?;
-    check_new_password(&password, &confirm)?;
-    fs::create_dir_all(&dir).map_err(|e| format!("{} anlegen: {e}", dir.display()))?;
-    // create_new: schlägt fehl, falls die Datei inzwischen existiert.
-    let open = |p: &Path| {
-        OpenOptions::new().write(true).create_new(true).open(p).map_err(|e| format!("{} anlegen: {e}", p.display()))
-    };
-    let pub_file = open(&pub_path)?;
-    let key_file = match open(&key_path) {
-        Ok(f) => f,
-        Err(e) => {
-            let _ = fs::remove_file(&pub_path);
-            return Err(e);
-        }
-    };
-    // Das geprüfte Passwort wird ausdrücklich übergeben (keine minisign-Abfrage).
-    let KeyPair { pk, .. } = KeyPair::generate_and_write_encrypted_keypair(pub_file, key_file, None, Some(password))
-        .map_err(|e| {
-            // Unvollständige Dateien nicht stehen lassen.
-            let _ = fs::remove_file(&key_path);
-            let _ = fs::remove_file(&pub_path);
-            format!("Schlüsselerzeugung fehlgeschlagen: {e}")
-        })?;
+    let password = ask_new_password("Passwort für den Signierschlüssel: ")?;
+    let pk = write_keypair(&key_path, &pub_path, password)?;
     eprintln!(
         "Schlüssel gespeichert: {} (verschlüsselt, sicher aufbewahren) und {}.",
         key_path.display(),
         pub_path.display()
     );
-    eprintln!("Diese Zeile in crates/aegis-update/src/keys.rs (TRUSTED_KEYS) eintragen:");
+    eprintln!("Öffentlicher Schlüssel:");
     println!("{}", pk.to_base64());
+    Ok(())
+}
+
+fn prompt(text: &str) -> Result<String, String> {
+    rpassword::prompt_password(text).map_err(|e| format!("Eingabe lesen: {e}"))
+}
+
+fn ask_new_password(text: &str) -> Result<String, String> {
+    let password = prompt(text)?;
+    let confirm = prompt("Passwort wiederholen: ")?;
+    check_new_password(&password, &confirm)?;
+    Ok(password)
+}
+
+/// Erzeugt ein verschlüsseltes Schlüsselpaar; überschreibt nie etwas und lässt nichts Halbes stehen.
+fn write_keypair(key_path: &Path, pub_path: &Path, password: String) -> Result<PublicKey, String> {
+    if let Some(dir) = key_path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{} anlegen: {e}", dir.display()))?;
+    }
+    // create_new: schlägt fehl, falls die Datei inzwischen existiert.
+    let open = |p: &Path| {
+        OpenOptions::new().write(true).create_new(true).open(p).map_err(|e| format!("{} anlegen: {e}", p.display()))
+    };
+    let pub_file = open(pub_path)?;
+    let key_file = match open(key_path) {
+        Ok(f) => f,
+        Err(e) => {
+            let _ = fs::remove_file(pub_path);
+            return Err(e);
+        }
+    };
+    // Das geprüfte Passwort wird ausdrücklich übergeben (keine minisign-Abfrage).
+    KeyPair::generate_and_write_encrypted_keypair(pub_file, key_file, None, Some(password)).map(|kp| kp.pk).map_err(
+        |e| {
+            // Unvollständige Dateien nicht stehen lassen.
+            let _ = fs::remove_file(key_path);
+            let _ = fs::remove_file(pub_path);
+            format!("Schlüsselerzeugung fehlgeschlagen: {e}")
+        },
+    )
+}
+
+/// Öffnet den Notfallschlüssel mit den abgefragten Wörtern.
+fn load_recovery_key(path: &Path) -> Result<(SecretKey, PublicKey), String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{} lesen: {e}", path.display()))?;
+    let words = recovery::normalize_words(&prompt("Notfallwörter (Eingabe bleibt unsichtbar): ")?);
+    // Ein leeres Passwort hieße für minisign: selbst nachfragen.
+    if words.is_empty() {
+        return Err("Es wurden keine Wörter eingegeben.".to_string());
+    }
+    let sk = SecretKey::from_box(text.into(), Some(words))
+        .map_err(|_| "Der Notfallschlüssel lässt sich nicht öffnen: falsche Wörter oder beschädigte Datei.")?;
+    let pk = PublicKey::from_secret_key(&sk).map_err(|e| format!("Public Key ableiten: {e}"))?;
+    Ok((sk, pk))
+}
+
+/// Erzeugt den Notfallschlüssel direkt im Zielordner (USB-Stick), geschützt durch mindestens 6 Wörter.
+fn recovery_keygen(args: &[String]) -> Result<(), String> {
+    let (values, _) = parse_flags(args, &["dir"], &[])?;
+    let dir = required(&values, "dir")?;
+    let (key_path, pub_path) = (dir.join(RECOVERY_KEY_FILE), dir.join(RECOVERY_PUB_FILE));
+    if key_path.exists() || pub_path.exists() {
+        return Err(format!("In {} liegt schon ein Notfallschlüssel; es wird nichts überschrieben.", dir.display()));
+    }
+    let words = prompt("Notfallwörter (Eingabe bleibt unsichtbar): ")?;
+    let confirm = prompt("Notfallwörter wiederholen: ")?;
+    let words = recovery::check_new_words(&words, &confirm)?;
+    let pk = write_keypair(&key_path, &pub_path, words.clone())?;
+    // Gleich vom Stick zurücklesen: Ein defekter Stick soll jetzt auffallen, nicht erst im Notfall.
+    let readable = SecretKey::from_file(&key_path, Some(words)).and_then(|sk| PublicKey::from_secret_key(&sk));
+    if readable.is_ok_and(|back| back == pk) {
+        eprintln!("Zur Probe zurückgelesen und geöffnet: in Ordnung.");
+    } else {
+        return Err(format!("{} lässt sich nicht zurücklesen. Bitte einen anderen Stick nehmen.", key_path.display()));
+    }
+    eprintln!("Notfallschlüssel gespeichert: {}", key_path.display());
+    eprintln!("Öffentlicher Teil (Key-ID {}, darf jeder sehen):", recovery::key_id(&pk));
+    println!("{}", pk.to_base64());
+    Ok(())
+}
+
+/// Probe: Lässt sich der Notfallschlüssel öffnen, und kennt Aegis ihn?
+fn recovery_check(args: &[String]) -> Result<(), String> {
+    let (values, _) = parse_flags(args, &["key"], &[])?;
+    let (_, pk) = load_recovery_key(&required(&values, "key")?)?;
+    println!("Der Notfallschlüssel lässt sich öffnen (Key-ID {}).", recovery::key_id(&pk));
+    println!("{}", pk.to_base64());
+    if RECOVERY_KEYS.contains(&pk.to_base64().as_str()) {
+        println!("Er ist in diesem Stand von Aegis eingetragen.");
+        Ok(())
+    } else {
+        Err("Er ist in diesem Stand von Aegis NICHT eingetragen (RECOVERY_KEYS in keys.rs).".to_string())
+    }
+}
+
+/// Erster freier Name `aegis-alt-<n>` im Ordner.
+fn free_old_name(dir: &Path) -> String {
+    (1u32..)
+        .map(|n| format!("aegis-alt-{n}"))
+        .find(|name| !dir.join(format!("{name}.key")).exists() && !dir.join(format!("{name}.pub")).exists())
+        .expect("ein freier Name existiert")
+}
+
+/// Notfall: neuer Hauptschlüssel, Wechsel mit dem Notfallschlüssel signieren, Quelltext anpassen.
+fn rotate(args: &[String]) -> Result<(), String> {
+    let (values, _) = parse_flags(args, &["recovery-key", "dir", "repo"], &[])?;
+    let recovery_path = required(&values, "recovery-key")?;
+    let dir = required(&values, "dir")?;
+    let repo = required(&values, "repo")?;
+    let keys = KeySet::BUILT_IN;
+
+    // Alles prüfen, bevor etwas geändert wird.
+    let [old_main] = keys.main else {
+        return Err("In keys.rs muss genau ein Hauptschlüssel stehen.".to_string());
+    };
+    if keys.recovery.is_empty() {
+        return Err("In keys.rs ist kein Notfallschlüssel eingetragen. Ohne ihn erkennen installierte Versionen \
+                    keinen neuen Schlüssel an."
+            .to_string());
+    }
+    let keys_path = repo.join("crates/aegis-update/src/keys.rs");
+    let readme_path = repo.join("README.md");
+    let text = |p: &Path| fs::read_to_string(p).map_err(|e| format!("{} lesen: {e}", p.display()));
+    if text(&keys_path)?.replace("\r\n", "\n") != recovery::render_keys_source(keys.main, keys.serial, keys.recovery)? {
+        return Err(
+            "keys.rs passt nicht zu diesem Signierwerkzeug. Werkzeug aus demselben Stand neu bauen.".to_string()
+        );
+    }
+    let readme = text(&readme_path)?;
+    recovery::replace_in_readme(&readme, old_main, old_main)?;
+
+    let (recovery_sk, recovery_pk) = load_recovery_key(&recovery_path)?;
+    if !keys.recovery.contains(&recovery_pk.to_base64().as_str()) {
+        return Err("Dieser Notfallschlüssel ist nicht in Aegis eingetragen (falscher Stick?).".to_string());
+    }
+    println!("Notfallschlüssel erkannt. Jetzt bekommt der neue Hauptschlüssel ein Passwort.");
+    let password = ask_new_password("Neues Passwort für den neuen Hauptschlüssel: ")?;
+
+    // Den alten Schlüssel nur beiseitelegen: Löschen kommt erst, wenn das Notfall-Update veröffentlicht ist.
+    let (key_path, pub_path) = (dir.join("aegis.key"), dir.join("aegis.pub"));
+    let old_name = free_old_name(&dir);
+    for (path, ext) in [(&key_path, "key"), (&pub_path, "pub")] {
+        if path.exists() {
+            let target = dir.join(format!("{old_name}.{ext}"));
+            fs::rename(path, &target).map_err(|e| format!("{} umbenennen: {e}", path.display()))?;
+            println!("Alter Schlüssel beiseitegelegt: {}", target.display());
+        }
+    }
+    let new_main = write_keypair(&key_path, &pub_path, password)?.to_base64();
+    let signed = recovery::sign_change(&recovery_sk, &recovery_pk, &keys, &new_main)?;
+
+    // keys.rs zuletzt: Erst damit gilt der Wechsel im Quelltext.
+    let change_dir = repo.join("crates/aegis-update/keys");
+    let write = |p: PathBuf, data: &[u8]| write_atomic(&p, data).map_err(|e| format!("{} schreiben: {e}", p.display()));
+    write(change_dir.join(KEY_CHANGE_NAME), &signed.json)?;
+    write(change_dir.join(KEY_CHANGE_SIGNATURE_NAME), signed.signature.as_bytes())?;
+    write(readme_path, recovery::replace_in_readme(&readme, old_main, &new_main)?.as_bytes())?;
+    write(keys_path, recovery::render_keys_source(&[&new_main], keys.serial + 1, keys.recovery)?.as_bytes())?;
+    println!("Neuer Hauptschlüssel: {}", key_path.display());
+    println!("{new_main}");
     Ok(())
 }
 
@@ -229,6 +377,9 @@ fn run(args: &[String]) -> Result<(), String> {
         Some((cmd, rest)) if cmd == "manifest" => manifest(rest),
         Some((cmd, rest)) if cmd == "setup" => setup(rest),
         Some((cmd, rest)) if cmd == "refresh" => refresh(rest),
+        Some((cmd, rest)) if cmd == "recovery-keygen" => recovery_keygen(rest),
+        Some((cmd, rest)) if cmd == "recovery-check" => recovery_check(rest),
+        Some((cmd, rest)) if cmd == "rotate" => rotate(rest),
         _ => Err(usage()),
     }
 }

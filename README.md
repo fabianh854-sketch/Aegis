@@ -49,7 +49,7 @@ cargo build --release --offline
 Beim Start fragt Aegis (wenn eingeschaltet) im Hintergrund bei GitHub nach einer neueren Version:
 
 - **Aegis selbst hat kein Netzwerk.** `aegis.exe` enthält keinen Netzwerkcode. Nur das getrennte Programm `aegis-updater.exe` im selben Ordner redet mit GitHub (ausschließlich HTTPS über das in Windows enthaltene `curl.exe`) und lädt nur Release-Dateien von `fabianh854-sketch/Aegis`.
-- Jedes Release enthält ein **signiertes Manifest** (`aegis-manifest.json` und `aegis-manifest.json.minisig`). Der Updater übernimmt Version, Sicherheitsstatus und Prüfsummen ausschließlich aus einem Manifest, dessen Signatur zum fest eingebauten öffentlichen Schlüssel passt. Kein Download wird ausgeführt oder installiert, bevor Signatur und Prüfsummen stimmen.
+- Jedes Release enthält ein **signiertes Manifest** (`aegis-manifest.json` und `aegis-manifest.json.minisig`). Der Updater übernimmt Version, Sicherheitsstatus und Prüfsummen ausschließlich aus einem Manifest, dessen Signatur zum fest eingebauten öffentlichen Schlüssel passt (oder zu einem neuen, den der eingebaute Notfallschlüssel bestätigt hat). Kein Download wird ausgeführt oder installiert, bevor Signatur und Prüfsummen stimmen.
 - Ältere Versionen werden nie installiert (kein Downgrade). Manifeste sind nur 7 Tage gültig; ein abgelaufenes wird nie installiert und Aegis zeigt dann „Update-Status nicht bestätigt“. Das gilt auch, wenn die neueste Version schon installiert ist: „Aktuell“ erscheint nur mit einem gültigen, nicht abgelaufenen Manifest. So fällt spätestens nach 7 Tagen auf, wenn jemand ein neueres Release versteckt.
 - Ein **Sicherheitsupdate** wird rot angezeigt. Installiert wird erst nach deinem Klick auf „Aktualisieren“: Der Tresor wird gesperrt, `aegis.exe` und `aegis-updater.exe` werden zusammen ersetzt, Aegis startet neu. Bei einem Fehler bleiben die alten Dateien.
 - **Abschalten:** Einstellungen → „Beim Start nach Updates suchen“. Dann wird bei keinem Start nachgefragt. Fehlt `aegis-updater.exe`, tut Aegis nichts in dieser Richtung.
@@ -66,9 +66,11 @@ Releases werden **lokal gebaut und signiert**, nicht in GitHub Actions. `.github
    Das Skript bricht ab bei schmutzigem Arbeitsbaum, falschem Tag, falscher Cargo-Version oder leerem `TRUSTED_KEYS`. Es zeigt alle Commits seit dem letzten Release und verlangt die Eingabe `geprüft`, führt `cargo deny check`, die Tests und den Release-Build aus, baut Manifest, Zip und Installer, fragt das Schlüsselpasswort zweimal (für das Manifest und danach für den fertigen Installer; das Skript speichert es nie) und veröffentlicht das Release mit Installer, Zip, `.sha256`, `aegis.exe`, `aegis-updater.exe`, Manifest und Signaturen.
 3. **Wöchentlich:** `pwsh scripts\refresh-manifest.ps1`. Manifeste laufen nach 7 Tagen ab; wird das vergessen, meldet Aegis bei allen Nutzern „Update-Status nicht bestätigt“, auch bei denen mit der neuesten Version. Das Skript signiert das Manifest des Releases mit der höchsten Version mit neuem Gültigkeitszeitraum neu (Version, Prüfsummen und `min_secure` bleiben gleich; das Skript prüft das vor dem Hochladen).
 
+**Hauptschlüssel verloren oder gestohlen?** Ein Notfallschlüssel auf einem USB-Stick bestätigt dann einen neuen. Einrichten mit `scripts\recovery-key.ps1`, im Notfall `scripts\change-main-key.ps1`; Anleitung: [docs/notfall-schluesselwechsel.md](docs/notfall-schluesselwechsel.md).
+
 ## Download prüfen
 
-Öffentlicher Schlüssel (minisign, Key-ID `61B77B041B1F5258`), gilt ab v0.3.2:
+Öffentlicher Schlüssel (minisign, Key-ID `61B77B041B1F5258`):
 
 ```
 RWRYUh8bBHu3Yf4urLMnCQHUtXhixoE04+ywzqGR977xc3XHk8Gj91cG
