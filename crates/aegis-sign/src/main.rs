@@ -1,4 +1,4 @@
-//! Lokales Signierwerkzeug des Maintainers (wird nie ausgeliefert).
+//! Lokales Signierwerkzeug des Maintainers für Manifeste und Installer (wird nie ausgeliefert).
 //!
 //! `keygen`, `manifest`, `refresh` und für den Notfall `recovery-keygen`, `recovery-check`, `rotate`;
 //! siehe `usage()`.
@@ -21,6 +21,7 @@ use std::{
 fn usage() -> String {
     "Verwendung:\n  \
      aegis-sign keygen --dir <ordner>\n  \
+     aegis-sign setup --version X.Y.Z --key <aegis.key> --file <aegis-vX.Y.Z-setup.exe>\n  \
      aegis-sign manifest --version X.Y.Z --key <aegis.key> --app <aegis.exe> \
      --updater <aegis-updater.exe> [--previous <manifest.json> --previous-sig <manifest.json.minisig>] [--security] --out <ordner>\n  \
      aegis-sign refresh --key <aegis.key> --manifest <json> --sig <minisig> --out <ordner>\n  \
@@ -350,10 +351,31 @@ fn refresh(args: &[String]) -> Result<(), String> {
     sign_and_write(&manifest, &sk, &pk, &out, at)
 }
 
+/// Signiert den fertigen Installer; die Signatur liegt danach als `<datei>.minisig` daneben.
+fn setup(args: &[String]) -> Result<(), String> {
+    require_trusted_keys()?;
+    let (values, _) = parse_flags(args, &["version", "key", "file"], &[])?;
+    let version: Version =
+        values.get("version").ok_or("--version fehlt.")?.parse().map_err(|e| format!("--version: {e}"))?;
+    let key = required(&values, "key")?;
+    let file = required(&values, "file")?;
+    let name = file.file_name().and_then(|n| n.to_str()).ok_or("--file nennt keine Datei.")?;
+    // Vor der Passwortabfrage prüfen.
+    build::check_setup_name(name, version)?;
+    let data = read(&file)?;
+    let (sk, pk) = load_secret_key(&key)?;
+    let sig = build::sign_setup(&sk, &pk, name, &data, version, TRUSTED_KEYS)?;
+    let sig_path = file.with_file_name(format!("{name}.minisig"));
+    fs::write(&sig_path, sig).map_err(|e| format!("Signatur schreiben: {e}"))?;
+    println!("Geschrieben: {}", sig_path.display());
+    Ok(())
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     match args.split_first() {
         Some((cmd, rest)) if cmd == "keygen" => keygen(rest),
         Some((cmd, rest)) if cmd == "manifest" => manifest(rest),
+        Some((cmd, rest)) if cmd == "setup" => setup(rest),
         Some((cmd, rest)) if cmd == "refresh" => refresh(rest),
         Some((cmd, rest)) if cmd == "recovery-keygen" => recovery_keygen(rest),
         Some((cmd, rest)) if cmd == "recovery-check" => recovery_check(rest),
@@ -407,6 +429,20 @@ mod tests {
         let err = keygen(&s(&["--dir", dir.to_str().unwrap()])).unwrap_err();
         assert!(err.contains("nichts überschrieben"));
         assert_eq!(fs::read(dir.join("aegis.key")).unwrap(), b"vorhanden");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn setup_with_a_wrong_name_is_rejected_before_the_password() {
+        let dir = std::env::temp_dir().join(format!("aegis-sign-setup-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("aegis-v0.3.5-setup.exe");
+        fs::write(&file, b"installer").unwrap();
+        // Der Schlüssel fehlt; der Name muss also vor dem Öffnen des Schlüssels auffallen.
+        let args = ["--version", "0.3.6", "--key", "fehlt.key", "--file", file.to_str().unwrap()];
+        let err = setup(&s(&args)).unwrap_err();
+        assert!(err.contains("erwartet wird aegis-v0.3.6-setup.exe"), "{err}");
+        assert!(!dir.join("aegis-v0.3.5-setup.exe.minisig").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

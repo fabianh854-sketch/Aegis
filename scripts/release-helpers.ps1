@@ -230,6 +230,7 @@ Windows SmartScreen kann beim ersten Start warnen („Unbekannter Herausgeber“
 |---|---|
 | ``$setup`` | **Der Installer** – installiert oder aktualisiert Aegis, prüft vorher die Signatur der Programmdateien |
 | ``$zip`` | Ohne Installation: entpacken und ``aegis.exe`` starten (``aegis-updater.exe`` im selben Ordner lassen) |
+| ``$setup.minisig`` | Signatur des Installers, zum Prüfen vor dem Starten |
 | ``$setup.sha256`` | Prüfsumme des Installers |
 | ``aegis.exe``, ``aegis-updater.exe`` | Lädt der eingebaute Updater automatisch – nicht von Hand nötig |
 | ``aegis-manifest.json``, ``aegis-manifest.json.minisig`` | Signiertes Manifest für den Updater – nicht von Hand nötig |
