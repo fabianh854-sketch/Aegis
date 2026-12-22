@@ -4,7 +4,6 @@ Stand: 2026-12-22, geprüft am Code von v0.3.4. Erledigtes hier löschen; der Ve
 
 ## Größere Vorhaben
 
-- **Notfallschlüssel eintragen:** Werkzeuge und Anleitung sind da (`docs/notfall-schluesselwechsel.md`). Es fehlt der öffentliche Teil des echten Notfallschlüssels in `RECOVERY_KEYS` (`crates/aegis-update/src/keys.rs`) und das Release damit.
 - **egui/eframe aktualisieren:** Von 0.29 auf die aktuelle Version. Danach können die beiden Ausnahmen in `deny.toml` (`paste`, `ttf-parser`) voraussichtlich weg. Bringt viele Änderungen an der Oberfläche mit sich.
 - **Nur eine Instanz zulassen:** Ein zweites laufendes Aegis hindert den Updater nicht am Ersetzen, weil Windows das Umbenennen laufender Programme erlaubt.
 - **Code-Signing-Zertifikat:** Ohne Zertifikat warnt Windows SmartScreen beim ersten Start des Installers.

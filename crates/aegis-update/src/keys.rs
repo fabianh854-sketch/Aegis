@@ -12,4 +12,7 @@ pub const MAIN_KEY_SERIAL: u32 = 0;
 
 /// Notfallschlüssel (nur offline auf dem USB-Stick). Er darf ausschließlich einen Schlüsselwechsel
 /// signieren, keine Manifeste.
-pub const RECOVERY_KEYS: &[&str] = &[];
+pub const RECOVERY_KEYS: &[&str] = &[
+    // Key-ID 2AAD9EBC7E321FAB
+    "RWSrHzJ+vJ6tKnENE8JJ7Wa0NKPCB+qEA3wbUpVeHYAwHEXL6AKvYYog",
+];

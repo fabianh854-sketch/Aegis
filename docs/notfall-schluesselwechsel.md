@@ -2,7 +2,7 @@
 
 Jedes Update von Aegis ist mit dem **Hauptschlüssel** signiert (`%USERPROFILE%\.aegis-signing\aegis.key` auf dem PC). Der **Notfallschlüssel** liegt nur auf einem USB-Stick, verschlüsselt mit mindestens 6 Wörtern. Er kann genau eine Sache: einen neuen Hauptschlüssel bestätigen. Updates signieren kann er nicht.
 
-Der Schutz gilt für alle, die eine Version mit eingetragenem Notfallschlüssel installiert haben. Ältere Versionen müssten von Hand neu installiert werden.
+Der Schutz gilt für alle, die v0.3.6 oder neuer installiert haben. Ältere Versionen müssten von Hand neu installiert werden.
 
 ## Vorbereitung (einmalig)
 

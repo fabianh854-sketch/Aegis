@@ -126,7 +126,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-app"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "aegis-core",
  "aegis-ui",
@@ -143,7 +143,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-core"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -157,7 +157,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-setup"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "aegis-ui",
  "aegis-update",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-sign"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "aegis-update",
  "minisign",
@@ -180,14 +180,14 @@ dependencies = [
 
 [[package]]
 name = "aegis-ui"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "eframe",
 ]
 
 [[package]]
 name = "aegis-update"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "minisign",
  "minisign-verify",
@@ -199,7 +199,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-updater"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "aegis-update",
  "embed-resource",
