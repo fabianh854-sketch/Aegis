@@ -736,6 +736,34 @@ fn icon_buttons_have_a_name_for_screen_readers() {
 }
 
 #[test]
+fn delete_button_turns_red_under_the_mouse() {
+    let (mut app, ctx) = ready_to_draw("delete-hover");
+    save_entry(&mut app, "Bank");
+    app.open_editor(Some(0));
+    let red_areas = |app: &mut AegisApp, events: Vec<egui::Event>| {
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+        let input = egui::RawInput { screen_rect, events, ..Default::default() };
+        let shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
+        let label = visible_text(&shapes, "Löschen")[0].0;
+        let red = theme::DANGER.gamma_multiply(0.22);
+        let count = shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == red)).count();
+        (count, label)
+    };
+    red_areas(&mut app, vec![]);
+    let (count, label) = red_areas(&mut app, vec![]);
+    assert_eq!(count, 0, "ohne Maus nur Text");
+    // Auch der Rand der Fläche neben dem Text zählt schon.
+    let edge = label.left_center() - egui::vec2(6.0, 0.0);
+    red_areas(&mut app, vec![egui::Event::PointerMoved(edge)]);
+    assert_eq!(red_areas(&mut app, vec![]).0, 1);
+
+    click(&mut app, &ctx, edge);
+    assert!(app.editor.is_some(), "der erste Klick fragt nur nach");
+    click(&mut app, &ctx, edge);
+    assert!(app.editor.is_none() && titles(&app).is_empty(), "der zweite löscht");
+}
+
+#[test]
 fn back_arrow_never_discards_changes() {
     let (mut app, ctx) = ready_to_draw("back-arrow");
     click(&mut app, &ctx, NEW_ENTRY_BUTTON);

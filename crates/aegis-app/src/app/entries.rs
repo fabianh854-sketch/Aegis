@@ -6,7 +6,7 @@ use eframe::egui::{self, Align, FontId, Layout, Margin, Rounding, Stroke};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
-    widgets::{avatar, draw_icon, icon_button, strength_bars, Icon},
+    widgets::{avatar, danger_button, draw_icon, icon_button, strength_bars, Icon},
     AegisApp,
 };
 
@@ -288,7 +288,7 @@ impl AegisApp {
         if !is_new {
             ui.add_space(12.0);
             let label = if editor.confirm_delete { "Wirklich löschen?" } else { "Löschen" };
-            if ui.add(theme::link_button(label, theme::DANGER, 14.0)).clicked() {
+            if danger_button(ui, label).clicked() {
                 if editor.confirm_delete {
                     delete = true;
                 } else {
