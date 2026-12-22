@@ -13,6 +13,18 @@ pub(crate) fn backup_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// `vault.aegis` → `vault.aegis.old`: die Datei, die eine Wiederherstellung ersetzt hat.
+pub(crate) fn replaced_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".old");
+    PathBuf::from(name)
+}
+
+/// Die automatische Sicherung neben dem Tresor, falls es eine gibt.
+pub fn automatic_backup(vault: &Path) -> Option<PathBuf> {
+    Some(backup_path(vault)).filter(|p| p.is_file())
+}
+
 /// Schreibt `data` in eine neue Datei mit zufälligem Namen neben `path` und sichert sie auf Platte.
 fn write_temp(path: &Path, data: &[u8]) -> Result<PathBuf, AegisError> {
     let tag: [u8; 8] = crypto::random_bytes()?;
@@ -38,19 +50,25 @@ fn write_temp(path: &Path, data: &[u8]) -> Result<PathBuf, AegisError> {
 /// Schreibt atomar: neue Temp-Datei, alte Datei als `.bak` sichern, dann Temp-Datei umbenennen.
 /// Bei einem Absturz bleibt entweder die alte oder die neue Datei. Jeder Fehler bricht ab.
 pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), AegisError> {
-    write_with(path, data, true)
+    write_with(path, data, Some(&backup_path(path)))
 }
 
 /// Wie `write_atomic`, aber ohne Backup der bisherigen Datei.
 pub(crate) fn replace(path: &Path, data: &[u8]) -> Result<(), AegisError> {
-    write_with(path, data, false)
+    write_with(path, data, None)
 }
 
-fn write_with(path: &Path, data: &[u8], backup: bool) -> Result<(), AegisError> {
+/// Für die Wiederherstellung: legt die bisherige Datei unter [`replaced_path`] ab. Die automatische
+/// Sicherung bleibt, wie sie ist; sie kann die letzte gute Kopie sein.
+pub(crate) fn replace_restored(path: &Path, data: &[u8]) -> Result<(), AegisError> {
+    write_with(path, data, Some(&replaced_path(path)))
+}
+
+fn write_with(path: &Path, data: &[u8], keep_as: Option<&Path>) -> Result<(), AegisError> {
     let tmp = write_temp(path, data)?;
     let result = (|| -> io::Result<()> {
-        if backup && path.exists() {
-            fs::copy(path, backup_path(path))?;
+        if let Some(keep_as) = keep_as.filter(|_| path.exists()) {
+            fs::copy(path, keep_as)?;
         }
         fs::rename(&tmp, path) // unter Windows wird die Zieldatei ersetzt
     })();
@@ -77,11 +95,11 @@ pub(crate) fn create_new(path: &Path, data: &[u8]) -> Result<(), AegisError> {
     Ok(())
 }
 
-/// Macht den Tresor unbrauchbar und löscht ihn: Datei, Backup und liegen gebliebene Temp-Dateien.
+/// Macht den Tresor unbrauchbar und löscht ihn: Datei, Backup, ersetzte Datei und liegen gebliebene Temp-Dateien.
 /// Versucht immer alle Dateien und meldet danach den ersten Fehler. Kopien an anderen Orten bleiben,
 /// und auf SSDs kann der Datenträger überschriebene Blöcke noch eine Weile behalten.
 pub fn destroy_vault(path: &Path) -> Result<(), AegisError> {
-    let mut targets = vec![path.to_path_buf(), backup_path(path)];
+    let mut targets = vec![path.to_path_buf(), backup_path(path), replaced_path(path)];
     let mut result = Ok(());
     match temp_files(path) {
         Ok(files) => targets.extend(files),
@@ -148,6 +166,14 @@ pub(crate) mod tests {
         dir
     }
 
+    /// Tresor und gemerkter Stand in getrennten, leeren Ordnern.
+    pub(crate) fn temp_files(name: &str) -> crate::VaultFiles {
+        crate::VaultFiles {
+            vault: temp_dir(name).join("vault.aegis"),
+            state: temp_dir(&format!("{name}_state")).join("vault-state.dat"),
+        }
+    }
+
     #[test]
     fn first_write_creates_no_backup() {
         let path = temp_dir("first").join("vault.aegis");
@@ -198,9 +224,14 @@ pub(crate) mod tests {
     fn destroy_removes_vault_backup_and_temp_files_only() {
         let dir = temp_dir("destroy");
         let path = dir.join("vault.aegis");
-        for name in
-            ["vault.aegis", "vault.aegis.bak", "vault.aegis.0011223344556677.tmp", "settings.json", "vault.aegis.txt"]
-        {
+        for name in [
+            "vault.aegis",
+            "vault.aegis.bak",
+            "vault.aegis.old",
+            "vault.aegis.0011223344556677.tmp",
+            "settings.json",
+            "vault.aegis.txt",
+        ] {
             std::fs::write(dir.join(name), b"inhalt").unwrap();
         }
         destroy_vault(&path).unwrap();

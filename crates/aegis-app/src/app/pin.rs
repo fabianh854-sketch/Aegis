@@ -2,6 +2,7 @@
 
 use std::time::{Instant, SystemTime};
 
+use aegis_core::Opened;
 use aegis_ui::theme;
 use eframe::egui::{self, Align, Layout, Rect, RichText, UiBuilder};
 use zeroize::{Zeroize, Zeroizing};
@@ -10,7 +11,7 @@ use super::{
     secret_fields::{
         forget_text_edits, keep_digits, pin_input, CURRENT_PIN_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, UNLOCK_PIN_ID,
     },
-    unlock::{wait_notice, UnlockKind},
+    unlock::{wait_notice, UnlockKind, Unlocked},
     widgets::unlock_button,
     AegisApp,
 };
@@ -24,7 +25,7 @@ impl AegisApp {
         let busy = self.pending.is_some();
         let waiting = self.pin_guard.waiting(now);
         let enabled = !busy && waiting.is_none();
-        let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, 330.0));
+        let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, 360.0));
         let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Min)));
         ui.spacing_mut().item_spacing.y = 8.0;
 
@@ -68,6 +69,10 @@ impl AegisApp {
                     forget_text_edits(ui.ctx(), &[UNLOCK_PIN_ID]);
                     self.status.clear();
                 }
+                let restore = theme::link_button("Backup wiederherstellen", theme::MUTED, 13.0);
+                if ui.add(restore).clicked() {
+                    self.open_restore(ui.ctx());
+                }
             });
         }
 
@@ -91,7 +96,10 @@ impl AegisApp {
         }
         let pin = self.pin.clone();
         self.status.clear();
-        let task = Task::spawn(move || Ok(lock.unlock(pin.as_bytes())), move || ctx.request_repaint());
+        let task = Task::spawn(
+            move || Ok(lock.unlock(pin.as_bytes()).map(|s| Unlocked::Vault(Opened::Ready(s)))),
+            move || ctx.request_repaint(),
+        );
         self.pending = Some((task, UnlockKind::Pin));
     }
 
@@ -204,7 +212,7 @@ impl AegisApp {
         if self.commit(candidate) {
             self.show_pin_form = false;
             self.start_pin_wrap(ctx);
-            self.set_status(if check_current { "PIN geändert" } else { "PIN festgelegt" }, false);
+            self.set_saved_status(if check_current { "PIN geändert" } else { "PIN festgelegt" });
         }
     }
 }

@@ -12,13 +12,14 @@ fn app(name: &str) -> (AegisApp, egui::Context) {
     let dir = std::env::temp_dir().join(format!("aegis-app-flow-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    (app_at(Ok(dir.join("vault.aegis"))), egui::Context::default())
+    let files = VaultFiles { vault: dir.join("vault.aegis"), state: dir.join("Stand").join("vault-state.dat") };
+    (app_at(Ok(files)), egui::Context::default())
 }
 
 /// Frisch gestartete App für diesen Tresor, mit schnellem Argon2.
-fn app_at(path: Result<PathBuf, String>) -> AegisApp {
+fn app_at(files: Result<VaultFiles, String>) -> AegisApp {
     let kdf = KdfParams { m_cost: 8, t_cost: 1, p_cost: 1 };
-    let mut app = AegisApp { path, kdf, ..AegisApp::default() };
+    let mut app = AegisApp { files, kdf, ..AegisApp::default() };
     app.load_master_attempts();
     app
 }
@@ -45,7 +46,7 @@ fn master(app: &mut AegisApp, ctx: &egui::Context, password: &str) {
 }
 
 fn master_at(app: &mut AegisApp, ctx: &egui::Context, password: &str, now: Instant) {
-    let first = app.path.as_ref().is_ok_and(|p| !p.exists());
+    let first = app.files.as_ref().is_ok_and(|f| !f.vault.exists());
     *app.password = password.into();
     *app.confirm = password.into();
     app.unlock(first, ctx.clone(), now);
@@ -182,7 +183,7 @@ fn eight_hours_do_not_close_an_open_vault() {
 fn wrong_masters_wait_even_after_a_restart() {
     let (mut app, ctx) = ready("master-wait");
     app.lock(&ctx);
-    let path = app.path.clone();
+    let files = app.files.clone();
     let now = Instant::now();
     master_at(&mut app, &ctx, "falsch", now);
     assert_eq!(app.status, "Falsches Master-Passwort – noch 4 Versuche, dann 60 Sekunden Wartezeit");
@@ -192,7 +193,7 @@ fn wrong_masters_wait_even_after_a_restart() {
     }
     assert_eq!(app.status, "5 falsche Master-Passwörter");
 
-    let mut app = app_at(path);
+    let mut app = app_at(files);
     let now = Instant::now();
     master_at(&mut app, &ctx, MASTER, now);
     assert!(app.session.is_none(), "die Wartezeit gilt auch nach dem Neustart");
@@ -206,7 +207,7 @@ fn wrong_masters_wait_even_after_a_restart() {
 fn missing_vault_file_is_no_failed_attempt() {
     let (mut app, ctx) = ready("master-io");
     app.lock(&ctx);
-    fs::remove_file(app.path.as_ref().unwrap()).unwrap();
+    fs::remove_file(&app.files.as_ref().unwrap().vault).unwrap();
     *app.password = MASTER.into();
     app.unlock(false, ctx.clone(), Instant::now());
     settle(&mut app, &ctx);
@@ -224,13 +225,13 @@ fn vault_is_kept_by_default() {
         now += app.master_attempts.waiting(now).unwrap_or_default();
         master_at(&mut app, &ctx, "falsch", now);
     }
-    assert!(app.path.as_ref().unwrap().exists());
+    assert!(app.files.as_ref().unwrap().vault.exists());
 }
 
 #[test]
 fn fifth_wrong_master_deletes_the_vault_when_switched_on() {
     let (mut app, ctx) = ready("delete");
-    let path = app.path.clone().unwrap();
+    let path = app.files.clone().unwrap().vault;
     let backup = path.with_extension("aegis.bak");
     assert!(backup.exists());
     app.persisted.delete_vault_after_failures = true;
@@ -271,7 +272,7 @@ fn restart_still_warns_before_the_vault_is_deleted() {
     for _ in 0..4 {
         master(&mut app, &ctx, "falsch");
     }
-    let mut app = app_at(app.path.clone());
+    let mut app = app_at(app.files.clone());
     assert_eq!(app.earlier_failures().unwrap(), "4 falsche Master-Passwörter seit dem letzten Entsperren");
     app.persisted.delete_vault_after_failures = true;
     assert_eq!(
@@ -284,7 +285,7 @@ fn restart_still_warns_before_the_vault_is_deleted() {
 #[test]
 fn deletion_follows_the_setting_on_disk() {
     let (mut app, ctx) = ready("delete-setting");
-    let path = app.path.clone().unwrap();
+    let path = app.files.clone().unwrap().vault;
     let file = path.with_file_name("settings.json");
     app.settings_path = Some(file.clone());
     app.persisted.delete_vault_after_failures = true;
@@ -372,10 +373,10 @@ fn change_pin_in_settings() {
 #[test]
 fn restart_always_asks_for_master_and_keeps_pin() {
     let (app, ctx) = ready("restart");
-    let path = app.path.clone();
+    let files = app.files.clone();
     drop(app);
     // „Neustart“: neue App, gleicher Tresor.
-    let mut app = app_at(path);
+    let mut app = app_at(files);
     assert!(app.pin_lock.is_none(), "nach dem Start keine PIN-Sperre");
     pin(&mut app, &ctx, "482915");
     assert!(app.session.is_none(), "PIN allein öffnet nach dem Start nichts");
@@ -627,4 +628,310 @@ fn app_starts_without_pin_lock() {
     // Nach dem Start gibt es keine PIN-Sperre: zuerst ist immer das Master-Passwort nötig.
     let app = AegisApp::default();
     assert!(app.pin_lock.is_none() && app.session.is_none());
+}
+
+fn vault_path(app: &AegisApp) -> PathBuf {
+    app.files.as_ref().unwrap().vault.clone()
+}
+
+fn save_entry(app: &mut AegisApp, title: &str) {
+    app.open_editor(None);
+    app.editor.as_mut().unwrap().entry.title = title.into();
+    app.save_editor();
+    assert_eq!(app.status, "Gespeichert");
+}
+
+/// Gesperrter Tresor mit „Alt“ und „Neu“; dazu eine Kopie von vor „Neu“ an einem anderen Ort.
+fn with_copy(name: &str) -> (AegisApp, egui::Context, PathBuf) {
+    let (mut app, ctx) = ready_to_draw(name);
+    save_entry(&mut app, "Alt");
+    let copy = vault_path(&app).with_file_name("kopie.aegis");
+    fs::copy(vault_path(&app), &copy).unwrap();
+    save_entry(&mut app, "Neu");
+    app.lock(&ctx);
+    (app, ctx, copy)
+}
+
+fn titles(app: &AegisApp) -> Vec<String> {
+    app.session.as_ref().expect("offen").vault().entries.iter().map(|e| e.title.clone()).collect()
+}
+
+fn check_backup_at(
+    app: &mut AegisApp,
+    ctx: &egui::Context,
+    source: &std::path::Path,
+    login: (&str, &str),
+    now: Instant,
+) {
+    if !matches!(app.gate, Some(Gate::Form(_))) {
+        app.open_restore(ctx);
+    }
+    app.choose_backup(source.to_path_buf());
+    *app.password = login.0.into();
+    *app.pin = login.1.into();
+    app.check_backup(ctx.clone(), now);
+    settle_at(app, ctx, now);
+}
+
+#[test]
+fn older_file_is_refused_with_master_and_with_pin() {
+    let (mut app, ctx, copy) = with_copy("old-file");
+    fs::copy(&copy, vault_path(&app)).unwrap();
+    pin(&mut app, &ctx, "482915");
+    assert!(app.session.is_none());
+    assert!(app.status.starts_with("Diese Tresordatei ist veraltet und wird nicht angenommen.\nStand der Datei: "));
+    assert_eq!(app.pin_guard.failures(), 0, "die PIN war richtig");
+    for _ in 0..6 {
+        master(&mut app, &ctx, MASTER);
+        assert!(app.session.is_none() && app.gate.is_none());
+        assert!(app.status.starts_with("Diese Tresordatei ist veraltet"), "{}", app.status);
+    }
+    assert_eq!(app.master_attempts.count(), 0, "das Passwort war richtig");
+}
+
+#[test]
+fn restore_shows_the_stand_before_anything_is_replaced() {
+    let (mut app, ctx, copy) = with_copy("restore");
+    let before = fs::read(vault_path(&app)).unwrap();
+    let now = Instant::now();
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
+    let Some(Gate::Backup { stand, .. }) = &app.gate else { panic!("{}", app.status) };
+    assert!(stand.starts_with("Stand: ") && stand.ends_with(" · 1 Eintrag"), "{stand}");
+    assert!(app.password.is_empty() && app.pin.is_empty());
+    assert_eq!(fs::read(vault_path(&app)).unwrap(), before);
+
+    // Abbrechen lässt alles, wie es war.
+    app.close_gate(&ctx);
+    master(&mut app, &ctx, MASTER);
+    assert_eq!(titles(&app), ["Alt", "Neu"]);
+    app.lock(&ctx);
+
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
+    app.restore_backup(&ctx, now);
+    settle(&mut app, &ctx);
+    assert_eq!((titles(&app), app.status.as_str()), (vec!["Alt".to_string()], "Backup wiederhergestellt"));
+    // Danach normal weiter: speichern, sperren, PIN, Neustart.
+    save_entry(&mut app, "Danach");
+    app.lock(&ctx);
+    pin(&mut app, &ctx, "482915");
+    assert_eq!(titles(&app), ["Alt", "Danach"]);
+    let mut app = app_at(app.files.clone());
+    master(&mut app, &ctx, MASTER);
+    assert_eq!(titles(&app), ["Alt", "Danach"]);
+}
+
+#[test]
+fn restore_without_or_with_wrong_pin_does_nothing() {
+    let (mut app, ctx, copy) = with_copy("restore-pin");
+    let mut now = Instant::now();
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, ""), now);
+    assert_eq!(app.status, "Bitte auch die PIN eingeben");
+    assert_eq!(app.restore_attempts.count(), 0);
+    for left in ["4 Versuche", "3 Versuche", "2 Versuche", "1 Versuch"] {
+        check_backup_at(&mut app, &ctx, &copy, (MASTER, "000000"), now);
+        assert_eq!(app.status, format!("Falsche PIN – noch {left}, dann 60 Sekunden Wartezeit"));
+    }
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "000000"), now);
+    assert_eq!(app.status, "Falsche PIN");
+    assert_eq!(app.master_attempts.count(), 0, "das Master-Passwort war richtig");
+
+    // Die Wartezeit gilt auch für die richtige PIN und nach einem Neustart.
+    let mut app = app_at(app.files.clone());
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
+    assert!(matches!(app.gate, Some(Gate::Form(_))));
+    now += Duration::from_secs(61);
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
+    assert!(matches!(app.gate, Some(Gate::Backup { .. })), "{}", app.status);
+}
+
+/// Das Wiederherstellen darf kein zweiter Weg sein, das Master-Passwort zu raten.
+#[test]
+fn guesses_at_a_copy_count_like_guesses_at_the_vault() {
+    let (mut app, ctx, copy) = with_copy("restore-guess");
+    let now = Instant::now();
+    for _ in 0..5 {
+        check_backup_at(&mut app, &ctx, &copy, ("falsch", "482915"), now);
+    }
+    assert_eq!(app.status, "5 falsche Master-Passwörter");
+    app.close_gate(&ctx);
+    master_at(&mut app, &ctx, MASTER, now);
+    assert!(app.session.is_none(), "die Wartezeit gilt auch im Sperrbildschirm");
+
+    let (mut app, ctx, copy) = with_copy("restore-guess-delete");
+    app.persisted.delete_vault_after_failures = true;
+    for _ in 0..5 {
+        check_backup_at(&mut app, &ctx, &copy, ("falsch", "482915"), now);
+    }
+    assert!(!vault_path(&app).exists(), "wie im Sperrbildschirm, wenn das Löschen eingeschaltet ist");
+    assert!(app.gate.is_none());
+}
+
+/// Ein Backup mit fremdem Passwort oder eine falsche PIN dürfen den Tresor nie löschen.
+#[test]
+fn failures_at_another_backup_never_delete_the_vault() {
+    let (mut other, other_ctx) = ready("restore-foreign-source");
+    save_entry(&mut other, "Anderer Tresor");
+    let (mut app, ctx, copy) = with_copy("restore-foreign");
+    app.persisted.delete_vault_after_failures = true;
+    let mut now = Instant::now();
+    for n in 0..12 {
+        now += app.restore_attempts.waiting(now).unwrap_or_default();
+        let (source, login) =
+            if n % 2 == 0 { (vault_path(&other), ("falsch", "482915")) } else { (copy.clone(), (MASTER, "000000")) };
+        check_backup_at(&mut app, &ctx, &source, login, now);
+    }
+    assert_eq!((app.restore_attempts.count(), app.master_attempts.count()), (12, 0));
+    assert!(vault_path(&app).exists());
+    app.close_gate(&ctx);
+    master_at(&mut app, &ctx, MASTER, now);
+    assert_eq!(titles(&app), ["Alt", "Neu"]);
+    drop(other_ctx);
+}
+
+/// Neuer PC oder gelöschter Stand: Rückfrage, und ohne PIN geht nichts auf.
+#[test]
+fn unknown_vault_opens_only_after_confirmation_with_pin() {
+    let (mut app, ctx, _) = with_copy("unknown");
+    let files = app.files.clone().unwrap();
+    fs::remove_file(&files.state).unwrap();
+    pin(&mut app, &ctx, "482915");
+    assert!(app.session.is_none());
+    assert!(app.status.contains("bitte mit dem Master-Passwort entsperren"), "{}", app.status);
+
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_none() && matches!(app.gate, Some(Gate::Unconfirmed { .. })));
+    assert_eq!(app.master_attempts.count(), 0);
+    let now = Instant::now();
+    app.confirm_vault(&ctx, now);
+    assert_eq!(app.status, "Bitte auch die PIN eingeben");
+    *app.pin = "000000".into();
+    app.confirm_vault(&ctx, now);
+    assert!(app.session.is_none() && app.status.starts_with("Falsche PIN – noch 4 Versuche"));
+
+    app.close_gate(&ctx); // „Nein, nicht öffnen“
+    assert!(!files.is_known());
+    master(&mut app, &ctx, MASTER);
+    *app.pin = "482915".into();
+    app.confirm_vault(&ctx, now);
+    settle(&mut app, &ctx);
+    assert_eq!(titles(&app), ["Alt", "Neu"]);
+    assert!(files.is_known() && app.gate.is_none() && app.pin.is_empty());
+    assert_eq!(app.restore_attempts.count(), 0);
+}
+
+#[test]
+fn vault_of_v0_3_6_needs_one_click_after_the_update() {
+    let (mut app, ctx) = app("update");
+    let file = include_bytes!("../../../aegis-core/tests/fixtures/vault-v0.3.6.bin");
+    fs::write(vault_path(&app), file).unwrap();
+    master(&mut app, &ctx, MASTER);
+    let Some(Gate::Unconfirmed { stand, .. }) = &app.gate else { panic!("{}", app.status) };
+    assert!(stand.starts_with("Laut Windows zuletzt geändert: ") && stand.ends_with(" · 2 Einträge"), "{stand}");
+    app.confirm_vault(&ctx, Instant::now());
+    settle(&mut app, &ctx);
+    assert_eq!(titles(&app), ["GitHub", "Bank"]);
+    assert_eq!(app.status, "");
+    let mut app = app_at(app.files.clone());
+    master(&mut app, &ctx, MASTER);
+    assert_eq!(titles(&app), ["GitHub", "Bank"], "beim zweiten Mal ohne Rückfrage");
+}
+
+#[test]
+fn import_on_a_new_pc_needs_the_pin_too() {
+    let (_, _, copy) = with_copy("import-source");
+    let (mut app, ctx) = app("import");
+    let now = Instant::now();
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, ""), now);
+    assert_eq!(app.status, "Bitte auch die PIN eingeben");
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
+    app.restore_backup(&ctx, now);
+    settle(&mut app, &ctx);
+    assert_eq!(titles(&app), ["Alt"]);
+}
+
+#[test]
+fn unconfirmed_vault_is_dropped_after_five_minutes_and_on_lock() {
+    let (mut app, ctx, copy) = with_copy("gate-idle");
+    let now = Instant::now();
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
+    app.last_activity = now;
+    frame(&mut app, &ctx, now + AUTO_LOCK_AFTER - Duration::from_secs(1), vec![]);
+    assert!(app.gate.is_some());
+    frame(&mut app, &ctx, now + AUTO_LOCK_AFTER, vec![egui::Event::PointerMoved(egui::pos2(9.0, 9.0))]);
+    assert!(app.gate.is_none());
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
+    app.lock(&ctx);
+    assert!(app.gate.is_none());
+}
+
+#[test]
+fn damaged_vault_comes_back_from_the_automatic_backup() {
+    let (mut app, ctx, _) = with_copy("damaged");
+    let path = vault_path(&app);
+    let mut data = fs::read(&path).unwrap();
+    data[20] ^= 1;
+    fs::write(&path, data).unwrap();
+    master(&mut app, &ctx, MASTER);
+    assert!(app.status.contains("beschädigt"), "{}", app.status);
+    let now = Instant::now();
+    app.open_restore(&ctx); // wählt die automatische Sicherung selbst
+    *app.password = MASTER.into();
+    *app.pin = "482915".into();
+    app.check_backup(ctx.clone(), now);
+    settle(&mut app, &ctx);
+    app.restore_backup(&ctx, now);
+    settle(&mut app, &ctx);
+    assert_eq!(titles(&app), ["Alt"]);
+}
+
+#[test]
+fn second_window_is_told_instead_of_overwriting() {
+    let (mut first, ctx) = ready("two-windows");
+    let mut second = app_at(first.files.clone());
+    master(&mut second, &ctx, MASTER);
+    save_entry(&mut first, "Aus Fenster 1");
+    second.open_editor(None);
+    second.editor.as_mut().unwrap().entry.title = "Aus Fenster 2".into();
+    second.save_editor();
+    assert!(second.status_error && second.status.contains("anderen Aegis-Fenster"), "{}", second.status);
+    assert!(second.editor.is_some(), "die Eingabe bleibt stehen");
+    let mut third = app_at(first.files.clone());
+    master(&mut third, &ctx, MASTER);
+    assert_eq!(titles(&third), ["Aus Fenster 1"]);
+}
+
+#[test]
+fn failing_to_remember_is_reported() {
+    let (mut app, ctx) = ready("not-remembered");
+    let state = app.files.clone().unwrap().state;
+    fs::remove_file(&state).unwrap();
+    fs::create_dir(&state).unwrap(); // Ordner statt Datei: Schreiben scheitert
+    app.open_editor(None);
+    app.editor.as_mut().unwrap().entry.title = "A".into();
+    app.save_editor();
+    assert_eq!(app.status, format!("Gespeichert. {NOT_REMEMBERED}"));
+    assert!(app.status_error && app.editor.is_none());
+    drop(ctx);
+}
+
+#[test]
+fn restore_screens_draw_without_panic() {
+    let (mut app, ctx, copy) = with_copy("draw-restore");
+    let now = Instant::now();
+    app.open_restore(&ctx);
+    frame(&mut app, &ctx, now, vec![]);
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
+    frame(&mut app, &ctx, now, vec![]);
+    app.close_gate(&ctx);
+    fs::remove_file(&app.files.as_ref().unwrap().state).unwrap();
+    app.use_master = true;
+    master_at(&mut app, &ctx, MASTER, now);
+    assert!(matches!(app.gate, Some(Gate::Unconfirmed { .. })));
+    for _ in 0..6 {
+        *app.pin = "000000".into();
+        frame(&mut app, &ctx, now, vec![]);
+        app.confirm_vault(&ctx, now);
+    }
+    frame(&mut app, &ctx, now, vec![]);
+    assert_eq!(app.restore_attempts.count(), 5, "während der Wartezeit zählt nichts");
 }

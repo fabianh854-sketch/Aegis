@@ -4,6 +4,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::{
     crypto::{KdfParams, NONCE_LEN, SALT_LEN},
     error::AegisError,
+    freshness::Stamp,
 };
 
 /// Dateiformat: MAGIC(4) | VERSION(1) | m(4) | t(4) | p(4) | SALT(16) | NONCE(24) | CIPHERTEXT
@@ -25,6 +26,10 @@ pub struct Vault {
     /// Fehlt in Dateien älterer Versionen; dann wird sie nach dem Entsperren festgelegt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// Stand dieser Datei. Fehlt in Dateien bis v0.3.6; ältere Versionen überlesen ihn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[zeroize(skip)] // kein Geheimnis
+    pub(crate) stamp: Option<Stamp>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]

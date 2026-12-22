@@ -15,4 +15,5 @@ thiserror = "1"
 
 [target.'cfg(windows)'.dependencies]
 # CryptProtectMemory: schützt den Schlüssel der PIN-Sperre im Arbeitsspeicher.
+# CryptProtectData: schützt den gemerkten Stand des Tresors auf der Platte.
 windows-sys = { version = "0.59", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }

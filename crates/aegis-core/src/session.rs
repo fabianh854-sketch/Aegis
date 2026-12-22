@@ -1,5 +1,8 @@
 //! Geöffneter Tresor: hält den abgeleiteten Schlüssel, damit Speichern ohne erneute
 //! Argon2-Ableitung auskommt. Das Master-Passwort selbst wird nicht gespeichert.
+//!
+//! Jeder Weg zu einer [`Session`] prüft den Stand der Datei ([`freshness`]): Ältere Dateien öffnet nur
+//! die bewusste Wiederherstellung über [`Backup`].
 
 use std::{
     fs,
@@ -11,63 +14,147 @@ use zeroize::Zeroizing;
 use crate::{
     crypto::{self, KdfParams, KEY_LEN, NONCE_LEN, SALT_LEN},
     error::AegisError,
+    freshness::{self, Stamp, VaultFiles, Verdict},
     storage,
     vault::{Header, Vault, HEADER_LEN},
 };
 
+/// Größer ist kein Tresor. Schützt davor, eine falsch gewählte riesige Datei ganz einzulesen.
+const MAX_BACKUP_LEN: u64 = 64 * 1024 * 1024;
+
 /// Kein `Debug`, damit der Schlüssel nicht versehentlich in Logs landet.
 pub struct Session {
-    path: PathBuf,
+    files: VaultFiles,
+    header: Header,
+    key: Zeroizing<[u8; KEY_LEN]>,
+    vault: Vault,
+    /// Der letzte Stand ist auf diesem PC gemerkt.
+    remembered: bool,
+}
+
+/// Ergebnis des Öffnens mit dem richtigen Schlüssel.
+pub enum Opened {
+    Ready(Session),
+    /// Dieser PC hat keinen gemerkten Stand: Der Nutzer muss bestätigen, dass die Datei die richtige ist.
+    Unknown(Unconfirmed),
+}
+
+/// Was der Nutzer sieht, bevor er eine Datei bestätigt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultInfo {
+    /// Unix-Sekunden; `None` bei Dateien bis v0.3.6.
+    pub saved_at: Option<u64>,
+    pub entries: usize,
+}
+
+/// Entschlüsselter Inhalt einer Tresordatei, noch ohne Prüfung des Stands.
+struct Loaded {
     header: Header,
     key: Zeroizing<[u8; KEY_LEN]>,
     vault: Vault,
 }
 
+impl Loaded {
+    fn read(
+        path: &Path,
+        key_for: impl FnOnce(&Header) -> Result<Zeroizing<[u8; KEY_LEN]>, AegisError>,
+    ) -> Result<Loaded, AegisError> {
+        let data = fs::read(path)?;
+        let header = Header::parse(&data)?;
+        let key = key_for(&header)?;
+        let plaintext = Zeroizing::new(crypto::open(&key, &header.nonce, &data[..HEADER_LEN], &data[HEADER_LEN..])?);
+        let vault = serde_json::from_slice(&plaintext)?;
+        Ok(Loaded { header, key, vault })
+    }
+
+    fn with_master(path: &Path, master: &[u8]) -> Result<Loaded, AegisError> {
+        Self::read(path, |header| crypto::derive_key(master, &header.salt, &header.params))
+    }
+
+    fn info(&self) -> VaultInfo {
+        info(&self.vault)
+    }
+}
+
+fn info(vault: &Vault) -> VaultInfo {
+    VaultInfo { saved_at: vault.stamp.as_ref().map(|s| s.saved_at), entries: vault.entries.len() }
+}
+
 impl Session {
     /// Legt einen neuen, leeren Tresor an. Eine vorhandene Datei wird nie überschrieben.
-    pub fn create(path: &Path, master: &[u8], params: &KdfParams) -> Result<Session, AegisError> {
+    pub fn create(files: &VaultFiles, master: &[u8], params: &KdfParams) -> Result<Session, AegisError> {
         let header = Header {
             params: params.clone(),
             salt: crypto::random_bytes::<SALT_LEN>()?,
             nonce: crypto::random_bytes::<NONCE_LEN>()?,
         };
         let key = crypto::derive_key(master, &header.salt, &header.params)?;
-        let vault = Vault::default();
-        storage::create_new(path, &encrypt(&key, &header, &vault)?)?;
-        Ok(Session { path: path.to_path_buf(), header, key, vault })
+        let vault = Vault { entries: Vec::new(), pin: None, stamp: Some(Stamp::first()?) };
+        storage::create_new(&files.vault, &encrypt(&key, &header, &vault)?)?;
+        let mut session = Session { files: files.clone(), header, key, vault, remembered: false };
+        session.remember();
+        Ok(session)
     }
 
     /// Öffnet einen Tresor. Die Parameter im Kopf werden vor der Ableitung geprüft.
-    pub fn open(path: &Path, master: &[u8]) -> Result<Session, AegisError> {
-        let open = |path: &Path| Self::load(path, |header| crypto::derive_key(master, &header.salt, &header.params));
-        match open(path) {
+    pub fn open(files: &VaultFiles, master: &[u8]) -> Result<Opened, AegisError> {
+        let loaded = match Loaded::with_master(&files.vault, master) {
             // Falsches Passwort und kaputte Datei sehen hier gleich aus. Öffnet das Passwort das
             // Backup, ist es richtig und die Datei beschädigt.
-            Err(AegisError::Crypto) if open(&storage::backup_path(path)).is_ok() => Err(AegisError::Damaged),
-            result => result,
-        }
+            Err(AegisError::Crypto) if Loaded::with_master(&storage::backup_path(&files.vault), master).is_ok() => {
+                return Err(AegisError::Damaged)
+            }
+            result => result?,
+        };
+        Self::admit(files, loaded)
     }
 
     /// Öffnet den Tresor mit einem bereits bekannten Schlüssel (PIN-Entsperren).
-    pub(crate) fn open_with_key(path: &Path, key: Zeroizing<[u8; KEY_LEN]>) -> Result<Session, AegisError> {
-        Self::load(path, move |_| Ok(key))
+    pub(crate) fn open_with_key(files: &VaultFiles, key: Zeroizing<[u8; KEY_LEN]>) -> Result<Opened, AegisError> {
+        Self::admit(files, Loaded::read(&files.vault, move |_| Ok(key))?)
     }
 
-    fn load(
-        path: &Path,
-        key_for: impl FnOnce(&Header) -> Result<Zeroizing<[u8; KEY_LEN]>, AegisError>,
-    ) -> Result<Session, AegisError> {
-        let data = fs::read(path)?;
-        let header = Header::parse(&data)?;
-        let key = key_for(&header)?;
-        let plaintext = Zeroizing::new(crypto::open(&key, &header.nonce, &data[..HEADER_LEN], &data[HEADER_LEN..])?);
-        let vault = serde_json::from_slice(&plaintext)?;
-        Ok(Session { path: path.to_path_buf(), header, key, vault })
+    /// Lässt nur Dateien durch, die nicht älter sind als der gemerkte Stand.
+    fn admit(files: &VaultFiles, loaded: Loaded) -> Result<Opened, AegisError> {
+        let known = freshness::recall(&files.state);
+        let stamp = loaded.vault.stamp.as_ref();
+        match freshness::check(stamp, known.as_ref()) {
+            Verdict::Older => {
+                return Err(AegisError::Outdated {
+                    file: stamp.map(|s| s.saved_at),
+                    known: known.map_or(0, |k| k.saved_at),
+                })
+            }
+            Verdict::OtherVault => return Err(AegisError::OtherVault),
+            Verdict::Accepted | Verdict::Unknown => {}
+        }
+        let up_to_date = known.is_some() && stamp == known.as_ref();
+        let Loaded { header, key, vault } = loaded;
+        let mut session = Session { files: files.clone(), header, key, vault, remembered: up_to_date };
+        if known.is_none() {
+            return Ok(Opened::Unknown(Unconfirmed(session)));
+        }
+        if !up_to_date {
+            session.remember();
+        }
+        Ok(Opened::Ready(session))
     }
 
-    /// Kopie von Pfad und Schlüssel, um im Hintergrund eine [`PinLock`](crate::PinLock) zu bauen.
+    /// Merkt sich den Stand der gerade geschriebenen oder angenommenen Datei. Scheitert das, bleibt der
+    /// Tresor benutzbar; [`Session::is_remembered`] sagt der Oberfläche, dass sie warnen muss.
+    fn remember(&mut self) {
+        let stamp = self.vault.stamp.as_ref();
+        self.remembered = stamp.is_some_and(|s| freshness::remember(&self.files.state, s).is_ok());
+    }
+
+    /// `false`: Eine ältere Datei würde gerade nicht zuverlässig erkannt.
+    pub fn is_remembered(&self) -> bool {
+        self.remembered
+    }
+
+    /// Kopie von Pfaden und Schlüssel, um im Hintergrund eine [`PinLock`](crate::PinLock) zu bauen.
     pub fn pin_key(&self) -> crate::PinKey {
-        crate::PinKey::new(self.path.clone(), self.key.clone())
+        crate::PinKey::new(self.files.clone(), self.key.clone())
     }
 
     pub fn vault(&self) -> &Vault {
@@ -75,15 +162,27 @@ impl Session {
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
+        &self.files.vault
+    }
+
+    /// Stand für das nächste Speichern. Hat ein anderes Fenster inzwischen gespeichert, würde dieses
+    /// dessen Änderungen mit einem älteren Inhalt überschreiben: dann ein Fehler.
+    fn next_stamp(&self) -> Result<Stamp, AegisError> {
+        let current = self.vault.stamp.as_ref();
+        match freshness::check(current, freshness::recall(&self.files.state).as_ref()) {
+            Verdict::Older | Verdict::OtherVault => Err(AegisError::ChangedElsewhere),
+            Verdict::Accepted | Verdict::Unknown => current.map_or_else(Stamp::first, |s| Ok(s.next())),
+        }
     }
 
     /// Speichert `candidate` mit neuer Nonce und übernimmt es erst nach erfolgreichem Schreiben.
-    pub fn commit(&mut self, candidate: Vault) -> Result<(), AegisError> {
+    pub fn commit(&mut self, mut candidate: Vault) -> Result<(), AegisError> {
+        candidate.stamp = Some(self.next_stamp()?);
         let header = Header { nonce: crypto::random_bytes::<NONCE_LEN>()?, ..self.header.clone() };
-        storage::write_atomic(&self.path, &encrypt(&self.key, &header, &candidate)?)?;
+        storage::write_atomic(&self.files.vault, &encrypt(&self.key, &header, &candidate)?)?;
         self.header = header;
         self.vault = candidate;
+        self.remember();
         Ok(())
     }
 
@@ -101,30 +200,156 @@ impl Session {
         if !constant_time_eq(&check[..], &self.key[..]) {
             return Err(AegisError::WrongPassword);
         }
+        let mut candidate = self.vault.clone();
+        candidate.stamp = Some(self.next_stamp()?);
         let header = Header {
             params: params.clone(),
             salt: crypto::random_bytes::<SALT_LEN>()?,
             nonce: crypto::random_bytes::<NONCE_LEN>()?,
         };
         let key = crypto::derive_key(new, &header.salt, &header.params)?;
-        let data = encrypt(&key, &header, &self.vault)?;
+        let data = encrypt(&key, &header, &candidate)?;
         // Ohne Backup-Kopie schreiben: die bisherige Datei hat das alte Passwort und soll nicht
         // als neues `.bak` liegen bleiben.
-        storage::replace(&self.path, &data)?;
+        storage::replace(&self.files.vault, &data)?;
         self.header = header;
         self.key = key;
+        self.vault = candidate;
+        self.remember();
         // Altes Backup durch das neue ersetzen; klappt das nicht, lieber gar kein Backup als eins
         // mit dem alten Passwort.
-        let backup = storage::backup_path(&self.path);
-        if storage::replace(&backup, &data).is_err() {
-            match fs::remove_file(&backup) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Ok(MasterChange::BackupNotRemoved(backup)),
-            }
+        let backup = storage::backup_path(&self.files.vault);
+        if storage::replace(&backup, &data).is_err() && !removed(&backup) {
+            return Ok(MasterChange::BackupNotRemoved(backup));
+        }
+        let replaced = storage::replaced_path(&self.files.vault);
+        if !removed(&replaced) {
+            return Ok(MasterChange::BackupNotRemoved(replaced));
         }
         Ok(MasterChange::Complete)
     }
+}
+
+/// Löscht die Datei; `true`, wenn sie danach weg ist.
+fn removed(path: &Path) -> bool {
+    match fs::remove_file(path) {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Entschlüsselter Tresor, dessen Stand dieser PC nicht kennt. Erst [`Unconfirmed::confirm`] öffnet ihn.
+pub struct Unconfirmed(Session);
+
+impl Unconfirmed {
+    pub fn info(&self) -> VaultInfo {
+        info(&self.0.vault)
+    }
+
+    /// Dateien bis v0.3.6 haben keinen Stand. Mit ihnen startet jeder Nutzer einmal nach dem Update;
+    /// eine vergessene PIN darf ihn dabei nicht aussperren.
+    pub fn needs_pin(&self) -> bool {
+        self.0.vault.stamp.is_some() && self.0.vault.pin.is_some()
+    }
+
+    pub fn check_pin(&self, pin: &[u8]) -> Result<(), AegisError> {
+        if self.needs_pin() {
+            check_pin(pin, |pin| has_pin(&self.0.vault, pin))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Öffnet den Tresor und merkt sich seinen Stand. Eine Datei ohne Stand bekommt dabei einen; lässt
+    /// sie sich nicht schreiben, öffnet sich der Tresor trotzdem ([`Session::is_remembered`]).
+    pub fn confirm(self, pin: &[u8]) -> Result<Session, AegisError> {
+        self.check_pin(pin)?;
+        let mut session = self.0;
+        // Ein anderes Fenster kann inzwischen einen neueren Stand gemerkt haben.
+        session.next_stamp()?;
+        if session.vault.stamp.is_some() {
+            session.remember();
+        } else {
+            let _ = session.commit(session.vault.clone());
+        }
+        Ok(session)
+    }
+}
+
+/// Geprüftes Backup, noch nicht übernommen. Der einzige Weg, eine ältere Datei anzunehmen.
+pub struct Backup {
+    files: VaultFiles,
+    content: Loaded,
+}
+
+impl Backup {
+    /// Liest `source` und prüft Master-Passwort und PIN; geschrieben wird noch nichts. Es gilt die PIN
+    /// aus dem Backup oder die aktuelle. Ein Backup aus der Zeit vor den PINs hat keine zum Prüfen.
+    pub fn open(files: &VaultFiles, source: &Path, master: &[u8], pin: &[u8]) -> Result<Backup, AegisError> {
+        if fs::metadata(source)?.len() > MAX_BACKUP_LEN {
+            return Err(AegisError::Format);
+        }
+        let content = Loaded::with_master(source, master)?;
+        if content.vault.pin.is_some() {
+            check_pin(pin, |pin| has_pin(&content.vault, pin) || has_pin_now(files, master, pin))?;
+        }
+        Ok(Backup { files: files.clone(), content })
+    }
+
+    pub fn info(&self) -> VaultInfo {
+        self.content.info()
+    }
+
+    /// Ersetzt den Tresor durch das Backup. Die bisherige Datei bleibt als `vault.aegis.old` liegen.
+    pub fn restore(self) -> Result<Session, AegisError> {
+        let Backup { files, content: Loaded { header, key, mut vault } } = self;
+        let known = freshness::recall(&files.state);
+        // Fehlt der gemerkte Stand, zeigt noch die ersetzte Datei, wie weit der Tresor schon war. Lesbar
+        // ist sie hier nur mit demselben Schlüssel; sonst bleibt es beim Stand des Backups.
+        let same_key = |h: &Header| (h.salt == header.salt).then(|| key.clone()).ok_or(AegisError::Crypto);
+        let replaced = Loaded::read(&files.vault, same_key).ok().and_then(|l| l.vault.stamp.clone());
+        vault.stamp = Some(Stamp::restored(vault.stamp.as_ref(), known.as_ref(), replaced.as_ref())?);
+        let header = Header { nonce: crypto::random_bytes::<NONCE_LEN>()?, ..header };
+        if let Some(dir) = files.vault.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        storage::replace_restored(&files.vault, &encrypt(&key, &header, &vault)?)?;
+        let mut session = Session { files, header, key, vault, remembered: false };
+        session.remember();
+        Ok(session)
+    }
+}
+
+fn check_pin(pin: &[u8], matches: impl FnOnce(&[u8]) -> bool) -> Result<(), AegisError> {
+    if pin.is_empty() {
+        return Err(AegisError::PinMissing);
+    }
+    matches(pin).then_some(()).ok_or(AegisError::WrongPin)
+}
+
+fn has_pin(vault: &Vault, pin: &[u8]) -> bool {
+    vault.pin.as_ref().is_some_and(|p| constant_time_eq(p.as_bytes(), pin))
+}
+
+/// Ist `pin` die PIN des jetzigen Tresors? Er zählt nur, wenn er selbst nicht veraltet ist.
+fn has_pin_now(files: &VaultFiles, master: &[u8], pin: &[u8]) -> bool {
+    let known = freshness::recall(&files.state);
+    Loaded::with_master(&files.vault, master).is_ok_and(|current| {
+        freshness::check(current.vault.stamp.as_ref(), known.as_ref()) == Verdict::Accepted
+            && has_pin(&current.vault, pin)
+    })
+}
+
+/// Hat `source` dasselbe Master-Passwort wie der Tresor oder seine Sicherung (gleiches Salz)? Dann ist
+/// ein Versuch damit auch ein Versuch am Tresor und muss dort mitzählen.
+pub fn shares_password(files: &VaultFiles, source: &Path) -> bool {
+    let salt = |path: &Path| {
+        let mut head = [0u8; HEADER_LEN];
+        std::io::Read::read_exact(&mut fs::File::open(path).ok()?, &mut head).ok()?;
+        Header::parse(&head).ok().map(|h| h.salt)
+    };
+    let source = salt(source);
+    source.is_some() && (source == salt(&files.vault) || source == salt(&storage::backup_path(&files.vault)))
 }
 
 /// Ergebnis eines erfolgreichen Passwortwechsels.
@@ -154,7 +379,7 @@ mod tests {
     use super::*;
     use crate::{
         crypto::{derive_key, seal},
-        storage::{backup_path, tests::temp_dir},
+        storage::{backup_path, replaced_path, tests::temp_files},
         vault::{Entry, Header},
     };
     use std::fs;
@@ -163,67 +388,84 @@ mod tests {
         KdfParams { m_cost: 8, t_cost: 1, p_cost: 1 }
     }
 
+    /// Öffnet einen Tresor, dessen Stand bekannt ist.
+    fn open(files: &VaultFiles, master: &[u8]) -> Result<Session, AegisError> {
+        match Session::open(files, master)? {
+            Opened::Ready(s) => Ok(s),
+            Opened::Unknown(_) => panic!("Stand unbekannt"),
+        }
+    }
+
+    /// Passt das Passwort zur Datei? Der Stand zählt hier nicht.
+    fn opens(path: &Path, master: &[u8]) -> bool {
+        Loaded::with_master(path, master).is_ok()
+    }
+
     fn entry(title: &str) -> Entry {
         Entry { title: title.into(), username: "fabian".into(), password: "geheim".into(), notes: String::new() }
     }
 
     fn with_entry(title: &str) -> Vault {
         // `Vault` hat ein Drop (ZeroizeOnDrop), daher kein `..Default::default()`.
-        Vault { entries: vec![entry(title)], pin: None }
+        Vault { entries: vec![entry(title)], pin: None, stamp: None }
     }
 
     #[test]
     fn create_then_open_roundtrip() {
-        let path = temp_dir("s_roundtrip").join("vault.aegis");
-        let mut s = Session::create(&path, b"master", &fast()).unwrap();
+        let files = temp_files("s_roundtrip");
+        let path = files.vault.clone();
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
         s.commit(with_entry("GitHub")).unwrap();
         drop(s);
-        let s = Session::open(&path, b"master").unwrap();
+        let s = open(&files, b"master").unwrap();
         assert_eq!(s.vault().entries[0].title, "GitHub");
         assert_eq!(s.path(), path.as_path());
     }
 
     #[test]
     fn empty_vault_roundtrip() {
-        let path = temp_dir("s_empty").join("vault.aegis");
-        drop(Session::create(&path, b"master", &fast()).unwrap());
-        assert!(Session::open(&path, b"master").unwrap().vault().entries.is_empty());
+        let files = temp_files("s_empty");
+        drop(Session::create(&files, b"master", &fast()).unwrap());
+        assert!(open(&files, b"master").unwrap().vault().entries.is_empty());
     }
 
     #[test]
     fn create_refuses_existing_file() {
-        let path = temp_dir("s_exists").join("vault.aegis");
+        let files = temp_files("s_exists");
+        let path = files.vault.clone();
         fs::write(&path, b"x").unwrap();
-        assert!(matches!(Session::create(&path, b"master", &fast()), Err(AegisError::AlreadyExists)));
+        assert!(matches!(Session::create(&files, b"master", &fast()), Err(AegisError::AlreadyExists)));
         assert_eq!(fs::read(&path).unwrap(), b"x");
     }
 
     #[test]
     fn wrong_password_fails() {
-        let path = temp_dir("s_wrong").join("vault.aegis");
-        drop(Session::create(&path, b"master", &fast()).unwrap());
-        assert!(matches!(Session::open(&path, b"falsch"), Err(AegisError::Crypto)));
+        let files = temp_files("s_wrong");
+        drop(Session::create(&files, b"master", &fast()).unwrap());
+        assert!(matches!(open(&files, b"falsch"), Err(AegisError::Crypto)));
     }
 
     /// Sonst würde ein richtiges Passwort als Fehlversuch zählen, nur weil die Datei kaputt ist.
     #[test]
     fn right_password_on_damaged_file_is_reported_as_damage() {
-        let path = temp_dir("s_damaged").join("vault.aegis");
-        let mut s = Session::create(&path, b"master", &fast()).unwrap();
+        let files = temp_files("s_damaged");
+        let path = files.vault.clone();
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
         s.commit(with_entry("A")).unwrap();
         s.commit(with_entry("B")).unwrap();
         drop(s);
         let mut data = fs::read(&path).unwrap();
         data[20] ^= 0x01; // Salz im Dateikopf
         fs::write(&path, &data).unwrap();
-        assert!(matches!(Session::open(&path, b"master"), Err(AegisError::Damaged)));
-        assert!(matches!(Session::open(&path, b"falsch"), Err(AegisError::Crypto)));
+        assert!(matches!(open(&files, b"master"), Err(AegisError::Damaged)));
+        assert!(matches!(open(&files, b"falsch"), Err(AegisError::Crypto)));
     }
 
     #[test]
     fn tampered_file_fails() {
-        let path = temp_dir("s_tamper").join("vault.aegis");
-        let mut s = Session::create(&path, b"master", &fast()).unwrap();
+        let files = temp_files("s_tamper");
+        let path = files.vault.clone();
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
         s.commit(with_entry("A")).unwrap();
         drop(s);
         fs::remove_file(backup_path(&path)).unwrap();
@@ -231,13 +473,14 @@ mod tests {
         let last = data.len() - 1;
         data[last] ^= 0x01;
         fs::write(&path, &data).unwrap();
-        assert!(matches!(Session::open(&path, b"master"), Err(AegisError::Crypto)));
+        assert!(matches!(open(&files, b"master"), Err(AegisError::Crypto)));
     }
 
     #[test]
     fn commit_keeps_salt_changes_nonce() {
-        let path = temp_dir("s_nonce").join("vault.aegis");
-        let mut s = Session::create(&path, b"master", &fast()).unwrap();
+        let files = temp_files("s_nonce");
+        let path = files.vault.clone();
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
         let before = fs::read(&path).unwrap();
         s.commit(with_entry("A")).unwrap();
         let after = fs::read(&path).unwrap();
@@ -247,9 +490,10 @@ mod tests {
 
     #[test]
     fn failed_commit_keeps_old_vault() {
-        let dir = temp_dir("s_fail");
-        let path = dir.join("vault.aegis");
-        let mut s = Session::create(&path, b"master", &fast()).unwrap();
+        let files = temp_files("s_fail");
+        let path = files.vault.clone();
+        let dir = path.parent().unwrap().to_path_buf();
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
         fs::remove_dir_all(&dir).unwrap();
         assert!(s.commit(with_entry("A")).is_err());
         assert!(s.vault().entries.is_empty());
@@ -257,8 +501,9 @@ mod tests {
 
     #[test]
     fn change_master_with_wrong_current_fails() {
-        let path = temp_dir("s_cm_wrong").join("vault.aegis");
-        let mut s = Session::create(&path, b"master", &fast()).unwrap();
+        let files = temp_files("s_cm_wrong");
+        let path = files.vault.clone();
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
         let before = fs::read(&path).unwrap();
         assert!(matches!(s.change_master(b"falsch", b"neues-passwort", &fast()), Err(AegisError::WrongPassword)));
         assert_eq!(fs::read(&path).unwrap(), before);
@@ -266,50 +511,54 @@ mod tests {
 
     #[test]
     fn change_master_switches_password_for_file_and_backup() {
-        let path = temp_dir("s_cm").join("vault.aegis");
-        let mut s = Session::create(&path, b"master", &fast()).unwrap();
+        let files = temp_files("s_cm");
+        let path = files.vault.clone();
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
         s.commit(with_entry("A")).unwrap();
         assert_eq!(s.change_master(b"master", b"neues-passwort", &fast()).unwrap(), MasterChange::Complete);
         // Weiter speichern funktioniert mit dem neuen Schlüssel.
         s.commit(with_entry("B")).unwrap();
         drop(s);
         for p in [path.clone(), backup_path(&path)] {
-            assert!(Session::open(&p, b"master").is_err(), "{}", p.display());
-            assert!(Session::open(&p, b"neues-passwort").is_ok(), "{}", p.display());
+            assert!(!opens(&p, b"master"), "{}", p.display());
+            assert!(opens(&p, b"neues-passwort"), "{}", p.display());
         }
-        assert_eq!(Session::open(&path, b"neues-passwort").unwrap().vault().entries[0].title, "B");
+        assert_eq!(open(&files, b"neues-passwort").unwrap().vault().entries[0].title, "B");
     }
 
     #[test]
     fn change_master_succeeds_when_backup_cannot_be_removed() {
-        let path = temp_dir("s_cm_locked_bak").join("vault.aegis");
-        let mut s = Session::create(&path, b"master", &fast()).unwrap();
+        let files = temp_files("s_cm_locked_bak");
+        let path = files.vault.clone();
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
         // Ein Verzeichnis an Stelle des Backups lässt sich weder ersetzen noch per remove_file löschen.
         fs::create_dir(backup_path(&path)).unwrap();
         let outcome = s.change_master(b"master", b"neues-passwort", &fast()).unwrap();
         assert_eq!(outcome, MasterChange::BackupNotRemoved(backup_path(&path)));
         drop(s);
-        assert!(Session::open(&path, b"neues-passwort").is_ok());
+        assert!(open(&files, b"neues-passwort").is_ok());
     }
 
     #[test]
     fn change_master_leaves_no_copy_with_old_password() {
-        let dir = temp_dir("s_cm_copies");
-        let path = dir.join("vault.aegis");
-        let mut s = Session::create(&path, b"master", &fast()).unwrap();
+        let files = temp_files("s_cm_copies");
+        let path = files.vault.clone();
+        let dir = path.parent().unwrap().to_path_buf();
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
         s.commit(with_entry("A")).unwrap();
         s.commit(with_entry("B")).unwrap();
         assert_eq!(s.change_master(b"master", b"neues-passwort", &fast()).unwrap(), MasterChange::Complete);
         drop(s);
         for e in fs::read_dir(&dir).unwrap() {
             let p = e.unwrap().path();
-            assert!(Session::open(&p, b"master").is_err(), "alte Kopie: {}", p.display());
+            assert!(!opens(&p, b"master"), "alte Kopie: {}", p.display());
         }
     }
 
     #[test]
     fn opens_v1_file_written_like_v0_0_8() {
-        let path = temp_dir("s_v1").join("vault.aegis");
+        let files = temp_files("s_v1");
+        let path = files.vault.clone();
         let header = Header { params: fast(), salt: [7; 16], nonce: [9; 24] };
         let encoded = header.encode();
         let key = derive_key(b"master", &header.salt, &header.params).unwrap();
@@ -317,6 +566,361 @@ mod tests {
         let mut file = encoded.to_vec();
         file.extend_from_slice(&seal(&key, &header.nonce, &encoded, &json).unwrap());
         fs::write(&path, file).unwrap();
-        assert_eq!(Session::open(&path, b"master").unwrap().vault().entries[0].title, "Alt");
+        // Der Stand ist unbekannt: Nach der Bestätigung ist alles da und die Datei bekommt einen Stand.
+        let Opened::Unknown(unknown) = Session::open(&files, b"master").unwrap() else { panic!("ohne Rückfrage") };
+        assert_eq!(unknown.info(), VaultInfo { saved_at: None, entries: 1 });
+        assert_eq!(unknown.confirm(b"").unwrap().vault().entries[0].title, "Alt");
+        let s = open(&files, b"master").unwrap();
+        assert_eq!(s.vault().entries[0].title, "Alt");
+        assert!(s.is_remembered());
+    }
+
+    fn stamp(files: &VaultFiles) -> Stamp {
+        freshness::recall(&files.state).expect("Stand gemerkt")
+    }
+
+    /// Tresor mit PIN und den Einträgen A, dann B. Gibt den Inhalt der Datei mit A zurück.
+    fn two_saves(name: &str) -> (VaultFiles, Vec<u8>) {
+        let files = temp_files(name);
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
+        s.commit(with_pin("A", "482915")).unwrap();
+        let old = fs::read(&files.vault).unwrap();
+        s.commit(with_pin("B", "482915")).unwrap();
+        (files, old)
+    }
+
+    fn with_pin(title: &str, pin: &str) -> Vault {
+        Vault { entries: vec![entry(title)], pin: Some(pin.into()), stamp: None }
+    }
+
+    /// Macht aus der Datei eine, wie v0.3.6 sie schreibt.
+    fn strip_stamp(path: &Path) {
+        let mut l = Loaded::with_master(path, b"master").unwrap();
+        l.vault.stamp = None;
+        fs::write(path, encrypt(&l.key, &l.header, &l.vault).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn every_save_raises_the_number() {
+        let files = temp_files("f_count");
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
+        let first = stamp(&files);
+        s.commit(with_entry("A")).unwrap();
+        let _ = s.change_master(b"master", b"neues-passwort", &fast()).unwrap();
+        s.commit(with_entry("B")).unwrap();
+        assert_eq!((first.number, stamp(&files).number), (1, 4));
+        assert_eq!(first.id, stamp(&files).id);
+        assert_eq!(s.vault().stamp.as_ref(), Some(&stamp(&files)));
+        assert!(s.is_remembered());
+    }
+
+    #[test]
+    fn older_file_is_refused_and_nothing_changes() {
+        let (files, old) = two_saves("f_old");
+        let known = stamp(&files);
+        fs::write(&files.vault, &old).unwrap();
+        for _ in 0..2 {
+            assert!(matches!(Session::open(&files, b"master"), Err(AegisError::Outdated { file: Some(_), .. })));
+        }
+        assert_eq!(fs::read(&files.vault).unwrap(), old);
+        assert_eq!(stamp(&files), known);
+    }
+
+    #[test]
+    fn automatic_backup_put_in_place_is_refused() {
+        let (files, _) = two_saves("f_bak");
+        fs::copy(backup_path(&files.vault), &files.vault).unwrap();
+        assert!(matches!(Session::open(&files, b"master"), Err(AegisError::Outdated { .. })));
+    }
+
+    /// Eine Datei aus der Zeit vor der Zählung ist älter als jede gezählte.
+    #[test]
+    fn file_without_number_is_refused_once_a_number_is_known() {
+        let (files, old) = two_saves("f_plain");
+        fs::write(&files.vault, &old).unwrap();
+        strip_stamp(&files.vault);
+        assert!(matches!(Session::open(&files, b"master"), Err(AegisError::Outdated { file: None, .. })));
+    }
+
+    #[test]
+    fn older_file_with_former_password_is_refused() {
+        let files = temp_files("f_former");
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
+        s.commit(with_entry("A")).unwrap();
+        let old = fs::read(&files.vault).unwrap();
+        let _ = s.change_master(b"master", b"neues-passwort", &fast()).unwrap();
+        fs::write(&files.vault, &old).unwrap();
+        assert!(matches!(Session::open(&files, b"master"), Err(AegisError::Outdated { .. })));
+    }
+
+    #[test]
+    fn file_of_an_earlier_vault_is_refused() {
+        let (files, _) = two_saves("f_other");
+        let old = fs::read(&files.vault).unwrap();
+        storage::destroy_vault(&files.vault).unwrap();
+        drop(Session::create(&files, b"master", &fast()).unwrap());
+        fs::write(&files.vault, &old).unwrap();
+        assert!(matches!(Session::open(&files, b"master"), Err(AegisError::OtherVault)));
+    }
+
+    /// Absturz nach dem Schreiben des Tresors, aber vor dem Merken.
+    #[test]
+    fn crash_before_remembering_does_not_lock_out() {
+        let files = temp_files("f_crash");
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
+        let before = fs::read(&files.state).unwrap();
+        s.commit(with_entry("A")).unwrap();
+        drop(s);
+        fs::write(&files.state, before).unwrap();
+        assert_eq!(open(&files, b"master").unwrap().vault().entries[0].title, "A");
+        assert_eq!(stamp(&files).number, 2, "beim Öffnen nachgeholt");
+    }
+
+    #[test]
+    fn missing_or_broken_state_asks_and_needs_the_pin() {
+        let (files, _) = two_saves("f_missing");
+        for broken in [false, true] {
+            if broken {
+                fs::write(&files.state, b"kaputt").unwrap();
+            } else {
+                fs::remove_file(&files.state).unwrap();
+            }
+            let before = fs::read(&files.vault).unwrap();
+            let Opened::Unknown(u) = Session::open(&files, b"master").unwrap() else { panic!("ohne Rückfrage") };
+            assert!(u.needs_pin() && u.info().saved_at.is_some());
+            assert!(!files.is_known(), "ohne Bestätigung wird nichts gemerkt");
+            assert!(matches!(u.check_pin(b""), Err(AegisError::PinMissing)));
+            assert!(matches!(u.check_pin(b"111111"), Err(AegisError::WrongPin)));
+            assert!(matches!(u.confirm(b"111111"), Err(AegisError::WrongPin)));
+            assert!(!files.is_known());
+            let Opened::Unknown(u) = Session::open(&files, b"master").unwrap() else { panic!("ohne Rückfrage") };
+            assert!(u.confirm(b"482915").unwrap().is_remembered());
+            assert_eq!(fs::read(&files.vault).unwrap(), before, "die Datei bleibt, wie sie ist");
+            assert!(open(&files, b"master").is_ok());
+        }
+    }
+
+    /// Erster Start nach dem Update: Eine vergessene PIN darf niemanden aussperren.
+    #[test]
+    fn first_start_after_the_update_needs_no_pin() {
+        let (files, _) = two_saves("f_update");
+        strip_stamp(&files.vault);
+        fs::remove_file(&files.state).unwrap();
+        let Opened::Unknown(u) = Session::open(&files, b"master").unwrap() else { panic!("ohne Rückfrage") };
+        assert!(!u.needs_pin());
+        let s = u.confirm(b"").unwrap();
+        assert_eq!((s.vault().entries[0].title.as_str(), s.vault().pin.as_deref()), ("B", Some("482915")));
+        assert!(open(&files, b"master").is_ok());
+    }
+
+    #[test]
+    fn vault_stays_usable_when_the_state_cannot_be_written() {
+        let files = temp_files("f_state_fails");
+        fs::create_dir_all(&files.state).unwrap(); // Ordner statt Datei
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
+        assert!(!s.is_remembered());
+        s.commit(with_entry("A")).unwrap();
+        assert!(!s.is_remembered());
+        let Opened::Unknown(u) = Session::open(&files, b"master").unwrap() else { panic!("ohne Rückfrage") };
+        assert_eq!(u.confirm(b"").unwrap().vault().entries[0].title, "A");
+    }
+
+    #[test]
+    fn pin_does_not_open_an_older_file_either() {
+        let files = temp_files("f_pin");
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
+        let lock = s.pin_key().wrap(b"482915", &fast()).unwrap();
+        s.commit(with_pin("A", "482915")).unwrap();
+        let old = fs::read(&files.vault).unwrap();
+        s.commit(with_pin("B", "482915")).unwrap();
+        fs::write(&files.vault, old).unwrap();
+        assert!(matches!(lock.unlock(b"482915"), Err(AegisError::Outdated { .. })));
+        fs::remove_file(&files.state).unwrap();
+        assert!(matches!(lock.unlock(b"482915"), Err(AegisError::NotRemembered)));
+    }
+
+    /// Zwei Fenster: Das zweite darf die Änderung des ersten nicht mit altem Inhalt überschreiben.
+    #[test]
+    fn second_window_cannot_overwrite_a_newer_save() {
+        let (files, _) = two_saves("f_windows");
+        let mut first = open(&files, b"master").unwrap();
+        let mut second = open(&files, b"master").unwrap();
+        first.commit(with_entry("C")).unwrap();
+        assert!(matches!(second.commit(with_entry("D")), Err(AegisError::ChangedElsewhere)));
+        let changed = second.change_master(b"master", b"neues-passwort", &fast());
+        assert!(matches!(changed, Err(AegisError::ChangedElsewhere)));
+        assert_eq!(open(&files, b"master").unwrap().vault().entries[0].title, "C");
+        first.commit(with_entry("E")).unwrap();
+    }
+
+    /// Wird die Datei unter einem offenen Tresor vertauscht, stellt das nächste Speichern sie richtig.
+    #[test]
+    fn open_vault_heals_a_swapped_file() {
+        let (files, old) = two_saves("f_heal");
+        let mut s = open(&files, b"master").unwrap();
+        fs::write(&files.vault, old).unwrap();
+        s.commit(with_entry("C")).unwrap();
+        assert_eq!(open(&files, b"master").unwrap().vault().entries[0].title, "C");
+    }
+
+    #[test]
+    fn restore_needs_password_and_pin() {
+        let (files, old) = two_saves("r_auth");
+        let source = files.vault.with_file_name("kopie.aegis");
+        fs::write(&source, old).unwrap();
+        let before = fs::read(&files.vault).unwrap();
+        let open = |master: &[u8], pin: &[u8]| Backup::open(&files, &source, master, pin).map(|b| b.info().entries);
+        assert!(matches!(open(b"falsch", b"482915"), Err(AegisError::Crypto)));
+        assert!(matches!(open(b"master", b""), Err(AegisError::PinMissing)));
+        assert!(matches!(open(b"master", b"111111"), Err(AegisError::WrongPin)));
+        assert_eq!(open(b"master", b"482915").unwrap(), 1);
+        fs::remove_file(&files.state).unwrap(); // wie auf einem neuen PC
+        assert!(matches!(open(b"master", b""), Err(AegisError::PinMissing)));
+        assert!(matches!(open(b"master", b"111111"), Err(AegisError::WrongPin)));
+        assert_eq!(fs::read(&files.vault).unwrap(), before, "Prüfen ändert nichts");
+    }
+
+    #[test]
+    fn restored_backup_opens_and_the_replaced_file_is_outdated() {
+        let (files, old) = two_saves("r_ok");
+        let source = files.vault.with_file_name("kopie.aegis");
+        fs::write(&source, &old).unwrap();
+        let newest = fs::read(&files.vault).unwrap();
+        let bak = fs::read(backup_path(&files.vault)).unwrap();
+
+        let s = Backup::open(&files, &source, b"master", b"482915").unwrap().restore().unwrap();
+        assert_eq!(s.vault().entries[0].title, "A");
+        assert!(s.is_remembered());
+        drop(s);
+        assert_eq!(open(&files, b"master").unwrap().vault().entries[0].title, "A");
+        assert_eq!(fs::read(&source).unwrap(), old, "das Backup selbst bleibt unverändert");
+        assert_eq!(fs::read(replaced_path(&files.vault)).unwrap(), newest, "der ersetzte Stand ist noch da");
+        assert_eq!(fs::read(backup_path(&files.vault)).unwrap(), bak);
+
+        for refused in [newest, old] {
+            fs::write(&files.vault, refused).unwrap();
+            assert!(matches!(Session::open(&files, b"master"), Err(AegisError::Outdated { .. })));
+        }
+    }
+
+    /// Auch ohne gemerkten Stand darf die ersetzte, höher gezählte Datei nicht zurückkommen.
+    #[test]
+    fn replaced_file_stays_outdated_even_if_the_state_was_missing() {
+        let (files, old) = two_saves("r_nostate");
+        let source = files.vault.with_file_name("kopie.aegis");
+        fs::write(&source, &old).unwrap();
+        fs::remove_file(&files.state).unwrap();
+        drop(Backup::open(&files, &source, b"master", b"482915").unwrap().restore().unwrap());
+        fs::copy(replaced_path(&files.vault), &files.vault).unwrap();
+        assert!(matches!(Session::open(&files, b"master"), Err(AegisError::Outdated { .. })));
+    }
+
+    #[test]
+    fn damaged_vault_is_restored_from_the_automatic_backup() {
+        let (files, _) = two_saves("r_damaged");
+        fs::write(&files.vault, b"kaputt").unwrap();
+        let source = storage::automatic_backup(&files.vault).unwrap();
+        let s = Backup::open(&files, &source, b"master", b"482915").unwrap().restore().unwrap();
+        assert_eq!(s.vault().entries[0].title, "A");
+        assert!(opens(&source, b"master"), "die Sicherung wird nicht durch die kaputte Datei ersetzt");
+    }
+
+    #[test]
+    fn backup_moves_to_a_new_pc() {
+        let (old_pc, _) = two_saves("r_pc_old");
+        let mut new_pc = temp_files("r_pc_new");
+        new_pc.vault = new_pc.vault.parent().unwrap().join("Aegis").join("vault.aegis"); // Ordner fehlt noch
+        let s = Backup::open(&new_pc, &old_pc.vault, b"master", b"482915").unwrap().restore().unwrap();
+        assert_eq!(s.vault().entries[0].title, "B");
+        drop(s);
+        assert!(open(&new_pc, b"master").is_ok());
+        // Und mit dem dort weitergeführten Tresor zurück: Er ist neuer und wird angenommen.
+        fs::copy(&new_pc.vault, &old_pc.vault).unwrap();
+        assert!(open(&old_pc, b"master").is_ok());
+    }
+
+    #[test]
+    fn current_pin_works_for_a_backup_with_a_former_pin() {
+        let (files, old) = two_saves("r_pin");
+        let source = files.vault.with_file_name("kopie.aegis");
+        fs::write(&source, old).unwrap();
+        open(&files, b"master").unwrap().commit(with_pin("C", "739164")).unwrap();
+        for pin in [b"482915", b"739164"] {
+            assert!(Backup::open(&files, &source, b"master", pin).is_ok());
+        }
+        // Eine veraltete Datei an Stelle des Tresors bestätigt keine PIN.
+        let bak = fs::read(backup_path(&files.vault)).unwrap();
+        open(&files, b"master").unwrap().commit(with_pin("D", "805317")).unwrap();
+        fs::copy(&files.vault, &source).unwrap();
+        fs::write(&files.vault, bak).unwrap();
+        assert!(matches!(Backup::open(&files, &source, b"master", b"482915"), Err(AegisError::WrongPin)));
+    }
+
+    #[test]
+    fn backup_from_before_pins_and_numbers_can_be_restored() {
+        let (files, _) = two_saves("r_ancient");
+        let source = files.vault.with_file_name("uralt.aegis");
+        let header = Header { params: fast(), salt: [7; 16], nonce: [9; 24] };
+        let key = derive_key(b"alt", &header.salt, &header.params).unwrap();
+        fs::write(&source, encrypt(&key, &header, &with_entry("Uralt")).unwrap()).unwrap();
+        let backup = Backup::open(&files, &source, b"alt", b"").unwrap();
+        assert_eq!(backup.info(), VaultInfo { saved_at: None, entries: 1 });
+        drop(backup.restore().unwrap());
+        assert_eq!(open(&files, b"alt").unwrap().vault().entries[0].title, "Uralt");
+    }
+
+    #[test]
+    fn failed_restore_keeps_the_vault() {
+        let (files, old) = two_saves("r_fail");
+        let source = files.vault.with_file_name("kopie.aegis");
+        fs::write(&source, old).unwrap();
+        let before = (fs::read(&files.vault).unwrap(), fs::read(&files.state).unwrap());
+        fs::create_dir(replaced_path(&files.vault)).unwrap(); // bisherige Datei lässt sich nicht aufheben
+        assert!(Backup::open(&files, &source, b"master", b"482915").unwrap().restore().is_err());
+        assert_eq!((fs::read(&files.vault).unwrap(), fs::read(&files.state).unwrap()), before);
+        assert!(open(&files, b"master").is_ok());
+    }
+
+    #[test]
+    fn change_master_removes_the_replaced_file() {
+        let (files, old) = two_saves("r_change");
+        let source = files.vault.with_file_name("kopie.aegis");
+        fs::write(&source, old).unwrap();
+        let mut s = Backup::open(&files, &source, b"master", b"482915").unwrap().restore().unwrap();
+        assert!(replaced_path(&files.vault).exists());
+        assert_eq!(s.change_master(b"master", b"neues-passwort", &fast()).unwrap(), MasterChange::Complete);
+        assert!(!replaced_path(&files.vault).exists());
+    }
+
+    #[test]
+    fn guesses_at_copies_of_the_vault_are_recognised() {
+        let (files, old) = two_saves("r_shared");
+        let source = files.vault.with_file_name("kopie.aegis");
+        fs::write(&source, old).unwrap();
+        assert!(shares_password(&files, &source));
+        fs::write(&files.vault, b"kaputt").unwrap();
+        assert!(shares_password(&files, &source), "die Sicherung zählt auch");
+        let other = temp_files("r_shared_other");
+        drop(Session::create(&other, b"master", &fast()).unwrap());
+        assert!(!shares_password(&files, &other.vault));
+        assert!(!shares_password(&files, Path::new("gibt-es-nicht")));
+        assert!(!shares_password(&files, &files.vault), "keine Tresordatei");
+    }
+
+    /// v0.3.6 liest die neuen Dateien weiter: gleiches Format, das zusätzliche Feld wird überlesen.
+    #[test]
+    fn file_format_stays_readable_for_older_versions() {
+        #[derive(serde::Deserialize)]
+        struct OldVault {
+            entries: Vec<Entry>,
+            pin: Option<String>,
+        }
+        let (files, _) = two_saves("f_compat");
+        let data = fs::read(&files.vault).unwrap();
+        assert_eq!(&data[..5], b"AEGS\x01");
+        let l = Loaded::with_master(&files.vault, b"master").unwrap();
+        let json = crypto::open(&l.key, &l.header.nonce, &data[..HEADER_LEN], &data[HEADER_LEN..]).unwrap();
+        let old: OldVault = serde_json::from_slice(&json).unwrap();
+        assert_eq!((old.entries[0].title.as_str(), old.pin.as_deref()), ("B", Some("482915")));
     }
 }

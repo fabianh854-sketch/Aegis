@@ -4,6 +4,7 @@ mod app;
 mod attempts;
 mod clipboard;
 mod generator;
+mod local_time;
 mod pin_rules;
 mod settings;
 mod task;

@@ -14,6 +14,9 @@ pub enum AegisError {
     #[error("Speicherschutz von Windows nicht verfügbar")]
     MemoryProtection,
 
+    #[error("Kontoschutz von Windows nicht verfügbar")]
+    UserProtection,
+
     #[error("Schlüsselableitung fehlgeschlagen")]
     Kdf,
 
@@ -41,4 +44,21 @@ pub enum AegisError {
 
     #[error("Falsche PIN")]
     WrongPin,
+
+    #[error("Bitte auch die PIN eingeben")]
+    PinMissing,
+
+    /// Zeiten in Unix-Sekunden; `file` fehlt bei Dateien aus der Zeit vor der Zählung.
+    #[error("Diese Tresordatei ist veraltet und wird nicht angenommen")]
+    Outdated { file: Option<u64>, known: u64 },
+
+    #[error("Diese Datei gehört zu einem anderen Tresor und wird nicht angenommen")]
+    OtherVault,
+
+    /// PIN-Entsperren ohne gemerkten Stand: Erst muss der Nutzer die Datei bestätigen.
+    #[error("Der gemerkte Stand des Tresors fehlt")]
+    NotRemembered,
+
+    #[error("In einem anderen Aegis-Fenster wurde inzwischen gespeichert. Bitte sperren, neu entsperren und die Änderung wiederholen")]
+    ChangedElsewhere,
 }

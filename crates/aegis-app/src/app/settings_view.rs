@@ -137,8 +137,8 @@ impl AegisApp {
                 ui.add_space(8.0);
             }
 
-            let shown = match &self.path {
-                Ok(p) => p.display().to_string(),
+            let shown = match &self.files {
+                Ok(files) => files.vault.display().to_string(),
                 Err(problem) => problem.clone(),
             };
             setting_row(ui, "Speicherort", None, 0.0, |ui| {
@@ -224,7 +224,7 @@ impl AegisApp {
                 // Neuer Schlüssel: die PIN-Sperre enthielte sonst noch den alten.
                 self.start_pin_wrap(ctx);
                 match outcome {
-                    MasterChange::Complete => self.set_status("Master-Passwort geändert", false),
+                    MasterChange::Complete => self.set_saved_status("Master-Passwort geändert"),
                     // Rot, damit der Hinweis stehen bleibt: das neue Passwort gilt trotzdem.
                     MasterChange::BackupNotRemoved(path) => self.set_status(
                         format!(

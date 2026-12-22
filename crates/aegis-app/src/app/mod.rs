@@ -4,6 +4,7 @@
 mod entries;
 mod generator_view;
 mod pin;
+mod restore;
 mod secret_fields;
 mod settings_view;
 #[cfg(test)]
@@ -18,7 +19,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use aegis_core::{KdfParams, PinLock, Session, Vault};
+use aegis_core::{KdfParams, PinLock, Session, Vault, VaultFiles};
 use aegis_ui::theme;
 use aegis_update::UpdateStatus;
 use eframe::egui::{self, Align, Layout, Rect, Rounding, Stroke, UiBuilder};
@@ -26,6 +27,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use self::{
     entries::Editor,
+    restore::Gate,
     secret_fields::forget_all_text_edits,
     title_bar::{
         title_bar, title_mark_image, title_notices, update_badge, UpdateBadge, TITLE_BAR_HEIGHT, WINDOW_BUTTONS_WIDTH,
@@ -45,6 +47,8 @@ use crate::{
 const AUTO_LOCK_AFTER: Duration = Duration::from_secs(5 * 60);
 const CLIPBOARD_CLEAR_AFTER: Duration = Duration::from_secs(30);
 const STATUS_VISIBLE_FOR: Duration = Duration::from_secs(4);
+/// Hinweis, wenn der letzte Stand nicht gemerkt werden konnte.
+const NOT_REMEMBERED: &str = "Der Stand konnte nicht gemerkt werden, ältere Dateien fallen gerade nicht auf";
 const SIDEBAR_OPEN_WIDTH: f32 = 220.0;
 const SIDEBAR_CLOSED_WIDTH: f32 = 56.0;
 
@@ -61,8 +65,8 @@ struct Settings {
 }
 
 pub struct AegisApp {
-    /// Pfad zum Tresor oder Fehlertext, wenn er nicht bestimmt werden kann.
-    path: Result<PathBuf, String>,
+    /// Pfade von Tresor und gemerktem Stand oder Fehlertext, wenn sie nicht bestimmt werden können.
+    files: Result<VaultFiles, String>,
     /// Argon2-Parameter für neue Tresore, Passwortwechsel und die PIN-Sperre.
     /// Immer der Standard; nur Tests setzen schnellere Werte.
     kdf: KdfParams,
@@ -82,6 +86,13 @@ pub struct AegisApp {
     pin_guard: PinGuard,
     /// Falsche Master-Passwörter seit dem letzten Entsperren; bleiben über einen Neustart erhalten.
     master_attempts: MasterAttempts,
+    /// Falsche Eingaben beim Wiederherstellen von Backups mit eigenem Passwort. Eigener Zähler: Sie
+    /// dürfen nie dazu führen, dass der Tresor gelöscht wird.
+    restore_attempts: MasterAttempts,
+    /// Wiederherstellen oder Bestätigen statt des Sperrbildschirms.
+    gate: Option<Gate>,
+    /// „Andere Datei wählen…“ geklickt: Dialog nach diesem Durchlauf öffnen.
+    browse: bool,
     /// Letzte Eingabe des Master-Passworts: Danach gilt die PIN nur eine begrenzte Zeit.
     master_entered: Option<MasterEntered>,
     /// Im Sperrbildschirm „PIN vergessen?“ gewählt: Master-Passwort statt PIN.
@@ -138,17 +149,24 @@ pub struct AegisApp {
     install_failure: Option<String>,
 }
 
+/// Tresor unter `%APPDATA%`, gemerkter Stand getrennt davon unter `%LOCALAPPDATA%`.
+/// Kein Rückfall auf das aktuelle Verzeichnis: der Tresor soll nie an einem zufälligen Ort landen.
+fn default_files() -> Result<VaultFiles, String> {
+    let dir = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(|base| PathBuf::from(base).join("Aegis"))
+            .ok_or_else(|| format!("{name} nicht gesetzt – Speicherort unbekannt"))
+    };
+    Ok(VaultFiles { vault: dir("APPDATA")?.join("vault.aegis"), state: dir("LOCALAPPDATA")?.join("vault-state.dat") })
+}
+
 impl Default for AegisApp {
     fn default() -> Self {
-        // Kein Rückfall auf das aktuelle Verzeichnis: der Tresor soll nie an einem zufälligen Ort landen.
-        let path = std::env::var_os("APPDATA")
-            .filter(|v| !v.is_empty())
-            .map(|base| PathBuf::from(base).join("Aegis").join("vault.aegis"))
-            .ok_or_else(|| "APPDATA nicht gesetzt – Speicherort unbekannt".to_string());
         let gen_opts = generator::Options::default();
         let gen_password = Zeroizing::new(generator::generate(&gen_opts).unwrap_or_default());
         Self {
-            path,
+            files: default_files(),
             kdf: KdfParams::default(),
             password: Zeroizing::default(),
             confirm: Zeroizing::default(),
@@ -158,6 +176,9 @@ impl Default for AegisApp {
             pin_wrap: None,
             pin_guard: PinGuard::default(),
             master_attempts: MasterAttempts::default(),
+            restore_attempts: MasterAttempts::default(),
+            gate: None,
+            browse: false,
             master_entered: None,
             use_master: false,
             focus_pin: false,
@@ -226,8 +247,10 @@ impl AegisApp {
     }
 
     fn load_master_attempts(&mut self) {
-        if let Ok(path) = &self.path {
-            self.master_attempts = MasterAttempts::load(path, Instant::now(), SystemTime::now());
+        if let Ok(files) = &self.files {
+            let (now, clock) = (Instant::now(), SystemTime::now());
+            self.master_attempts = MasterAttempts::load(&files.vault, now, clock);
+            self.restore_attempts = MasterAttempts::load(&restore::attempts_key(files), now, clock);
         }
     }
 
@@ -249,6 +272,7 @@ impl AegisApp {
             }
         }
 
+        self.expire_gate(ctx, idle);
         self.expire_pin(ctx, now);
 
         // Hinweise wie „Gespeichert“ verschwinden nach ein paar Sekunden, Fehler bleiben stehen.
@@ -315,6 +339,8 @@ impl AegisApp {
                 self.pin_setup_view(&mut content_ui);
             } else if unlocked {
                 self.main_view(&mut content_ui);
+            } else if self.gate.is_some() {
+                self.gate_view(&mut content_ui, now);
             } else if self.pin_lock.is_some() && !self.use_master {
                 self.pin_unlock_view(&mut content_ui, now);
             } else {
@@ -415,6 +441,7 @@ impl AegisApp {
             self.clipboard.clear_now();
         }
         self.session = None; // Schlüssel und Einträge werden beim Drop genullt
+        self.gate = None;
         self.editor = None;
         self.password.zeroize();
         self.confirm.zeroize();
@@ -440,6 +467,15 @@ impl AegisApp {
         self.show_pin_form = false;
         self.status.clear();
         self.nav = Nav::Entries;
+    }
+
+    /// Meldung nach erfolgreichem Speichern. Ließ sich der Stand nicht merken, ist das wichtiger.
+    fn set_saved_status(&mut self, text: impl Into<String>) {
+        if self.session.as_ref().is_some_and(|s| !s.is_remembered()) {
+            self.set_status(format!("{}. {NOT_REMEMBERED}", text.into()), true);
+        } else {
+            self.set_status(text, false);
+        }
     }
 
     fn set_status(&mut self, text: impl Into<String>, error: bool) {
@@ -490,8 +526,20 @@ impl eframe::App for AegisApp {
         egui::Rgba::TRANSPARENT.to_array()
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.frame(ctx, Instant::now());
+        if std::mem::take(&mut self.browse) {
+            // Modal zum Aegis-Fenster; blockiert nur, solange der Dialog offen ist.
+            let picked = rfd::FileDialog::new()
+                .set_title("Backup des Tresors wählen")
+                .add_filter("Aegis-Tresor", &["aegis", "bak", "old"])
+                .add_filter("Alle Dateien", &["*"])
+                .set_parent(frame)
+                .pick_file();
+            if let Some(source) = picked {
+                self.choose_backup(source);
+            }
+        }
     }
 
     /// Beim Beenden kein Passwort in der Zwischenablage zurücklassen.
