@@ -8,12 +8,14 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use aegis_update::{sha256_hex, FileEntry, Manifest, UpdateError, Version, VALIDITY_SECS};
+use aegis_update::{
+    sha256_hex, FileEntry, Manifest, UpdateError, Version, MANIFEST_NAME, SIGNATURE_NAME, VALIDITY_SECS,
+};
 use serde_json::{json, Value};
 
 use crate::{
     fetch::Fetch,
-    github::{DOWNLOAD_PREFIX, MANIFEST_ASSET, RELEASES_URL, SIGNATURE_ASSET},
+    github::{DOWNLOAD_PREFIX, RELEASES_URL},
 };
 
 pub const NOW: u64 = 1_800_000_000;
@@ -117,8 +119,8 @@ pub fn publish(fetch: &mut FakeFetch, key: &Key, tag: &str) -> Value {
     let manifest = serde_json::to_vec(&test_manifest(tag.trim_start_matches('v'))).unwrap();
     let sig = key.sign(&manifest);
     let files = [
-        (MANIFEST_ASSET, manifest),
-        (SIGNATURE_ASSET, sig.into_bytes()),
+        (MANIFEST_NAME, manifest),
+        (SIGNATURE_NAME, sig.into_bytes()),
         ("aegis.exe", APP.to_vec()),
         ("aegis-updater.exe", UPDATER.to_vec()),
     ];

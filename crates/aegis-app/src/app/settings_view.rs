@@ -1,0 +1,242 @@
+//! Ansicht „Einstellungen“ und das Ändern des Master-Passworts.
+
+use aegis_core::{AegisError, MasterChange};
+use aegis_ui::theme;
+use eframe::egui::{self, Margin, RichText};
+use zeroize::Zeroize;
+
+use super::{
+    secret_fields::{
+        forget_text_edits, keep_digits, password_input, pin_input, CURRENT_MASTER_ID, CURRENT_PIN_ID,
+        NEW_MASTER_CONFIRM_ID, NEW_MASTER_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID,
+    },
+    unlock::validate_new_master,
+    widgets::{row_button, setting_row, toggle_row, BUTTON_ROW_HEIGHT},
+    AegisApp,
+};
+use crate::settings;
+
+impl AegisApp {
+    pub(super) fn settings_view(&mut self, ui: &mut egui::Ui) {
+        let mut change_master = false;
+        let mut change_pin = false;
+        ui.label(theme::heading("Einstellungen", 28.0));
+        ui.add_space(6.0);
+
+        theme::scroll_area(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            toggle_row(
+                ui,
+                "Automatisch sperren",
+                Some("Nach 5 Minuten Inaktivität"),
+                &mut self.settings.auto_lock,
+                72.0,
+            );
+            toggle_row(ui, "Zwischenablage nach 30 Sekunden leeren", None, &mut self.settings.clear_clipboard, 52.0);
+            if toggle_row(ui, "Beim Start nach Updates suchen", None, &mut self.persisted.check_updates_on_start, 52.0)
+            {
+                self.save_persisted();
+            }
+
+            let mut delete_vault = self.persisted.delete_vault_after_failures;
+            if toggle_row(
+                ui,
+                "Tresor nach 5 falschen Master-Passwörtern löschen",
+                Some("Ohne diese Option gibt es nur Wartezeiten"),
+                &mut delete_vault,
+                72.0,
+            ) {
+                // Einschalten erst nach der Warnung, ausschalten sofort.
+                self.confirm_delete_vault = delete_vault;
+                if !delete_vault {
+                    self.persisted.delete_vault_after_failures = false;
+                    self.save_persisted();
+                }
+            }
+            if self.confirm_delete_vault {
+                self.delete_vault_warning(ui);
+                ui.add_space(8.0);
+            }
+
+            let has_updater = self.updater.is_some();
+            let update_height = if has_updater { BUTTON_ROW_HEIGHT } else { 0.0 };
+            setting_row(ui, "Updates", None, update_height, |ui| {
+                if has_updater {
+                    let busy = self.update_poll.is_some();
+                    if ui.add_enabled(!busy, row_button("Jetzt nach Updates suchen")).clicked() {
+                        match self.start_update_check(true) {
+                            Ok(()) => self.set_status("Suche nach Updates…", false),
+                            Err(e) => self.set_status(format!("Updater konnte nicht gestartet werden: {e}"), true),
+                        }
+                    }
+                } else {
+                    ui.label(theme::muted("Updater nicht gefunden", 13.0));
+                }
+            });
+
+            // Offenes Formular: der Button schließt es wieder.
+            let label = if self.show_master_form { "Abbrechen" } else { "Master-Passwort ändern" };
+            if setting_row(ui, "Master-Passwort ändern", None, BUTTON_ROW_HEIGHT, |ui| {
+                ui.add(row_button(label)).clicked()
+            }) {
+                self.show_master_form = !self.show_master_form;
+                self.current_master.zeroize();
+                self.new_master.zeroize();
+                self.new_master_confirm.zeroize();
+                forget_text_edits(ui.ctx(), &[CURRENT_MASTER_ID, NEW_MASTER_ID, NEW_MASTER_CONFIRM_ID]);
+            }
+            if self.show_master_form {
+                theme::card().show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    ui.add(
+                        password_input(&mut self.current_master, CURRENT_MASTER_ID)
+                            .hint_text(theme::muted("Aktuelles Master-Passwort", 15.0)),
+                    );
+                    ui.add(
+                        password_input(&mut self.new_master, NEW_MASTER_ID)
+                            .hint_text(theme::muted("Neues Master-Passwort (mind. 12 Zeichen)", 15.0)),
+                    );
+                    ui.add(
+                        password_input(&mut self.new_master_confirm, NEW_MASTER_CONFIRM_ID)
+                            .hint_text(theme::muted("Wiederholen", 15.0)),
+                    );
+                    if ui.add(theme::accent_button("Speichern")).clicked() {
+                        change_master = true;
+                    }
+                });
+                ui.add_space(8.0);
+            }
+
+            let label = if self.show_pin_form { "Abbrechen" } else { "PIN ändern" };
+            let hint = Some("Entsperrt Aegis nach dem Sperren");
+            if setting_row(ui, "PIN ändern", hint, BUTTON_ROW_HEIGHT, |ui| ui.add(row_button(label)).clicked()) {
+                self.show_pin_form = !self.show_pin_form;
+                self.current_pin.zeroize();
+                self.new_pin.zeroize();
+                self.new_pin_confirm.zeroize();
+                forget_text_edits(ui.ctx(), &[CURRENT_PIN_ID, NEW_PIN_ID, NEW_PIN_CONFIRM_ID]);
+            }
+            if self.show_pin_form {
+                theme::card().show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    let fields = [
+                        (&mut self.current_pin, CURRENT_PIN_ID, "Aktuelle PIN"),
+                        (&mut self.new_pin, NEW_PIN_ID, "Neue PIN (6 Ziffern)"),
+                        (&mut self.new_pin_confirm, NEW_PIN_CONFIRM_ID, "Wiederholen"),
+                    ];
+                    for (text, id, hint) in fields {
+                        let field = ui.add(pin_input(text, id).hint_text(theme::muted(hint, 15.0)));
+                        if field.changed() {
+                            keep_digits(text);
+                        }
+                    }
+                    if ui.add(theme::accent_button("Speichern")).clicked() {
+                        change_pin = true;
+                    }
+                });
+                ui.add_space(8.0);
+            }
+
+            let shown = match &self.path {
+                Ok(p) => p.display().to_string(),
+                Err(problem) => problem.clone(),
+            };
+            setting_row(ui, "Speicherort", None, 0.0, |ui| {
+                ui.add(egui::Label::new(theme::muted(shown.clone(), 13.0).monospace()).truncate()).on_hover_text(shown);
+            });
+            ui.add_space(16.0);
+
+            theme::plain_card(theme::SURFACE, Margin::symmetric(20.0, 18.0)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 10.0;
+                ui.label(theme::muted("Verschlüsselung", 13.0));
+                ui.label(
+                    RichText::new("Argon2id zur Schlüsselableitung, XChaCha20-Poly1305 zur Verschlüsselung").size(14.0),
+                );
+                ui.label(theme::muted("vault.aegis · AEGS · v1", 13.0).monospace());
+            });
+        });
+
+        if change_master {
+            self.change_master(ui.ctx());
+        }
+        if change_pin {
+            let ctx = ui.ctx().clone();
+            self.save_pin(&ctx, true);
+        }
+    }
+
+    /// Warnung vor dem Einschalten von „Tresor löschen“.
+    fn delete_vault_warning(&mut self, ui: &mut egui::Ui) {
+        theme::card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.label(theme::medium("Achtung: Alle Passwörter gehen dabei verloren", 15.0).color(theme::DANGER));
+            let text = "Nach 5 falschen Master-Passwörtern hintereinander löscht Aegis deinen Tresor und das \
+                        Backup. Das lässt sich nicht rückgängig machen und gilt auch für Tippfehler oder wenn \
+                        jemand anderes an deinem PC rät. Lege vorher eine Kopie von vault.aegis an einem \
+                        anderen Ort ab.";
+            ui.label(RichText::new(text).size(14.0));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if ui.add(theme::secondary_button("Abbrechen")).clicked() {
+                    self.confirm_delete_vault = false;
+                }
+                if ui.add(theme::link_button("Löschen einschalten", theme::DANGER, 14.0)).clicked() {
+                    self.confirm_delete_vault = false;
+                    self.persisted.delete_vault_after_failures = true;
+                    self.save_persisted();
+                }
+            });
+        });
+    }
+
+    /// Speichert die dauerhaften Einstellungen sofort; Fehler erscheinen rot in der Titelleiste.
+    fn save_persisted(&mut self) {
+        let result = match &self.settings_path {
+            Some(path) => settings::save(path, &self.persisted).map_err(|e| e.to_string()),
+            None => Err("APPDATA nicht gesetzt".to_string()),
+        };
+        if let Err(e) = result {
+            self.set_status(format!("Einstellung konnte nicht gespeichert werden: {e}"), true);
+        }
+    }
+
+    pub(super) fn change_master(&mut self, ctx: &egui::Context) {
+        if self.current_master.is_empty() {
+            self.set_status("Bitte das aktuelle Passwort eingeben", true);
+            return;
+        }
+        if let Err(msg) = validate_new_master(&self.new_master, &self.new_master_confirm) {
+            self.set_status(msg, true);
+            return;
+        }
+        let Some(session) = self.session.as_mut() else { return };
+        let result = session.change_master(self.current_master.as_bytes(), self.new_master.as_bytes(), &self.kdf);
+        self.current_master.zeroize();
+        forget_text_edits(ctx, &[CURRENT_MASTER_ID]);
+        match result {
+            Ok(outcome) => {
+                self.new_master.zeroize();
+                self.new_master_confirm.zeroize();
+                forget_text_edits(ctx, &[NEW_MASTER_ID, NEW_MASTER_CONFIRM_ID]);
+                self.show_master_form = false;
+                // Neuer Schlüssel: die PIN-Sperre enthielte sonst noch den alten.
+                self.start_pin_wrap(ctx);
+                match outcome {
+                    MasterChange::Complete => self.set_status("Master-Passwort geändert", false),
+                    // Rot, damit der Hinweis stehen bleibt: das neue Passwort gilt trotzdem.
+                    MasterChange::BackupNotRemoved(path) => self.set_status(
+                        format!(
+                            "Master-Passwort geändert, aber altes Backup {} konnte nicht entfernt werden – bitte manuell löschen",
+                            path.display()
+                        ),
+                        true,
+                    ),
+                }
+            }
+            Err(AegisError::WrongPassword) => self.set_status(AegisError::WrongPassword.to_string(), true),
+            Err(e) => self.set_status(format!("Speichern fehlgeschlagen: {e}"), true),
+        }
+    }
+}

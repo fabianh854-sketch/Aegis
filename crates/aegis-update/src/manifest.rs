@@ -1,6 +1,9 @@
 //! Signiertes Update-Manifest: Format, Prüfung und Entscheidung über das Angebot.
 
-use crate::version::Version;
+use crate::{
+    files::{APP_EXE, UPDATER_EXE},
+    version::Version,
+};
 use minisign_verify::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -13,7 +16,7 @@ const MAX_CLOCK_SKEW_SECS: u64 = 86400;
 /// meist geht die Systemuhr weit nach. Die App zeigt dafür einen eigenen Hinweis.
 pub const REASON_CLOCK: &str = "Systemuhr";
 /// Einzige erlaubte Dateien im Manifest, je genau einmal.
-const ALLOWED_FILES: [&str; 2] = ["aegis.exe", "aegis-updater.exe"];
+const ALLOWED_FILES: [&str; 2] = [APP_EXE, UPDATER_EXE];
 
 /// Fehler bei Prüfung, Download und Installation von Updates.
 #[derive(Debug, thiserror::Error, PartialEq)]

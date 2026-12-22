@@ -1,6 +1,6 @@
 //! Die eingebetteten Programmdateien und ihre Prüfung gegen das signierte Manifest.
 
-use aegis_update::{now, sha256_hex, verify, Version, TRUSTED_KEYS};
+use aegis_update::{now, sha256_hex, verify, Version, APP_EXE, TRUSTED_KEYS, UPDATER_EXE};
 
 const APP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/aegis.exe"));
 const UPDATER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/aegis-updater.exe"));
@@ -46,7 +46,7 @@ fn check(
     let signature = std::str::from_utf8(signature).map_err(|_| "Signatur ist kein Text".to_string())?;
     let manifest = verify(manifest, signature, keys, now)
         .map_err(|e| format!("Der Installer ist beschädigt oder verändert: {e}"))?;
-    for (name, data) in [("aegis.exe", app), ("aegis-updater.exe", updater)] {
+    for (name, data) in [(APP_EXE, app), (UPDATER_EXE, updater)] {
         let expected = manifest.files.iter().find(|f| f.name == name).map(|f| f.sha256.as_str());
         if expected != Some(sha256_hex(data).as_str()) {
             return Err(format!("Der Installer ist beschädigt oder verändert: Prüfsumme von {name} passt nicht."));

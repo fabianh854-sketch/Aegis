@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use aegis_update::{decide, verify, Decision, Manifest, UpdateError, Version};
+use aegis_update::{decide, verify, Decision, Manifest, UpdateError, Version, MANIFEST_NAME, SIGNATURE_NAME};
 use serde::Deserialize;
 
 use crate::fetch::Fetch;
@@ -11,8 +11,6 @@ use crate::fetch::Fetch;
 pub const RELEASES_URL: &str = "https://api.github.com/repos/fabianh854-sketch/Aegis/releases";
 /// Einzige erlaubte Herkunft von Release-Dateien.
 pub const DOWNLOAD_PREFIX: &str = "https://github.com/fabianh854-sketch/Aegis/releases/download/";
-pub const MANIFEST_ASSET: &str = "aegis-manifest.json";
-pub const SIGNATURE_ASSET: &str = "aegis-manifest.json.minisig";
 
 /// Ein veröffentlichtes Release: Tag-Version und erlaubte Download-URLs je Dateiname.
 #[derive(Debug, Clone, PartialEq)]
@@ -76,7 +74,7 @@ fn load_manifest(
     keys: &[&str],
     now: u64,
 ) -> Result<Result<Manifest, UpdateError>, UpdateError> {
-    let (Some(manifest_url), Some(sig_url)) = (release.assets.get(MANIFEST_ASSET), release.assets.get(SIGNATURE_ASSET))
+    let (Some(manifest_url), Some(sig_url)) = (release.assets.get(MANIFEST_NAME), release.assets.get(SIGNATURE_NAME))
     else {
         return Ok(Err(UpdateError::BadFormat("Manifest oder Signatur fehlt im Release".into())));
     };
@@ -226,7 +224,7 @@ mod tests {
         set_releases(&mut fetch, entries);
         let counting = CountingFetch::new(&fetch);
         assert_eq!(check(&counting, v("0.3.0"), &[&key.public()], NOW), Ok(Decision::UpToDate));
-        let manifests = counting.requested(MANIFEST_ASSET);
+        let manifests = counting.requested(MANIFEST_NAME);
         assert_eq!(manifests.len(), 1, "{manifests:?}");
         assert!(manifests[0].contains("v0.3.0"));
     }
@@ -291,7 +289,7 @@ mod tests {
             decision,
             Decision::Available { manifest, .. } if manifest.version == v("0.8.0")
         ));
-        let manifests = counting.requested(MANIFEST_ASSET);
+        let manifests = counting.requested(MANIFEST_NAME);
         assert_eq!(manifests.len(), 5, "{manifests:?}");
         assert!(!manifests.iter().any(|u| u.contains("v0.2.0") || u.contains("v0.3.0")));
     }

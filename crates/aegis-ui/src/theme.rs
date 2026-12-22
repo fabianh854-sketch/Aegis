@@ -32,19 +32,19 @@ pub fn mono_medium() -> FontFamily {
     FontFamily::Name(MONO_MEDIUM.into())
 }
 
-/// Bindet die Schriften aus `assets/fonts` ein. Die Dateien sind per `include_bytes!` im Programm.
-/// Lizenz: SIL Open Font License 1.1 (siehe `assets/fonts/OFL-*.txt`).
+/// Bindet die Schriften aus `aegis-app/assets/fonts` ein. Die Dateien sind per `include_bytes!` im Programm.
+/// Lizenz: SIL Open Font License 1.1 (siehe `aegis-app/assets/fonts/OFL-*.txt`).
 pub fn install_fonts(ctx: &egui::Context) {
     use egui::{FontData, FontDefinitions};
 
     let mut fonts = FontDefinitions::default();
     let files: [(&str, &'static [u8]); 6] = [
-        ("plex_sans", include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf")),
-        ("plex_sans_medium", include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf")),
-        ("plex_mono", include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf")),
-        ("plex_mono_medium", include_bytes!("../assets/fonts/IBMPlexMono-Medium.ttf")),
-        ("source_serif", include_bytes!("../assets/fonts/SourceSerif4-Regular.ttf")),
-        ("source_serif_semibold", include_bytes!("../assets/fonts/SourceSerif4-Semibold.ttf")),
+        ("plex_sans", include_bytes!("../../aegis-app/assets/fonts/IBMPlexSans-Regular.ttf")),
+        ("plex_sans_medium", include_bytes!("../../aegis-app/assets/fonts/IBMPlexSans-Medium.ttf")),
+        ("plex_mono", include_bytes!("../../aegis-app/assets/fonts/IBMPlexMono-Regular.ttf")),
+        ("plex_mono_medium", include_bytes!("../../aegis-app/assets/fonts/IBMPlexMono-Medium.ttf")),
+        ("source_serif", include_bytes!("../../aegis-app/assets/fonts/SourceSerif4-Regular.ttf")),
+        ("source_serif_semibold", include_bytes!("../../aegis-app/assets/fonts/SourceSerif4-Semibold.ttf")),
     ];
     for (name, bytes) in files {
         fonts.font_data.insert(name.to_owned(), FontData::from_static(bytes));

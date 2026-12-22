@@ -9,10 +9,6 @@
 
 mod install;
 mod payload;
-// Dasselbe Farbschema, dieselben Schriften und Bausteine wie die App.
-#[allow(dead_code)]
-#[path = "../../aegis-app/src/theme.rs"]
-mod theme;
 mod wizard;
 
 use std::{
@@ -20,6 +16,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+use aegis_ui::theme;
 use eframe::egui;
 use wizard::{Mode, Wizard};
 

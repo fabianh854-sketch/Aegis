@@ -6,7 +6,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use aegis_update::UpdateStatus;
+use aegis_update::{UpdateStatus, UNINSTALL_KEY, UPDATER_EXE};
 
 /// Update-Hinweis rechts in der Titelleiste und auf dem Startbildschirm.
 #[derive(Debug, PartialEq)]
@@ -135,12 +135,9 @@ pub fn is_fresh(status: &UpdateStatus, started_at: u64) -> bool {
 /// `aegis-updater.exe` neben der laufenden `aegis.exe`, nur wenn die Datei existiert.
 pub fn updater_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let path = exe.parent()?.join("aegis-updater.exe");
+    let path = exe.parent()?.join(UPDATER_EXE);
     path.is_file().then_some(path)
 }
-
-/// Eintrag des Installers unter „Apps“ (HKCU).
-const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Aegis";
 
 /// Hält die Version unter „Apps“ aktuell, nachdem der Updater `aegis.exe` ersetzt hat.
 /// Nur wenn Aegis aus dem dort eingetragenen Ordner läuft; ohne Installer gibt es keinen Eintrag.

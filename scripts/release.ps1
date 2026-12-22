@@ -51,25 +51,6 @@ $RepoUrl = "https://github.com/$Repo.git"
 $Tag = "v$Version"
 $ReleaseFiles = 'aegis-manifest.json', 'aegis-manifest.json.minisig', 'aegis.exe', 'aegis-updater.exe'
 
-# Führt einen nativen Befehl aus und bricht bei Exit-Code <> 0 ab (ErrorActionPreference greift dafür nicht).
-function Invoke-Native {
-    param([Parameter(Mandatory)][string]$Exe, [string[]]$ArgList = @())
-    & $Exe @ArgList
-    if ($LASTEXITCODE -ne 0) {
-        throw "Befehl fehlgeschlagen (Exit $LASTEXITCODE): $Exe $($ArgList -join ' ')"
-    }
-}
-
-# Wie Invoke-Native, liefert aber die Ausgabe zeilenweise zurück.
-function Get-NativeOutput {
-    param([Parameter(Mandatory)][string]$Exe, [string[]]$ArgList = @())
-    $out = & $Exe @ArgList
-    if ($LASTEXITCODE -ne 0) {
-        throw "Befehl fehlgeschlagen (Exit $LASTEXITCODE): $Exe $($ArgList -join ' ')"
-    }
-    return ,@($out)   # Komma: auch bei einer einzigen Zeile ein Array liefern
-}
-
 . (Join-Path $PSScriptRoot 'release-helpers.ps1')
 
 # Liest die TRUSTED_KEYS-Konstante direkt aus keys.rs (Kommentare werden ignoriert) und liefert die Schlüssel.

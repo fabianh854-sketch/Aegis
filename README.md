@@ -7,6 +7,7 @@ Aegis selbst arbeitet vollständig offline; nur der getrennte Updater (`aegis-up
 
 - `crates/aegis-core`: Krypto, Dateiformat, atomares Speichern. Ohne GUI, mit Tests.
 - `crates/aegis-app`: Oberfläche, nutzt `aegis-core`. Kein Netzwerkzugriff (Binary `aegis.exe` im Release).
+- `crates/aegis-ui`: Farben, Schriften und Bausteine, die App und Installer teilen.
 - `crates/aegis-update`: Prüfung signierter Update-Manifeste (Signatur, Ablauf, Versionen, Prüfsummen).
 - `crates/aegis-updater`: Der einzige Teil mit Netzwerkzugriff (`aegis-updater.exe`), nur über `curl.exe` von Windows.
 - `crates/aegis-sign`: Signierwerkzeug des Maintainers. Wird nicht ausgeliefert.
