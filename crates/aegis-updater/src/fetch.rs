@@ -37,12 +37,7 @@ pub(crate) fn curl_args(url: &str) -> Vec<String> {
         MAX_FILESIZE,
     ];
     if url.starts_with(API_PREFIX) {
-        args.extend([
-            "--header",
-            "Accept: application/vnd.github+json",
-            "--header",
-            "User-Agent: aegis-updater",
-        ]);
+        args.extend(["--header", "Accept: application/vnd.github+json", "--header", "User-Agent: aegis-updater"]);
     }
     let mut args: Vec<String> = args.into_iter().map(String::from).collect();
     args.push("--url".into());
@@ -76,9 +71,7 @@ impl Fetch for Curl {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        let output = cmd
-            .output()
-            .map_err(|e| UpdateError::Network(format!("curl.exe konnte nicht starten: {e}")))?;
+        let output = cmd.output().map_err(|e| UpdateError::Network(format!("curl.exe konnte nicht starten: {e}")))?;
         if !output.status.success() {
             return Err(curl_error(output.status.code()));
         }
@@ -96,48 +89,24 @@ mod tests {
         let args = curl_args(url);
         // -q muss das erste Argument sein, sonst liest curl doch eine .curlrc.
         assert_eq!(args[0], "-q");
-        for pair in [
-            ["--proto", "=https"],
-            ["--proto-redir", "=https"],
-            ["--max-time", "60"],
-            ["--max-filesize", "67108864"],
-        ] {
-            assert!(
-                args.windows(2).any(|w| w == pair),
-                "{pair:?} fehlt in {args:?}"
-            );
+        for pair in
+            [["--proto", "=https"], ["--proto-redir", "=https"], ["--max-time", "60"], ["--max-filesize", "67108864"]]
+        {
+            assert!(args.windows(2).any(|w| w == pair), "{pair:?} fehlt in {args:?}");
         }
-        for flag in [
-            "--tlsv1.2",
-            "--fail",
-            "--location",
-            "--silent",
-            "--show-error",
-        ] {
+        for flag in ["--tlsv1.2", "--fail", "--location", "--silent", "--show-error"] {
             assert!(args.iter().any(|a| a == flag), "{flag} fehlt in {args:?}");
         }
         assert_eq!(&args[args.len() - 2..], ["--url", url]);
-        assert!(
-            !args.iter().any(|a| a == "--header"),
-            "Header nur für die API"
-        );
+        assert!(!args.iter().any(|a| a == "--header"), "Header nur für die API");
     }
 
     #[test]
     fn curl_errors_have_fixed_texts() {
         for (code, text) in [
-            (
-                Some(6),
-                "Netzwerkfehler: keine Verbindung zu GitHub (curl-Code 6)",
-            ),
-            (
-                Some(22),
-                "Netzwerkfehler: GitHub hat die Anfrage abgelehnt (curl-Code 22)",
-            ),
-            (
-                Some(99),
-                "Netzwerkfehler: Abruf fehlgeschlagen (curl-Code 99)",
-            ),
+            (Some(6), "Netzwerkfehler: keine Verbindung zu GitHub (curl-Code 6)"),
+            (Some(22), "Netzwerkfehler: GitHub hat die Anfrage abgelehnt (curl-Code 22)"),
+            (Some(99), "Netzwerkfehler: Abruf fehlgeschlagen (curl-Code 99)"),
             (None, "Netzwerkfehler: Abruf fehlgeschlagen (curl-Code ?)"),
         ] {
             assert_eq!(curl_error(code).to_string(), text);
@@ -148,12 +117,8 @@ mod tests {
     fn curl_args_api_headers() {
         let url = "https://api.github.com/repos/fabianh854-sketch/Aegis/releases";
         let args = curl_args(url);
-        assert!(args
-            .windows(2)
-            .any(|w| w == ["--header", "Accept: application/vnd.github+json"]));
-        assert!(args
-            .windows(2)
-            .any(|w| w == ["--header", "User-Agent: aegis-updater"]));
+        assert!(args.windows(2).any(|w| w == ["--header", "Accept: application/vnd.github+json"]));
+        assert!(args.windows(2).any(|w| w == ["--header", "User-Agent: aegis-updater"]));
         assert_eq!(&args[args.len() - 2..], ["--url", url]);
     }
 }

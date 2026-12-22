@@ -12,15 +12,26 @@ use aegis_update::UpdateStatus;
 #[derive(Debug, PartialEq)]
 pub enum Banner {
     Hidden,
-    Update { version: String },
-    Security { version: String },
-    Stale { since: u64 },
+    Update {
+        version: String,
+    },
+    Security {
+        version: String,
+    },
+    Stale {
+        since: u64,
+    },
     /// Kein gültiges Manifest gefunden: Ob es ein Update gibt, ist offen.
     Unconfirmed,
     /// `clock`: abgelehnt, weil das Manifest „noch nicht gültig“ ist (Systemuhr geht nach).
-    Rejected { version: String, clock: bool },
+    Rejected {
+        version: String,
+        clock: bool,
+    },
     /// Fehler bei der letzten Installation (aus `update.json` beim Start).
-    InstallFailed { message: String },
+    InstallFailed {
+        message: String,
+    },
 }
 
 /// So lange nach dem Fehler zeigt die App einen Installationsfehler beim Start noch an.
@@ -71,10 +82,9 @@ pub fn banner_for(status: Option<&UpdateStatus>, dismissed: bool) -> Banner {
         Some(UpdateStatus::Available { .. }) if dismissed => Banner::Hidden,
         Some(UpdateStatus::Available { version, .. }) => Banner::Update { version: version.to_string() },
         Some(UpdateStatus::Stale { expired_at, .. }) => Banner::Stale { since: *expired_at },
-        Some(UpdateStatus::Rejected { version, reason, .. }) => Banner::Rejected {
-            version: version.to_string(),
-            clock: reason == aegis_update::REASON_CLOCK,
-        },
+        Some(UpdateStatus::Rejected { version, reason, .. }) => {
+            Banner::Rejected { version: version.to_string(), clock: reason == aegis_update::REASON_CLOCK }
+        }
         Some(UpdateStatus::Unconfirmed { .. }) => Banner::Unconfirmed,
         Some(UpdateStatus::None { .. } | UpdateStatus::Error { .. }) | None => Banner::Hidden,
     }
@@ -135,8 +145,12 @@ const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstal
 /// Hält die Version unter „Apps“ aktuell, nachdem der Updater `aegis.exe` ersetzt hat.
 /// Nur wenn Aegis aus dem dort eingetragenen Ordner läuft; ohne Installer gibt es keinen Eintrag.
 pub fn sync_registered_version() {
-    use winreg::{enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE}, RegKey};
-    let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(UNINSTALL_KEY, KEY_READ | KEY_SET_VALUE) else {
+    use winreg::{
+        enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE},
+        RegKey,
+    };
+    let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(UNINSTALL_KEY, KEY_READ | KEY_SET_VALUE)
+    else {
         return;
     };
     let Ok(location) = key.get_value::<String, _>("InstallLocation") else { return };
@@ -272,11 +286,8 @@ mod tests {
 
     #[test]
     fn banner_rejected_names_clock() {
-        let s = UpdateStatus::Rejected {
-            checked_at: 5,
-            version: v("0.1.1"),
-            reason: aegis_update::REASON_CLOCK.into(),
-        };
+        let s =
+            UpdateStatus::Rejected { checked_at: 5, version: v("0.1.1"), reason: aegis_update::REASON_CLOCK.into() };
         let expected = Banner::Rejected { version: "0.1.1".into(), clock: true };
         assert_eq!(banner_for(Some(&s), false), expected);
         assert_eq!(banner_for(Some(&s), true), expected);
@@ -317,7 +328,8 @@ mod tests {
             check_notice(&UpdateStatus::None { checked_at: 1 }),
             Some(("Kein Update verfügbar".to_string(), false))
         );
-        let err = UpdateStatus::Error { checked_at: 1, message: "Netzwerkfehler: offline".into(), during_install: false };
+        let err =
+            UpdateStatus::Error { checked_at: 1, message: "Netzwerkfehler: offline".into(), during_install: false };
         assert_eq!(
             check_notice(&err),
             Some(("Update-Prüfung fehlgeschlagen: Netzwerkfehler: offline".to_string(), true))

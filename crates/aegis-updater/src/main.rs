@@ -13,8 +13,7 @@ mod testutil;
 use std::path::{Path, PathBuf};
 
 use aegis_update::{
-    installed, now, staging_dir, status_path, write_status, Decision, UpdateError, UpdateStatus,
-    TRUSTED_KEYS,
+    installed, now, staging_dir, status_path, write_status, Decision, UpdateError, UpdateStatus, TRUSTED_KEYS,
 };
 
 use crate::{
@@ -33,10 +32,9 @@ enum Command {
 fn parse_args(args: &[String]) -> Option<Command> {
     match args {
         [c] if c == "--check" => Some(Command::Check),
-        [i, w, pid] if i == "--install" && w == "--wait-pid" => pid
-            .parse()
-            .ok()
-            .map(|wait_pid| Command::Install { wait_pid }),
+        [i, w, pid] if i == "--install" && w == "--wait-pid" => {
+            pid.parse().ok().map(|wait_pid| Command::Install { wait_pid })
+        }
         _ => None,
     }
 }
@@ -45,35 +43,22 @@ fn parse_args(args: &[String]) -> Option<Command> {
 fn status_from(decision: &Decision, checked_at: u64) -> UpdateStatus {
     match decision {
         Decision::UpToDate => UpdateStatus::None { checked_at },
-        Decision::Available { manifest, security } => UpdateStatus::Available {
-            checked_at,
-            version: manifest.version,
-            security: *security,
-        },
-        Decision::Stale {
-            version,
-            expired_at,
-        } => UpdateStatus::Stale {
-            checked_at,
-            version: *version,
-            expired_at: *expired_at,
-        },
-        Decision::Rejected { version, reason } => UpdateStatus::Rejected {
-            checked_at,
-            version: *version,
-            reason: reason.clone(),
-        },
+        Decision::Available { manifest, security } => {
+            UpdateStatus::Available { checked_at, version: manifest.version, security: *security }
+        }
+        Decision::Stale { version, expired_at } => {
+            UpdateStatus::Stale { checked_at, version: *version, expired_at: *expired_at }
+        }
+        Decision::Rejected { version, reason } => {
+            UpdateStatus::Rejected { checked_at, version: *version, reason: reason.clone() }
+        }
         Decision::Unconfirmed => UpdateStatus::Unconfirmed { checked_at },
     }
 }
 
 /// `during_install`: Fehler bei `--install`; die App zeigt ihn nach dem Neustart an.
 fn error_status(e: &UpdateError, during_install: bool) -> UpdateStatus {
-    UpdateStatus::Error {
-        checked_at: now(),
-        message: e.to_string(),
-        during_install,
-    }
+    UpdateStatus::Error { checked_at: now(), message: e.to_string(), during_install }
 }
 
 /// Schreibt den Status; ohne Konsole gibt es niemanden, dem ein Fehler hier zu melden wäre.
@@ -86,9 +71,7 @@ fn save_status(status: &UpdateStatus) {
 /// Ordner von `aegis-updater.exe`: einziges Ziel eines Updates.
 fn target_dir() -> Result<PathBuf, UpdateError> {
     let exe = std::env::current_exe().map_err(|e| UpdateError::Io(e.to_string()))?;
-    exe.parent()
-        .map(Path::to_path_buf)
-        .ok_or_else(|| UpdateError::Io("Programmordner unbekannt".into()))
+    exe.parent().map(Path::to_path_buf).ok_or_else(|| UpdateError::Io("Programmordner unbekannt".into()))
 }
 
 fn run_check(fetch: &dyn Fetch) -> UpdateStatus {
@@ -118,10 +101,7 @@ fn install(fetch: &dyn Fetch, target: &Path, wait_pid: u32) -> Result<Installed,
     let Decision::Available { manifest, .. } = decision else {
         return Ok(Installed::NotAvailable(status_from(&decision, now())));
     };
-    let release = releases
-        .iter()
-        .find(|r| r.tag == manifest.version)
-        .ok_or(UpdateError::WrongVersion)?;
+    let release = releases.iter().find(|r| r.tag == manifest.version).ok_or(UpdateError::WrongVersion)?;
     let staging = staging_dir().ok_or_else(|| UpdateError::Io("LOCALAPPDATA fehlt".into()))?;
     download_verified(fetch, release, &manifest, &staging)?;
     if !wait::for_exit(wait_pid) {
@@ -134,9 +114,7 @@ fn install(fetch: &dyn Fetch, target: &Path, wait_pid: u32) -> Result<Installed,
 
 /// Startet `aegis.exe` aus dem Zielordner.
 fn start_aegis(target: &Path) {
-    let _ = std::process::Command::new(target.join("aegis.exe"))
-        .current_dir(target)
-        .spawn();
+    let _ = std::process::Command::new(target.join("aegis.exe")).current_dir(target).spawn();
 }
 
 /// Status nach `--install`; jeder Fehler ist als Installationsfehler markiert.
@@ -149,11 +127,7 @@ fn install_status(result: &Result<Installed, UpdateError>, at: u64) -> UpdateSta
             message: "Aegis wurde nicht rechtzeitig beendet.".into(),
             during_install: true,
         },
-        Err(e) => UpdateStatus::Error {
-            checked_at: at,
-            message: e.to_string(),
-            during_install: true,
-        },
+        Err(e) => UpdateStatus::Error { checked_at: at, message: e.to_string(), during_install: true },
     }
 }
 
@@ -222,10 +196,7 @@ mod tests {
     #[test]
     fn parse_args_accepts_only_known_commands() {
         assert_eq!(parse_args(&args(&["--check"])), Some(Command::Check));
-        assert_eq!(
-            parse_args(&args(&["--install", "--wait-pid", "1234"])),
-            Some(Command::Install { wait_pid: 1234 })
-        );
+        assert_eq!(parse_args(&args(&["--install", "--wait-pid", "1234"])), Some(Command::Install { wait_pid: 1234 }));
         for bad in [
             &[][..],
             &["--install"],
@@ -245,10 +216,8 @@ mod tests {
         // Windows-PIDs sind Vielfache von 4: diese gibt es nie.
         let start = std::time::Instant::now();
         assert!(wait::for_exit(u32::MAX - 2));
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("--unbekannt")
-            .spawn()
-            .unwrap();
+        let mut child =
+            std::process::Command::new(std::env::current_exe().unwrap()).arg("--unbekannt").spawn().unwrap();
         let pid = child.id();
         assert!(wait::for_exit(pid));
         let _ = child.wait();
@@ -257,55 +226,19 @@ mod tests {
 
     #[test]
     fn status_maps_decisions() {
+        assert_eq!(status_from(&Decision::UpToDate, 7), UpdateStatus::None { checked_at: 7 });
         assert_eq!(
-            status_from(&Decision::UpToDate, 7),
-            UpdateStatus::None { checked_at: 7 }
+            status_from(&Decision::Available { manifest: test_manifest("0.2.0"), security: true }, 7),
+            UpdateStatus::Available { checked_at: 7, version: v("0.2.0"), security: true }
         );
         assert_eq!(
-            status_from(
-                &Decision::Available {
-                    manifest: test_manifest("0.2.0"),
-                    security: true
-                },
-                7
-            ),
-            UpdateStatus::Available {
-                checked_at: 7,
-                version: v("0.2.0"),
-                security: true
-            }
+            status_from(&Decision::Stale { version: v("0.2.0"), expired_at: 5 }, 7),
+            UpdateStatus::Stale { checked_at: 7, version: v("0.2.0"), expired_at: 5 }
         );
         assert_eq!(
-            status_from(
-                &Decision::Stale {
-                    version: v("0.2.0"),
-                    expired_at: 5
-                },
-                7
-            ),
-            UpdateStatus::Stale {
-                checked_at: 7,
-                version: v("0.2.0"),
-                expired_at: 5
-            }
+            status_from(&Decision::Rejected { version: v("0.2.0"), reason: "Signatur".into() }, 7),
+            UpdateStatus::Rejected { checked_at: 7, version: v("0.2.0"), reason: "Signatur".into() }
         );
-        assert_eq!(
-            status_from(
-                &Decision::Rejected {
-                    version: v("0.2.0"),
-                    reason: "Signatur".into()
-                },
-                7
-            ),
-            UpdateStatus::Rejected {
-                checked_at: 7,
-                version: v("0.2.0"),
-                reason: "Signatur".into()
-            }
-        );
-        assert_eq!(
-            status_from(&Decision::Unconfirmed, 7),
-            UpdateStatus::Unconfirmed { checked_at: 7 }
-        );
+        assert_eq!(status_from(&Decision::Unconfirmed, 7), UpdateStatus::Unconfirmed { checked_at: 7 });
     }
 }

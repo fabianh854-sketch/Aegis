@@ -1,9 +1,7 @@
 //! Farben, Schriften und Stil nach dem ursprünglichen Design-Entwurf (nur noch im Git-Verlauf).
 //! Die Farbwerte sind aus den oklch-Angaben des Entwurfs nach sRGB umgerechnet.
 
-use eframe::egui::{
-    self, Color32, FontFamily, FontId, Margin, RichText, Rounding, Stroke, TextStyle,
-};
+use eframe::egui::{self, Color32, FontFamily, FontId, Margin, RichText, Rounding, Stroke, TextStyle};
 
 pub const PANEL: Color32 = Color32::from_rgb(0x0c, 0x0d, 0x0f); // oklch(0.16 …) Fenster, Seitenleiste
 pub const SURFACE: Color32 = Color32::from_rgb(0x14, 0x16, 0x19); // oklch(0.20 …) Felder, Listen
@@ -144,9 +142,7 @@ pub fn secondary_button(text: impl Into<String>) -> egui::Button<'static> {
 
 /// Textlink ohne Rahmen (z. B. „Kopieren“, „Löschen“).
 pub fn link_button(text: impl Into<String>, color: Color32, size: f32) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text).size(size).color(color))
-        .frame(false)
-        .small()
+    egui::Button::new(RichText::new(text).size(size).color(color)).frame(false).small()
 }
 
 // ---- Flächen und Felder --------------------------------------------------
@@ -195,11 +191,9 @@ pub fn scroll_area<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui
     };
     let v = &mut style.visuals;
     v.extreme_bg_color = Color32::TRANSPARENT;
-    for (w, color) in [
-        (&mut v.widgets.inactive, BORDER),
-        (&mut v.widgets.hovered, MUTED),
-        (&mut v.widgets.active, MUTED),
-    ] {
+    for (w, color) in
+        [(&mut v.widgets.inactive, BORDER), (&mut v.widgets.hovered, MUTED), (&mut v.widgets.active, MUTED)]
+    {
         w.bg_fill = color;
         w.rounding = Rounding::same(SCROLL_BAR_WIDTH / 2.0);
     }

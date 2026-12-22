@@ -101,7 +101,10 @@ impl MasterEntered {
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum MasterFailure {
     /// Noch `left` Versuche, dann folgt `then` Wartezeit (`None`: dann wird der Tresor gelöscht).
-    Retry { left: u32, then: Option<Duration> },
+    Retry {
+        left: u32,
+        then: Option<Duration>,
+    },
     Wait(Duration),
     /// Der Tresor ist zu löschen (nur, wenn das in den Einstellungen eingeschaltet ist).
     Destroy,
@@ -196,7 +199,8 @@ impl MasterAttempts {
     /// Lässt sich die Datei nicht schreiben, zählt die laufende App im Speicher weiter.
     fn save(&mut self, vault: &Path, until: u64) {
         let path = tries_path(vault);
-        let result = if self.count == 0 { fs::remove_file(path) } else { fs::write(path, format!("{} {until}", self.count)) };
+        let result =
+            if self.count == 0 { fs::remove_file(path) } else { fs::write(path, format!("{} {until}", self.count)) };
         self.unsaved = result.is_err_and(|e| e.kind() != ErrorKind::NotFound);
     }
 }
@@ -349,7 +353,13 @@ mod tests {
     }
 
     /// `n` falsche Master-Passwörter; wartet dazwischen jede Wartezeit ab.
-    fn wrong_masters(a: &mut MasterAttempts, vault: &Path, n: u32, mut now: Instant, mut clock: SystemTime) -> (Instant, SystemTime) {
+    fn wrong_masters(
+        a: &mut MasterAttempts,
+        vault: &Path,
+        n: u32,
+        mut now: Instant,
+        mut clock: SystemTime,
+    ) -> (Instant, SystemTime) {
         for _ in 0..n {
             let wait = a.waiting(now).unwrap_or_default();
             now += wait;

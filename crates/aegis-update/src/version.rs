@@ -15,8 +15,7 @@ pub struct Version {
 /// Eine Versionskomponente: nur ASCII-Ziffern, keine führende Null (außer "0").
 fn component(s: &str, whole: &str) -> Result<u32, UpdateError> {
     let bad = || UpdateError::BadFormat(format!("ungültige Version: {whole:?}"));
-    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) || (s.len() > 1 && s.starts_with('0'))
-    {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) || (s.len() > 1 && s.starts_with('0')) {
         return Err(bad());
     }
     s.parse().map_err(|_| bad())
@@ -32,11 +31,7 @@ impl FromStr for Version {
         let [major, minor, patch] = parts[..] else {
             return Err(UpdateError::BadFormat(format!("ungültige Version: {s:?}")));
         };
-        Ok(Version {
-            major: component(major, s)?,
-            minor: component(minor, s)?,
-            patch: component(patch, s)?,
-        })
+        Ok(Version { major: component(major, s)?, minor: component(minor, s)?, patch: component(patch, s)? })
     }
 }
 
@@ -63,9 +58,7 @@ impl<'de> Deserialize<'de> for Version {
 
 /// Version dieses Builds (aus `Cargo.toml`).
 pub fn installed() -> Version {
-    env!("CARGO_PKG_VERSION")
-        .parse()
-        .expect("CARGO_PKG_VERSION ist MAJOR.MINOR.PATCH")
+    env!("CARGO_PKG_VERSION").parse().expect("CARGO_PKG_VERSION ist MAJOR.MINOR.PATCH")
 }
 
 #[cfg(test)]
@@ -81,23 +74,10 @@ mod tests {
 
     #[test]
     fn version_parse_is_strict() {
-        for bad in [
-            "",
-            "v",
-            "1.2.3.4",
-            "+1.2.3",
-            "1.-2.3",
-            "1..3",
-            " 1.2.3",
-            "1.2.3 ",
-            "01.2.3",
-            "V1.2.3",
-            "99999999999.0.0",
-        ] {
-            assert!(
-                bad.parse::<Version>().is_err(),
-                "{bad:?} muss abgelehnt werden"
-            );
+        for bad in
+            ["", "v", "1.2.3.4", "+1.2.3", "1.-2.3", "1..3", " 1.2.3", "1.2.3 ", "01.2.3", "V1.2.3", "99999999999.0.0"]
+        {
+            assert!(bad.parse::<Version>().is_err(), "{bad:?} muss abgelehnt werden");
         }
     }
 
@@ -105,14 +85,7 @@ mod tests {
     fn version_display_roundtrip() {
         let v: Version = "v0.1.1".parse().unwrap();
         assert_eq!(v.to_string(), "0.1.1");
-        assert_eq!(
-            v,
-            Version {
-                major: 0,
-                minor: 1,
-                patch: 1
-            }
-        );
+        assert_eq!(v, Version { major: 0, minor: 1, patch: 1 });
     }
 
     #[test]
@@ -121,18 +94,8 @@ mod tests {
         assert_eq!(serde_json::to_string(&v).unwrap(), "\"0.1.1\"");
         assert_eq!(serde_json::from_str::<Version>("\"0.1.1\"").unwrap(), v);
         assert_eq!(serde_json::from_str::<Version>("\"v0.1.1\"").unwrap(), v);
-        for bad in [
-            "\"0.1\"",
-            "\"0.1.1-beta\"",
-            "\"\"",
-            "1",
-            "null",
-            "{\"major\":0,\"minor\":1,\"patch\":1}",
-        ] {
-            assert!(
-                serde_json::from_str::<Version>(bad).is_err(),
-                "{bad} muss abgelehnt werden"
-            );
+        for bad in ["\"0.1\"", "\"0.1.1-beta\"", "\"\"", "1", "null", "{\"major\":0,\"minor\":1,\"patch\":1}"] {
+            assert!(serde_json::from_str::<Version>(bad).is_err(), "{bad} muss abgelehnt werden");
         }
     }
 

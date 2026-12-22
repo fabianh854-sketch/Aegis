@@ -15,28 +15,13 @@ pub fn build_manifest(
 ) -> Result<Manifest, String> {
     if let Some(p) = previous {
         if version <= p.version {
-            return Err(format!(
-                "Die Version {version} muss größer sein als die vorherige {}.",
-                p.version
-            ));
+            return Err(format!("Die Version {version} muss größer sein als die vorherige {}.", p.version));
         }
     }
-    let min_secure = if security {
-        version
-    } else {
-        previous.map_or(
-            Version {
-                major: 0,
-                minor: 0,
-                patch: 0,
-            },
-            |p| p.min_secure,
-        )
-    };
+    let min_secure =
+        if security { version } else { previous.map_or(Version { major: 0, minor: 0, patch: 0 }, |p| p.min_secure) };
     if min_secure > version {
-        return Err(format!(
-            "min_secure {min_secure} wäre größer als die Version {version}."
-        ));
+        return Err(format!("min_secure {min_secure} wäre größer als die Version {version}."));
     }
     Ok(Manifest {
         schema: 1,
@@ -44,35 +29,21 @@ pub fn build_manifest(
         security,
         min_secure,
         issued_at: now,
-        expires_at: now
-            .checked_add(VALIDITY_SECS)
-            .ok_or("Zeitstempel zu groß.")?,
+        expires_at: now.checked_add(VALIDITY_SECS).ok_or("Zeitstempel zu groß.")?,
         files: files
             .iter()
-            .map(|(name, bytes)| FileEntry {
-                name: (*name).to_string(),
-                sha256: sha256_hex(bytes),
-            })
+            .map(|(name, bytes)| FileEntry { name: (*name).to_string(), sha256: sha256_hex(bytes) })
             .collect(),
     })
 }
 
 /// Neues Manifest mit unverändertem Inhalt; nur `issued_at`/`expires_at` ändern sich.
 pub fn refresh_manifest(old: &Manifest, now: u64) -> Manifest {
-    Manifest {
-        issued_at: now,
-        expires_at: now.saturating_add(VALIDITY_SECS),
-        ..old.clone()
-    }
+    Manifest { issued_at: now, expires_at: now.saturating_add(VALIDITY_SECS), ..old.clone() }
 }
 
 /// Signiert genau `data` (prehashed) mit vertrauenswürdigem Kommentar `aegis-manifest v=<version>`.
-pub fn sign_bytes(
-    sk: &SecretKey,
-    pk: &PublicKey,
-    data: &[u8],
-    version: Version,
-) -> Result<String, String> {
+pub fn sign_bytes(sk: &SecretKey, pk: &PublicKey, data: &[u8], version: Version) -> Result<String, String> {
     let comment = format!("aegis-manifest v={version}");
     minisign::sign(Some(pk), sk, Cursor::new(data), Some(&comment), None)
         .map(|sig| sig.into_string())
@@ -80,8 +51,7 @@ pub fn sign_bytes(
 }
 
 /// Fehlermeldung bei leerer Schlüsselliste.
-pub const NO_KEY_MSG: &str =
-    "Kein vertrauenswürdiger Schlüssel in crates/aegis-update/src/keys.rs eingetragen.";
+pub const NO_KEY_MSG: &str = "Kein vertrauenswürdiger Schlüssel in crates/aegis-update/src/keys.rs eingetragen.";
 
 /// Prüft Manifest und Signatur wie der Updater. Mit leerer Schlüsselliste schlägt sie fehl.
 pub fn self_check(json: &[u8], sig: &str, keys: &[&str], now: u64) -> Result<Manifest, String> {
@@ -92,12 +62,7 @@ pub fn self_check(json: &[u8], sig: &str, keys: &[&str], now: u64) -> Result<Man
 }
 
 /// Vorheriges Manifest: Signatur gegen dieselbe Schlüsselliste prüfen wie die Selbstprüfung.
-pub fn verify_previous(
-    json: &[u8],
-    sig: &str,
-    keys: &[&str],
-    now: u64,
-) -> Result<Manifest, String> {
+pub fn verify_previous(json: &[u8], sig: &str, keys: &[&str], now: u64) -> Result<Manifest, String> {
     self_check(json, sig, keys, now).map_err(|e| format!("Vorheriges Manifest: {e}"))
 }
 
@@ -109,10 +74,9 @@ pub fn previous_paths<'a>(
     match (manifest, sig) {
         (None, None) => Ok(None),
         (Some(m), Some(s)) => Ok(Some((m, s))),
-        (Some(_), None) => Err(
-            "--previous braucht auch --previous-sig (die Signatur des vorherigen Manifests)."
-                .to_string(),
-        ),
+        (Some(_), None) => {
+            Err("--previous braucht auch --previous-sig (die Signatur des vorherigen Manifests).".to_string())
+        }
         (None, Some(_)) => Err("--previous-sig ohne --previous angegeben.".to_string()),
     }
 }
@@ -125,18 +89,11 @@ mod tests {
     const NOW: u64 = 1_800_000_000;
 
     fn v(major: u32, minor: u32, patch: u32) -> Version {
-        Version {
-            major,
-            minor,
-            patch,
-        }
+        Version { major, minor, patch }
     }
 
     fn files() -> Vec<(&'static str, &'static [u8])> {
-        vec![
-            ("aegis.exe", b"app-bytes"),
-            ("aegis-updater.exe", b"updater-bytes"),
-        ]
+        vec![("aegis.exe", b"app-bytes"), ("aegis-updater.exe", b"updater-bytes")]
     }
 
     fn previous() -> Manifest {
@@ -205,9 +162,7 @@ mod tests {
         assert_eq!(verify(&json, &sig, &[&pk], NOW).unwrap(), m);
         assert_eq!(self_check(&json, &sig, &[&pk], NOW).unwrap(), m);
         assert!(sig.contains("aegis-manifest v=0.3.0"));
-        assert!(minisign::SignatureBox::from_string(&sig)
-            .unwrap()
-            .is_prehashed());
+        assert!(minisign::SignatureBox::from_string(&sig).unwrap().is_prehashed());
         let mut tampered = json.clone();
         tampered.push(b' ');
         assert!(self_check(&tampered, &sig, &[&pk], NOW).is_err());
@@ -216,8 +171,7 @@ mod tests {
     #[test]
     fn self_check_fails_closed_without_keys() {
         let err = self_check(b"{}", "x", &[], NOW).unwrap_err();
-        assert!(err
-            .contains("Kein vertrauenswürdiger Schlüssel in crates/aegis-update/src/keys.rs eingetragen"));
+        assert!(err.contains("Kein vertrauenswürdiger Schlüssel in crates/aegis-update/src/keys.rs eingetragen"));
     }
 
     fn signed_previous(m: &Manifest) -> (Vec<u8>, String, String) {
@@ -244,25 +198,15 @@ mod tests {
         assert!(err.contains("Vorheriges Manifest"));
         // Andere Schlüsselliste: ebenfalls abgelehnt.
         let (json, sig, _) = signed_previous(&previous());
-        let other = KeyPair::generate_unencrypted_keypair()
-            .unwrap()
-            .pk
-            .to_base64();
+        let other = KeyPair::generate_unencrypted_keypair().unwrap().pk.to_base64();
         assert!(verify_previous(&json, &sig, &[&other], NOW).is_err());
     }
 
     #[test]
     fn previous_requires_signature_argument() {
         assert_eq!(previous_paths(None, None).unwrap(), None);
-        assert_eq!(
-            previous_paths(Some("m"), Some("s")).unwrap(),
-            Some(("m", "s"))
-        );
-        assert!(previous_paths(Some("m"), None)
-            .unwrap_err()
-            .contains("--previous-sig"));
-        assert!(previous_paths(None, Some("s"))
-            .unwrap_err()
-            .contains("--previous"));
+        assert_eq!(previous_paths(Some("m"), Some("s")).unwrap(), Some(("m", "s")));
+        assert!(previous_paths(Some("m"), None).unwrap_err().contains("--previous-sig"));
+        assert!(previous_paths(None, Some("s")).unwrap_err().contains("--previous"));
     }
 }

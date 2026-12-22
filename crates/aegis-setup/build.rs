@@ -21,8 +21,7 @@ fn main() {
             for name in PAYLOAD {
                 let src = PathBuf::from(&dir).join(name);
                 println!("cargo:rerun-if-changed={}", src.display());
-                fs::copy(&src, out.join(name))
-                    .unwrap_or_else(|e| panic!("Nutzdaten {} fehlen: {e}", src.display()));
+                fs::copy(&src, out.join(name)).unwrap_or_else(|e| panic!("Nutzdaten {} fehlen: {e}", src.display()));
             }
         }
         None => {

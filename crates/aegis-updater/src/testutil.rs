@@ -28,10 +28,7 @@ pub struct FakeFetch {
 
 impl Fetch for FakeFetch {
     fn get(&self, url: &str) -> Result<Vec<u8>, UpdateError> {
-        self.files
-            .get(url)
-            .cloned()
-            .ok_or_else(|| UpdateError::Network(format!("404: {url}")))
+        self.files.get(url).cloned().ok_or_else(|| UpdateError::Network(format!("404: {url}")))
     }
 }
 
@@ -43,21 +40,13 @@ pub struct CountingFetch<'a> {
 
 impl<'a> CountingFetch<'a> {
     pub fn new(inner: &'a FakeFetch) -> Self {
-        Self {
-            inner,
-            urls: RefCell::new(Vec::new()),
-        }
+        Self { inner, urls: RefCell::new(Vec::new()) }
     }
 
     /// Angefragte URLs, deren Dateiname `name` ist.
     pub fn requested(&self, name: &str) -> Vec<String> {
         let suffix = format!("/{name}");
-        self.urls
-            .borrow()
-            .iter()
-            .filter(|u| u.ends_with(&suffix))
-            .cloned()
-            .collect()
+        self.urls.borrow().iter().filter(|u| u.ends_with(&suffix)).cloned().collect()
     }
 }
 
@@ -89,9 +78,7 @@ impl Key {
     }
 
     pub fn sign(&self, data: &[u8]) -> String {
-        minisign::sign(Some(&self.0.pk), &self.0.sk, Cursor::new(data), None, None)
-            .unwrap()
-            .to_string()
+        minisign::sign(Some(&self.0.pk), &self.0.sk, Cursor::new(data), None, None).unwrap().to_string()
     }
 }
 
@@ -105,24 +92,16 @@ pub fn test_manifest(version: &str) -> Manifest {
         issued_at: NOW,
         expires_at: NOW + VALIDITY_SECS,
         files: vec![
-            FileEntry {
-                name: "aegis.exe".into(),
-                sha256: sha256_hex(APP),
-            },
-            FileEntry {
-                name: "aegis-updater.exe".into(),
-                sha256: sha256_hex(UPDATER),
-            },
+            FileEntry { name: "aegis.exe".into(), sha256: sha256_hex(APP) },
+            FileEntry { name: "aegis-updater.exe".into(), sha256: sha256_hex(UPDATER) },
         ],
     }
 }
 
 /// Ein Eintrag der GitHub-API-Antwort.
 pub fn release_entry(tag: &str, draft: bool, prerelease: bool, assets: &[(&str, String)]) -> Value {
-    let assets: Vec<Value> = assets
-        .iter()
-        .map(|(name, url)| json!({ "name": name, "browser_download_url": url, "size": 1 }))
-        .collect();
+    let assets: Vec<Value> =
+        assets.iter().map(|(name, url)| json!({ "name": name, "browser_download_url": url, "size": 1 })).collect();
     json!({
         "tag_name": tag,
         "name": format!("Aegis {tag}"),
@@ -153,10 +132,7 @@ pub fn publish(fetch: &mut FakeFetch, key: &Key, tag: &str) -> Value {
 }
 
 pub fn set_releases(fetch: &mut FakeFetch, entries: Vec<Value>) {
-    fetch.files.insert(
-        RELEASES_URL.to_string(),
-        serde_json::to_vec(&entries).unwrap(),
-    );
+    fetch.files.insert(RELEASES_URL.to_string(), serde_json::to_vec(&entries).unwrap());
 }
 
 /// Eindeutiger, leerer Temp-Ordner.

@@ -43,9 +43,7 @@ fn verify_file(path: &Path, entry: &FileEntry) -> Result<(), UpdateError> {
 
 fn remove_if_exists(path: &Path) -> Result<(), UpdateError> {
     match fs::remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            Err(io_err(&format!("{} löschen", path.display()), e))
-        }
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(io_err(&format!("{} löschen", path.display()), e)),
         _ => Ok(()),
     }
 }
@@ -62,9 +60,7 @@ pub fn download_verified(
     }
     // Frischer Staging-Ordner: keine Reste früherer Versuche.
     match fs::remove_dir_all(staging) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            return Err(io_err("Staging-Ordner leeren", e))
-        }
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io_err("Staging-Ordner leeren", e)),
         _ => {}
     }
     fs::create_dir_all(staging).map_err(|e| io_err("Staging-Ordner anlegen", e))?;
@@ -102,11 +98,7 @@ struct Swapped {
 /// 1. SHA-256 der Dateien im Staging erneut prüfen.
 /// 2. Nach `target\<name>.new` kopieren (auch über Laufwerksgrenzen) und dort erneut prüfen.
 /// 3. `target\<name>` → `<name>.old`, `<name>.new` → `<name>`; jede Störung rollt alles zurück.
-pub fn replace_files(
-    staging: &Path,
-    target: &Path,
-    manifest: &Manifest,
-) -> Result<(), UpdateError> {
+pub fn replace_files(staging: &Path, target: &Path, manifest: &Manifest) -> Result<(), UpdateError> {
     for entry in &manifest.files {
         verify_file(&staging.join(checked_name(entry)?), entry)?;
     }
@@ -117,8 +109,7 @@ pub fn replace_files(
         let new = with_suffix(target, name, ".new");
         remove_if_exists(&new)?;
         new_files.push(new.clone());
-        fs::copy(staging.join(name), &new)
-            .map_err(|e| io_err(&format!("{name} in den Zielordner kopieren"), e))?;
+        fs::copy(staging.join(name), &new).map_err(|e| io_err(&format!("{name} in den Zielordner kopieren"), e))?;
         verify_file(&new, entry)
     });
     if let Err(e) = copied {
@@ -138,11 +129,7 @@ pub fn replace_files(
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(io_err(&format!("{name} beiseitelegen"), e)),
         };
-        swapped.push(Swapped {
-            current: current.clone(),
-            old,
-            placed: false,
-        });
+        swapped.push(Swapped { current: current.clone(), old, placed: false });
         fs::rename(&new, &current).map_err(|e| io_err(&format!("{name} einsetzen"), e))?;
         if let Some(last) = swapped.last_mut() {
             last.placed = true;
@@ -167,8 +154,9 @@ fn roll_back(swapped: &[Swapped]) -> Result<(), UpdateError> {
     for s in swapped.iter().rev() {
         let step = match &s.old {
             // `rename` ersetzt unter Windows eine vorhandene neue Datei.
-            Some(old) => fs::rename(old, &s.current)
-                .map_err(|e| io_err(&format!("{} wiederherstellen", s.current.display()), e)),
+            Some(old) => {
+                fs::rename(old, &s.current).map_err(|e| io_err(&format!("{} wiederherstellen", s.current.display()), e))
+            }
             None if s.placed => remove_if_exists(&s.current),
             None => Ok(()),
         };
@@ -224,10 +212,7 @@ mod tests {
             tag: v(tag.trim_start_matches('v')),
             assets: HashMap::from([
                 ("aegis.exe".to_string(), asset_url(tag, "aegis.exe")),
-                (
-                    "aegis-updater.exe".to_string(),
-                    asset_url(tag, "aegis-updater.exe"),
-                ),
+                ("aegis-updater.exe".to_string(), asset_url(tag, "aegis-updater.exe")),
             ]),
         }
     }
@@ -248,14 +233,9 @@ mod tests {
 
     fn assert_old_state(target: &Path) {
         assert_eq!(fs::read(target.join("aegis.exe")).unwrap(), OLD_APP);
-        assert_eq!(
-            fs::read(target.join("aegis-updater.exe")).unwrap(),
-            OLD_UPDATER
-        );
-        let mut names: Vec<_> = fs::read_dir(target)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
+        assert_eq!(fs::read(target.join("aegis-updater.exe")).unwrap(), OLD_UPDATER);
+        let mut names: Vec<_> =
+            fs::read_dir(target).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         assert_eq!(names, ["aegis-updater.exe", "aegis.exe"], "keine Reste");
     }
@@ -265,40 +245,20 @@ mod tests {
         let mut fetch = FakeFetch::default();
         publish(&mut fetch, &Key::new(), "v0.2.0");
         let staging = temp_dir("download-ok").join("staging");
-        download_verified(
-            &fetch,
-            &release("v0.2.0"),
-            &test_manifest("0.2.0"),
-            &staging,
-        )
-        .unwrap();
+        download_verified(&fetch, &release("v0.2.0"), &test_manifest("0.2.0"), &staging).unwrap();
         assert_eq!(fs::read(staging.join("aegis.exe")).unwrap(), APP);
-        assert_eq!(
-            fs::read(staging.join("aegis-updater.exe")).unwrap(),
-            UPDATER
-        );
+        assert_eq!(fs::read(staging.join("aegis-updater.exe")).unwrap(), UPDATER);
     }
 
     #[test]
     fn download_rejects_hash_mismatch() {
         let mut fetch = FakeFetch::default();
         publish(&mut fetch, &Key::new(), "v0.2.0");
-        fetch.files.insert(
-            asset_url("v0.2.0", "aegis-updater.exe"),
-            b"manipuliert".to_vec(),
-        );
+        fetch.files.insert(asset_url("v0.2.0", "aegis-updater.exe"), b"manipuliert".to_vec());
         let staging = temp_dir("download-hash").join("staging");
-        let result = download_verified(
-            &fetch,
-            &release("v0.2.0"),
-            &test_manifest("0.2.0"),
-            &staging,
-        );
+        let result = download_verified(&fetch, &release("v0.2.0"), &test_manifest("0.2.0"), &staging);
         assert!(matches!(result, Err(UpdateError::Hash(_))), "{result:?}");
-        assert!(
-            !staging.join("aegis-updater.exe").exists(),
-            "ungeprüfte Datei darf nicht liegen bleiben"
-        );
+        assert!(!staging.join("aegis-updater.exe").exists(), "ungeprüfte Datei darf nicht liegen bleiben");
     }
 
     #[test]
@@ -314,12 +274,7 @@ mod tests {
         assert!(download_verified(&fetch, &foreign, &test_manifest("0.2.0"), &staging).is_err());
 
         assert_eq!(
-            download_verified(
-                &fetch,
-                &release("v0.2.0"),
-                &test_manifest("0.3.0"),
-                &staging
-            ),
+            download_verified(&fetch, &release("v0.2.0"), &test_manifest("0.3.0"), &staging),
             Err(UpdateError::WrongVersion)
         );
     }
@@ -331,10 +286,7 @@ mod tests {
         assert_eq!(fs::read(target.join("aegis.exe")).unwrap(), APP);
         assert_eq!(fs::read(target.join("aegis-updater.exe")).unwrap(), UPDATER);
         assert_eq!(fs::read(target.join("aegis.exe.old")).unwrap(), OLD_APP);
-        assert_eq!(
-            fs::read(target.join("aegis-updater.exe.old")).unwrap(),
-            OLD_UPDATER
-        );
+        assert_eq!(fs::read(target.join("aegis-updater.exe.old")).unwrap(), OLD_UPDATER);
         assert!(!target.join("aegis.exe.new").exists());
         assert!(!target.join("aegis-updater.exe.new").exists());
     }
@@ -356,11 +308,7 @@ mod tests {
         // Offener Schreib-Handle ohne Freigaben (z. B. Virenscanner): Umbenennen von aegis-updater.exe
         // scheitert. Das bildet eine gesperrte Datei ab, keine laufende .exe: Eine laufende .exe lässt
         // sich unter Windows umbenennen, eine zweite Aegis-Instanz verhindert das Ersetzen also nicht.
-        let lock = fs::OpenOptions::new()
-            .write(true)
-            .share_mode(0)
-            .open(target.join("aegis-updater.exe"))
-            .unwrap();
+        let lock = fs::OpenOptions::new().write(true).share_mode(0).open(target.join("aegis-updater.exe")).unwrap();
         let result = replace_files(&staging, &target, &test_manifest("0.2.0"));
         drop(lock);
         assert!(matches!(result, Err(UpdateError::Io(_))), "{result:?}");
@@ -386,15 +334,8 @@ mod tests {
         fs::write(target.join("aegis.exe.old"), OLD_APP).unwrap();
         fs::write(target.join("aegis-updater.exe.old"), OLD_UPDATER).unwrap();
         cleanup_old(&target);
-        assert_eq!(
-            fs::read(target.join("aegis.exe.old")).unwrap(),
-            OLD_APP,
-            "einzige Kopie von aegis.exe bleibt"
-        );
-        assert!(
-            !target.join("aegis-updater.exe.old").exists(),
-            "aegis-updater.exe ist da, die alte Kopie darf weg"
-        );
+        assert_eq!(fs::read(target.join("aegis.exe.old")).unwrap(), OLD_APP, "einzige Kopie von aegis.exe bleibt");
+        assert!(!target.join("aegis-updater.exe.old").exists(), "aegis-updater.exe ist da, die alte Kopie darf weg");
     }
 
     #[test]
@@ -407,10 +348,7 @@ mod tests {
         restore_missing(&target);
         assert_eq!(fs::read(target.join("aegis.exe")).unwrap(), OLD_APP);
         assert!(!target.join("aegis.exe.old").exists());
-        assert_eq!(
-            fs::read(target.join("aegis-updater.exe")).unwrap(),
-            OLD_UPDATER
-        );
+        assert_eq!(fs::read(target.join("aegis-updater.exe")).unwrap(), OLD_UPDATER);
         assert!(target.join("aegis-updater.exe.old").exists());
         // Nichts zu tun, fehlender Ordner: kein Fehler, keine Panik.
         restore_missing(&target);
@@ -420,22 +358,11 @@ mod tests {
     #[test]
     fn cleanup_removes_old_files() {
         let (_, target) = setup("cleanup");
-        for name in [
-            "aegis.exe.old",
-            "aegis-updater.exe.old",
-            "aegis.exe.new",
-            "aegis-updater.exe.new",
-            "fremd.old",
-        ] {
+        for name in ["aegis.exe.old", "aegis-updater.exe.old", "aegis.exe.new", "aegis-updater.exe.new", "fremd.old"] {
             fs::write(target.join(name), b"x").unwrap();
         }
         cleanup_old(&target);
-        for name in [
-            "aegis.exe.old",
-            "aegis-updater.exe.old",
-            "aegis.exe.new",
-            "aegis-updater.exe.new",
-        ] {
+        for name in ["aegis.exe.old", "aegis-updater.exe.old", "aegis.exe.new", "aegis-updater.exe.new"] {
             assert!(!target.join(name).exists(), "{name} muss weg sein");
         }
         assert!(target.join("fremd.old").exists(), "fremde Dateien bleiben");

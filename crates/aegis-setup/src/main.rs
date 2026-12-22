@@ -28,7 +28,9 @@ enum Launch {
     Install,
     /// Aus dem Programmordner gestartet: erst nach %TEMP% umziehen.
     RelaunchForUninstall,
-    Uninstall { dir: PathBuf },
+    Uninstall {
+        dir: PathBuf,
+    },
 }
 
 fn parse_args(args: &[String]) -> Launch {
@@ -64,7 +66,10 @@ fn main() -> eframe::Result {
             .with_resizable(false)
             .with_decorations(false)
             .with_transparent(true)
-            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../aegis-app/assets/icon/aegis-256.png")).expect("gültiges PNG")),
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../../aegis-app/assets/icon/aegis-256.png"))
+                    .expect("gültiges PNG"),
+            ),
         // Wie in der App: sonst werden die Ecken außerhalb der Rundung sichtbar.
         dithering: false,
         ..Default::default()
@@ -91,12 +96,7 @@ fn relaunch_from_temp() -> Result<(), PathBuf> {
     let dir = exe.parent().map(PathBuf::from).unwrap_or_default();
     let copy = std::env::temp_dir().join(format!("aegis-uninstall-{}.exe", std::process::id()));
     std::fs::copy(&exe, &copy).map_err(|_| dir.clone())?;
-    Command::new(&copy)
-        .arg("--uninstall-from")
-        .arg(&dir)
-        .spawn()
-        .map(|_| ())
-        .map_err(|_| dir)
+    Command::new(&copy).arg("--uninstall-from").arg(&dir).spawn().map(|_| ()).map_err(|_| dir)
 }
 
 /// Diese .exe, wenn sie eine Kopie in %TEMP% ist (nur die darf sich nach dem Ende löschen).
@@ -118,7 +118,9 @@ fn delete_after_exit(exe: &std::path::Path) {
     const SYSTEM32: &str = r"C:\Windows\System32";
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let _ = Command::new(format!(r"{SYSTEM32}\cmd.exe"))
-        .raw_arg(format!(r#"/d /v:off /s /c "{SYSTEM32}\ping.exe 127.0.0.1 -n 3 >nul & del /f /q "%AEGIS_TEMP_COPY%"""#))
+        .raw_arg(format!(
+            r#"/d /v:off /s /c "{SYSTEM32}\ping.exe 127.0.0.1 -n 3 >nul & del /f /q "%AEGIS_TEMP_COPY%"""#
+        ))
         .env("AEGIS_TEMP_COPY", exe)
         .current_dir(SYSTEM32)
         .stdin(Stdio::null())

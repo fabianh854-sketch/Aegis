@@ -63,10 +63,7 @@ pub struct Manifest {
 
 /// SHA-256 als 64 Kleinbuchstaben-Hex.
 pub fn sha256_hex(data: &[u8]) -> String {
-    Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn is_sha256_hex(s: &str) -> bool {
@@ -84,36 +81,24 @@ pub fn verify(json: &[u8], sig: &str, keys: &[&str], now: u64) -> Result<Manifes
         return Err(UpdateError::NoTrustedKey);
     }
     let signature = Signature::decode(sig).map_err(|_| UpdateError::BadSignature)?;
-    let signed = keys.iter().any(|key| {
-        PublicKey::from_base64(key)
-            .and_then(|pk| pk.verify(json, &signature, false))
-            .is_ok()
-    });
+    let signed =
+        keys.iter().any(|key| PublicKey::from_base64(key).and_then(|pk| pk.verify(json, &signature, false)).is_ok());
     if !signed {
         return Err(UpdateError::BadSignature);
     }
 
     let manifest: Manifest = serde_json::from_slice(json).map_err(|e| bad_format(e.to_string()))?;
     if manifest.schema != 1 {
-        return Err(bad_format(format!(
-            "unbekanntes Schema {}",
-            manifest.schema
-        )));
+        return Err(bad_format(format!("unbekanntes Schema {}", manifest.schema)));
     }
 
     let names_ok = manifest.files.len() == ALLOWED_FILES.len()
-        && ALLOWED_FILES
-            .iter()
-            .all(|n| manifest.files.iter().filter(|f| f.name == *n).count() == 1);
+        && ALLOWED_FILES.iter().all(|n| manifest.files.iter().filter(|f| f.name == *n).count() == 1);
     if !names_ok {
-        return Err(bad_format(
-            "Dateiliste muss genau aegis.exe und aegis-updater.exe enthalten",
-        ));
+        return Err(bad_format("Dateiliste muss genau aegis.exe und aegis-updater.exe enthalten"));
     }
     if manifest.files.iter().any(|f| !is_sha256_hex(&f.sha256)) {
-        return Err(bad_format(
-            "sha256 muss aus 64 Kleinbuchstaben-Hexzeichen bestehen",
-        ));
+        return Err(bad_format("sha256 muss aus 64 Kleinbuchstaben-Hexzeichen bestehen"));
     }
 
     if manifest.issued_at.checked_add(VALIDITY_SECS) != Some(manifest.expires_at) {
@@ -151,11 +136,7 @@ pub enum Decision {
 
 /// `candidates`: (Tag-Version, Ergebnis von [`verify`] ohne Ablaufprüfung oder Fehler).
 /// Wählt die höchste gültige Version, nicht die neueste.
-pub fn decide(
-    installed: Version,
-    candidates: Vec<(Version, Result<Manifest, UpdateError>)>,
-    now: u64,
-) -> Decision {
+pub fn decide(installed: Version, candidates: Vec<(Version, Result<Manifest, UpdateError>)>, now: u64) -> Decision {
     let mut best: Option<Manifest> = None;
     let mut rejected: Option<(Version, String)> = None;
 
@@ -182,16 +163,10 @@ pub fn decide(
     match best {
         Some(m) if m.version > installed => {
             if now > m.expires_at {
-                Decision::Stale {
-                    version: m.version,
-                    expired_at: m.expires_at,
-                }
+                Decision::Stale { version: m.version, expired_at: m.expires_at }
             } else {
                 let security = installed < m.min_secure;
-                Decision::Available {
-                    manifest: m,
-                    security,
-                }
+                Decision::Available { manifest: m, security }
             }
         }
         best => match (rejected, best) {
@@ -200,10 +175,7 @@ pub fn decide(
             // frischen Manifest: Es wird nur für das höchste Release erneuert und läuft ab, wenn
             // jemand ein neueres versteckt.
             (None, Some(m)) if now <= m.expires_at => Decision::UpToDate,
-            (None, Some(m)) => Decision::Stale {
-                version: m.version,
-                expired_at: m.expires_at,
-            },
+            (None, Some(m)) => Decision::Stale { version: m.version, expired_at: m.expires_at },
             (None, None) => Decision::Unconfirmed,
         },
     }
@@ -234,14 +206,8 @@ mod tests {
             issued_at: NOW,
             expires_at: NOW + VALIDITY_SECS,
             files: vec![
-                FileEntry {
-                    name: "aegis.exe".into(),
-                    sha256: hex('a'),
-                },
-                FileEntry {
-                    name: "aegis-updater.exe".into(),
-                    sha256: hex('b'),
-                },
+                FileEntry { name: "aegis.exe".into(), sha256: hex('a') },
+                FileEntry { name: "aegis-updater.exe".into(), sha256: hex('b') },
             ],
         }
     }
@@ -291,42 +257,27 @@ mod tests {
     fn tampered_manifest_rejected() {
         let (mut json, sig, pk) = signed(&manifest("0.2.0"));
         json[10] ^= 1;
-        assert_eq!(
-            verify(&json, &sig, &[&pk], NOW),
-            Err(UpdateError::BadSignature)
-        );
+        assert_eq!(verify(&json, &sig, &[&pk], NOW), Err(UpdateError::BadSignature));
     }
 
     #[test]
     fn wrong_key_rejected() {
         let (json, sig, _) = signed(&manifest("0.2.0"));
         let (_, _, other) = signed(&manifest("0.2.0"));
-        assert_eq!(
-            verify(&json, &sig, &[&other], NOW),
-            Err(UpdateError::BadSignature)
-        );
+        assert_eq!(verify(&json, &sig, &[&other], NOW), Err(UpdateError::BadSignature));
     }
 
     #[test]
     fn garbage_signature_or_key_rejected() {
         let (json, sig, pk) = signed(&manifest("0.2.0"));
-        assert_eq!(
-            verify(&json, "kein minisign", &[&pk], NOW),
-            Err(UpdateError::BadSignature)
-        );
-        assert_eq!(
-            verify(&json, &sig, &["kein key"], NOW),
-            Err(UpdateError::BadSignature)
-        );
+        assert_eq!(verify(&json, "kein minisign", &[&pk], NOW), Err(UpdateError::BadSignature));
+        assert_eq!(verify(&json, &sig, &["kein key"], NOW), Err(UpdateError::BadSignature));
     }
 
     #[test]
     fn empty_key_list_rejects_everything() {
         let (json, sig, _) = signed(&manifest("0.2.0"));
-        assert_eq!(
-            verify(&json, &sig, &[], NOW),
-            Err(UpdateError::NoTrustedKey)
-        );
+        assert_eq!(verify(&json, &sig, &[], NOW), Err(UpdateError::NoTrustedKey));
     }
 
     #[test]
@@ -374,10 +325,7 @@ mod tests {
         let mut only_updater = manifest("0.2.0");
         only_updater.files.remove(0);
         let mut extra = manifest("0.2.0");
-        extra.files.push(FileEntry {
-            name: "evil.dll".into(),
-            sha256: hex('c'),
-        });
+        extra.files.push(FileEntry { name: "evil.dll".into(), sha256: hex('c') });
         let mut duplicate = manifest("0.2.0");
         duplicate.files.push(duplicate.files[0].clone());
         let mut renamed = manifest("0.2.0");
@@ -386,21 +334,9 @@ mod tests {
         traversal.files[0].name = "..\\aegis.exe".into();
         let mut empty = manifest("0.2.0");
         empty.files.clear();
-        for m in [
-            only_app,
-            only_updater,
-            extra,
-            duplicate,
-            renamed,
-            traversal,
-            empty,
-        ] {
+        for m in [only_app, only_updater, extra, duplicate, renamed, traversal, empty] {
             let (json, sig, pk) = signed(&m);
-            assert!(
-                is_bad_format(verify(&json, &sig, &[&pk], NOW)),
-                "Dateiliste {:?} muss abgelehnt werden",
-                m.files
-            );
+            assert!(is_bad_format(verify(&json, &sig, &[&pk], NOW)), "Dateiliste {:?} muss abgelehnt werden", m.files);
         }
     }
 
@@ -414,21 +350,11 @@ mod tests {
 
     #[test]
     fn bad_sha256_rejected() {
-        for bad in [
-            "",
-            "abc",
-            &"A".repeat(64),
-            &"g".repeat(64),
-            &"a".repeat(63),
-            &"a".repeat(65),
-        ] {
+        for bad in ["", "abc", &"A".repeat(64), &"g".repeat(64), &"a".repeat(63), &"a".repeat(65)] {
             let mut m = manifest("0.2.0");
             m.files[0].sha256 = bad.to_string();
             let (json, sig, pk) = signed(&m);
-            assert!(
-                is_bad_format(verify(&json, &sig, &[&pk], NOW)),
-                "sha256 {bad:?} muss abgelehnt werden"
-            );
+            assert!(is_bad_format(verify(&json, &sig, &[&pk], NOW)), "sha256 {bad:?} muss abgelehnt werden");
         }
     }
 
@@ -438,10 +364,7 @@ mod tests {
         m.issued_at = NOW + 2 * 86400;
         m.expires_at = m.issued_at + VALIDITY_SECS;
         let (json, sig, pk) = signed(&m);
-        assert_eq!(
-            verify(&json, &sig, &[&pk], NOW),
-            Err(UpdateError::NotYetValid)
-        );
+        assert_eq!(verify(&json, &sig, &[&pk], NOW), Err(UpdateError::NotYetValid));
     }
 
     #[test]
@@ -455,19 +378,11 @@ mod tests {
 
     #[test]
     fn validity_must_be_seven_days() {
-        for delta in [
-            VALIDITY_SECS + 86400,
-            VALIDITY_SECS - 1,
-            VALIDITY_SECS + 1,
-            0,
-        ] {
+        for delta in [VALIDITY_SECS + 86400, VALIDITY_SECS - 1, VALIDITY_SECS + 1, 0] {
             let mut m = manifest("0.2.0");
             m.expires_at = m.issued_at + delta;
             let (json, sig, pk) = signed(&m);
-            assert!(
-                is_bad_format(verify(&json, &sig, &[&pk], NOW)),
-                "Gültigkeit {delta} s muss abgelehnt werden"
-            );
+            assert!(is_bad_format(verify(&json, &sig, &[&pk], NOW)), "Gültigkeit {delta} s muss abgelehnt werden");
         }
     }
 
@@ -482,10 +397,7 @@ mod tests {
 
     #[test]
     fn sha256_hex_known_vector() {
-        assert_eq!(
-            sha256_hex(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 
     fn ok(version: &str) -> (Version, Result<Manifest, UpdateError>) {
@@ -494,11 +406,7 @@ mod tests {
 
     #[test]
     fn decide_picks_highest_valid_not_newest() {
-        let cands = vec![
-            (v("0.3.0"), Err(UpdateError::BadSignature)),
-            ok("0.2.0"),
-            ok("0.2.5"),
-        ];
+        let cands = vec![(v("0.3.0"), Err(UpdateError::BadSignature)), ok("0.2.0"), ok("0.2.5")];
         match decide(v("0.1.0"), cands, NOW) {
             Decision::Available { manifest, security } => {
                 assert_eq!(manifest.version, v("0.2.5"));
@@ -558,42 +466,27 @@ mod tests {
         let cands = vec![(v("0.2.0"), Err(UpdateError::NotYetValid))];
         assert_eq!(
             decide(v("0.1.0"), cands, NOW),
-            Decision::Rejected {
-                version: v("0.2.0"),
-                reason: REASON_CLOCK.to_string()
-            }
+            Decision::Rejected { version: v("0.2.0"), reason: REASON_CLOCK.to_string() }
         );
         // Andere Gründe bleiben der Fehlertext.
         let cands = vec![(v("0.2.0"), Err(UpdateError::BadSignature))];
         assert_eq!(
             decide(v("0.1.0"), cands, NOW),
-            Decision::Rejected {
-                version: v("0.2.0"),
-                reason: UpdateError::BadSignature.to_string()
-            }
+            Decision::Rejected { version: v("0.2.0"), reason: UpdateError::BadSignature.to_string() }
         );
     }
 
     #[test]
     fn decide_ignores_invalid_not_newer_than_installed() {
-        let cands = vec![
-            (v("0.1.0"), Err(UpdateError::BadSignature)),
-            (v("0.0.9"), Err(UpdateError::BadSignature)),
-        ];
+        let cands = vec![(v("0.1.0"), Err(UpdateError::BadSignature)), (v("0.0.9"), Err(UpdateError::BadSignature))];
         assert_eq!(decide(v("0.1.0"), cands, NOW), Decision::Unconfirmed);
     }
 
     #[test]
     fn decide_up_to_date() {
-        assert_eq!(
-            decide(v("0.2.0"), vec![ok("0.2.0"), ok("0.1.0")], NOW),
-            Decision::UpToDate
-        );
+        assert_eq!(decide(v("0.2.0"), vec![ok("0.2.0"), ok("0.1.0")], NOW), Decision::UpToDate);
         // Eigener Build über dem neuesten Release: dessen frisches Manifest genügt.
-        assert_eq!(
-            decide(v("0.3.0"), vec![ok("0.2.0")], NOW),
-            Decision::UpToDate
-        );
+        assert_eq!(decide(v("0.3.0"), vec![ok("0.2.0")], NOW), Decision::UpToDate);
     }
 
     #[test]
@@ -611,13 +504,7 @@ mod tests {
         let expired_at = m.expires_at;
         let cands = || vec![(v("0.2.0"), Ok(m.clone()))];
         assert_eq!(decide(v("0.2.0"), cands(), expired_at), Decision::UpToDate);
-        assert_eq!(
-            decide(v("0.2.0"), cands(), expired_at + 1),
-            Decision::Stale {
-                version: v("0.2.0"),
-                expired_at
-            }
-        );
+        assert_eq!(decide(v("0.2.0"), cands(), expired_at + 1), Decision::Stale { version: v("0.2.0"), expired_at });
     }
 
     #[test]
@@ -625,21 +512,11 @@ mod tests {
         let m = manifest("0.2.0");
         let expired_at = m.expires_at;
         assert_eq!(
-            decide(
-                v("0.1.0"),
-                vec![(v("0.2.0"), Ok(m.clone()))],
-                expired_at + 1
-            ),
-            Decision::Stale {
-                version: v("0.2.0"),
-                expired_at
-            }
+            decide(v("0.1.0"), vec![(v("0.2.0"), Ok(m.clone()))], expired_at + 1),
+            Decision::Stale { version: v("0.2.0"), expired_at }
         );
         // Genau zum Ablaufzeitpunkt ist es noch gültig.
-        assert!(matches!(
-            decide(v("0.1.0"), vec![(v("0.2.0"), Ok(m))], expired_at),
-            Decision::Available { .. }
-        ));
+        assert!(matches!(decide(v("0.1.0"), vec![(v("0.2.0"), Ok(m))], expired_at), Decision::Available { .. }));
     }
 
     #[test]
@@ -649,17 +526,8 @@ mod tests {
             newest.min_secure = v("0.2.0");
             vec![(v("0.3.0"), Ok(newest)), ok("0.2.0")]
         };
-        assert!(matches!(
-            decide(v("0.1.0"), cands(), NOW),
-            Decision::Available { security: true, .. }
-        ));
+        assert!(matches!(decide(v("0.1.0"), cands(), NOW), Decision::Available { security: true, .. }));
         // Wer schon min_secure hat, bekommt kein Sicherheits-Update.
-        assert!(matches!(
-            decide(v("0.2.0"), cands(), NOW),
-            Decision::Available {
-                security: false,
-                ..
-            }
-        ));
+        assert!(matches!(decide(v("0.2.0"), cands(), NOW), Decision::Available { security: false, .. }));
     }
 }

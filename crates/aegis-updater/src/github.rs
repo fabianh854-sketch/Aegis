@@ -24,9 +24,7 @@ pub struct ReleaseRef {
 
 /// Prüft, ob eine URL von der festen Release-Herkunft stammt.
 pub fn is_allowed_url(url: &str) -> bool {
-    url.starts_with(DOWNLOAD_PREFIX)
-        && !url.contains("..")
-        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+    url.starts_with(DOWNLOAD_PREFIX) && !url.contains("..") && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 /// Höchstens so viele Releases (die neuesten über der installierten Version) werden geprüft.
@@ -78,13 +76,9 @@ fn load_manifest(
     keys: &[&str],
     now: u64,
 ) -> Result<Result<Manifest, UpdateError>, UpdateError> {
-    let (Some(manifest_url), Some(sig_url)) = (
-        release.assets.get(MANIFEST_ASSET),
-        release.assets.get(SIGNATURE_ASSET),
-    ) else {
-        return Ok(Err(UpdateError::BadFormat(
-            "Manifest oder Signatur fehlt im Release".into(),
-        )));
+    let (Some(manifest_url), Some(sig_url)) = (release.assets.get(MANIFEST_ASSET), release.assets.get(SIGNATURE_ASSET))
+    else {
+        return Ok(Err(UpdateError::BadFormat("Manifest oder Signatur fehlt im Release".into())));
     };
     let json = fetch.get(manifest_url)?;
     let sig = fetch.get(sig_url)?;
@@ -119,12 +113,7 @@ pub fn check_releases(
 }
 
 /// Holt Releases und Manifeste und entscheidet über ein Update-Angebot.
-pub fn check(
-    fetch: &dyn Fetch,
-    installed: Version,
-    keys: &[&str],
-    now: u64,
-) -> Result<Decision, UpdateError> {
+pub fn check(fetch: &dyn Fetch, installed: Version, keys: &[&str], now: u64) -> Result<Decision, UpdateError> {
     check_releases(fetch, installed, keys, now).map(|(decision, _)| decision)
 }
 
@@ -146,25 +135,12 @@ mod tests {
                     ("aegis.exe", good.clone()),
                     ("evil.exe", "https://evil.example/aegis.exe".into()),
                     ("http.exe", good.replace("https://", "http://")),
-                    (
-                        "other.exe",
-                        "https://github.com/someone-else/Aegis/releases/download/v0.2.0/x".into()
-                    ),
+                    ("other.exe", "https://github.com/someone-else/Aegis/releases/download/v0.2.0/x".into()),
                     ("dots.exe", format!("{DOWNLOAD_PREFIX}../../../x")),
                 ]
             ),
-            release_entry(
-                "v0.3.0",
-                true,
-                false,
-                &[("aegis.exe", asset_url("v0.3.0", "aegis.exe"))]
-            ),
-            release_entry(
-                "v0.4.0",
-                false,
-                true,
-                &[("aegis.exe", asset_url("v0.4.0", "aegis.exe"))]
-            ),
+            release_entry("v0.3.0", true, false, &[("aegis.exe", asset_url("v0.3.0", "aegis.exe"))]),
+            release_entry("v0.4.0", false, true, &[("aegis.exe", asset_url("v0.4.0", "aegis.exe"))]),
             release_entry("v0.5.0-beta", false, false, &[]),
             release_entry("nightly", false, false, &[]),
             release_entry("0.1.1", false, false, &[]),
@@ -173,24 +149,15 @@ mod tests {
         let releases = parse_releases(&json).unwrap();
         assert_eq!(releases.len(), 2, "{releases:?}");
         assert_eq!(releases[0].tag, v("0.2.0"));
-        assert_eq!(
-            releases[0].assets,
-            HashMap::from([("aegis.exe".to_string(), good)])
-        );
+        assert_eq!(releases[0].assets, HashMap::from([("aegis.exe".to_string(), good)]));
         assert_eq!(releases[1].tag, v("0.1.1"));
         assert!(releases[1].assets.is_empty());
     }
 
     #[test]
     fn parse_releases_rejects_garbage() {
-        assert!(matches!(
-            parse_releases(b"{\"message\":\"rate limit\"}"),
-            Err(UpdateError::BadFormat(_))
-        ));
-        assert!(matches!(
-            parse_releases(b"<html>"),
-            Err(UpdateError::BadFormat(_))
-        ));
+        assert!(matches!(parse_releases(b"{\"message\":\"rate limit\"}"), Err(UpdateError::BadFormat(_))));
+        assert!(matches!(parse_releases(b"<html>"), Err(UpdateError::BadFormat(_))));
     }
 
     #[test]
@@ -220,20 +187,11 @@ mod tests {
     fn check_none_when_no_release_newer() {
         let key = Key::new();
         let mut fetch = FakeFetch::default();
-        let entries = vec![
-            publish(&mut fetch, &key, "v0.2.0"),
-            release_entry("v0.1.0", false, false, &[]),
-        ];
+        let entries = vec![publish(&mut fetch, &key, "v0.2.0"), release_entry("v0.1.0", false, false, &[])];
         set_releases(&mut fetch, entries);
-        assert_eq!(
-            check(&fetch, v("0.2.0"), &[&key.public()], NOW),
-            Ok(Decision::UpToDate)
-        );
+        assert_eq!(check(&fetch, v("0.2.0"), &[&key.public()], NOW), Ok(Decision::UpToDate));
         // Ohne vertrauenswürdigen Schlüssel ist „nichts Neues“ nicht bestätigt.
-        assert_eq!(
-            check(&fetch, v("0.2.0"), &[], NOW),
-            Ok(Decision::Unconfirmed)
-        );
+        assert_eq!(check(&fetch, v("0.2.0"), &[], NOW), Ok(Decision::Unconfirmed));
     }
 
     #[test]
@@ -246,10 +204,7 @@ mod tests {
         let expired_at = test_manifest("0.2.0").expires_at;
         assert_eq!(
             check(&fetch, v("0.2.0"), &[&key.public()], expired_at + 1),
-            Ok(Decision::Stale {
-                version: v("0.2.0"),
-                expired_at
-            })
+            Ok(Decision::Stale { version: v("0.2.0"), expired_at })
         );
     }
 
@@ -259,10 +214,7 @@ mod tests {
         let mut fetch = FakeFetch::default();
         for entries in [vec![], vec![release_entry("v0.2.0", false, false, &[])]] {
             set_releases(&mut fetch, entries);
-            assert_eq!(
-                check(&fetch, v("0.2.0"), &[&key.public()], NOW),
-                Ok(Decision::Unconfirmed)
-            );
+            assert_eq!(check(&fetch, v("0.2.0"), &[&key.public()], NOW), Ok(Decision::Unconfirmed));
         }
     }
 
@@ -270,15 +222,10 @@ mod tests {
     fn check_without_newer_release_fetches_only_the_highest_manifest() {
         let key = Key::new();
         let mut fetch = FakeFetch::default();
-        let entries = ["v0.1.0", "v0.3.0", "v0.2.0"]
-            .map(|tag| publish(&mut fetch, &key, tag))
-            .to_vec();
+        let entries = ["v0.1.0", "v0.3.0", "v0.2.0"].map(|tag| publish(&mut fetch, &key, tag)).to_vec();
         set_releases(&mut fetch, entries);
         let counting = CountingFetch::new(&fetch);
-        assert_eq!(
-            check(&counting, v("0.3.0"), &[&key.public()], NOW),
-            Ok(Decision::UpToDate)
-        );
+        assert_eq!(check(&counting, v("0.3.0"), &[&key.public()], NOW), Ok(Decision::UpToDate));
         let manifests = counting.requested(MANIFEST_ASSET);
         assert_eq!(manifests.len(), 1, "{manifests:?}");
         assert!(manifests[0].contains("v0.3.0"));
@@ -298,10 +245,7 @@ mod tests {
         let key = Key::new();
         let attacker = Key::new();
         let mut fetch = FakeFetch::default();
-        let entries = vec![
-            publish(&mut fetch, &attacker, "v0.3.0"),
-            release_entry("v0.1.0", false, false, &[]),
-        ];
+        let entries = vec![publish(&mut fetch, &attacker, "v0.3.0"), release_entry("v0.1.0", false, false, &[])];
         set_releases(&mut fetch, entries);
         assert!(matches!(
             check(&fetch, v("0.1.0"), &[&key.public()], NOW),
@@ -318,12 +262,7 @@ mod tests {
     fn check_rejected_when_newer_release_has_no_manifest() {
         let key = Key::new();
         let mut fetch = FakeFetch::default();
-        let entries = vec![release_entry(
-            "v0.3.0",
-            false,
-            false,
-            &[("aegis.exe", asset_url("v0.3.0", "aegis.exe"))],
-        )];
+        let entries = vec![release_entry("v0.3.0", false, false, &[("aegis.exe", asset_url("v0.3.0", "aegis.exe"))])];
         set_releases(&mut fetch, entries);
         assert!(matches!(
             check(&fetch, v("0.1.0"), &[&key.public()], NOW),
@@ -334,10 +273,7 @@ mod tests {
     #[test]
     fn check_network_error_is_error() {
         let fetch = FakeFetch::default();
-        assert!(matches!(
-            check(&fetch, v("0.1.0"), &[], NOW),
-            Err(UpdateError::Network(_))
-        ));
+        assert!(matches!(check(&fetch, v("0.1.0"), &[], NOW), Err(UpdateError::Network(_))));
     }
 
     #[test]
@@ -357,8 +293,6 @@ mod tests {
         ));
         let manifests = counting.requested(MANIFEST_ASSET);
         assert_eq!(manifests.len(), 5, "{manifests:?}");
-        assert!(!manifests
-            .iter()
-            .any(|u| u.contains("v0.2.0") || u.contains("v0.3.0")));
+        assert!(!manifests.iter().any(|u| u.contains("v0.2.0") || u.contains("v0.3.0")));
     }
 }

@@ -39,7 +39,9 @@ const FONT_LICENSES: [(&str, &str); 2] = [
 pub enum Mode {
     Install,
     /// Deinstallieren aus diesem Programmordner.
-    Uninstall { dir: PathBuf },
+    Uninstall {
+        dir: PathBuf,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -84,10 +86,11 @@ impl Wizard {
         let places = Places::current();
         let existing = install::find_existing();
         // Ohne Programmdateien bietet der Assistent nur noch „Schließen“ an.
-        let payload = payload.and_then(|p| match existing.as_ref().and_then(|e| install::downgrade_problem(e, p.version)) {
-            Some(problem) => Err(problem),
-            None => Ok(p),
-        });
+        let payload =
+            payload.and_then(|p| match existing.as_ref().and_then(|e| install::downgrade_problem(e, p.version)) {
+                Some(problem) => Err(problem),
+                None => Ok(p),
+            });
         let dir_text = match (&mode, &existing, &places) {
             (Mode::Uninstall { dir }, _, _) => dir.display().to_string(),
             (_, Some(e), _) => e.dir.display().to_string(),
@@ -134,7 +137,8 @@ impl Wizard {
         let (Ok(payload), Ok(places)) = (&self.payload, &self.places) else { return };
         let payload = *payload;
         let places = places.clone();
-        let opts = Options { dir: PathBuf::from(self.dir_text.trim()), start_menu: self.start_menu, desktop: self.desktop };
+        let opts =
+            Options { dir: PathBuf::from(self.dir_text.trim()), start_menu: self.start_menu, desktop: self.desktop };
         let setup = std::env::current_exe().unwrap_or_default();
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
@@ -234,9 +238,18 @@ impl eframe::App for Wizard {
         }
         let mark = self
             .mark
-            .get_or_insert_with(|| ctx.load_texture("mark", png(include_bytes!("../../aegis-app/assets/icon/aegis-mark-32.png")), egui::TextureOptions::LINEAR))
+            .get_or_insert_with(|| {
+                ctx.load_texture(
+                    "mark",
+                    png(include_bytes!("../../aegis-app/assets/icon/aegis-mark-32.png")),
+                    egui::TextureOptions::LINEAR,
+                )
+            })
             .id();
-        let window = egui::Frame::none().fill(theme::PANEL).stroke(Stroke::new(1.0_f32, theme::BORDER)).rounding(Rounding::same(12.0));
+        let window = egui::Frame::none()
+            .fill(theme::PANEL)
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+            .rounding(Rounding::same(12.0));
         egui::CentralPanel::default().frame(window).show(ctx, |ui| {
             let rect = ui.max_rect();
             let title = Rect::from_min_size(rect.min, egui::vec2(rect.width(), TITLE_BAR_HEIGHT));
@@ -286,7 +299,8 @@ impl Wizard {
     /// Schritt mit runder Auswahlfläche (36 px hoch, Symbol links, Text 14 px).
     fn sidebar(&self, ui: &mut egui::Ui, rect: Rect) {
         // Oben auf Höhe der Seitenüberschrift; das Schild steht schon in der Titelleiste.
-        let inner = Rect::from_min_max(rect.min + egui::vec2(14.0, CONTENT_PADDING.y), rect.max - egui::vec2(14.0, 20.0));
+        let inner =
+            Rect::from_min_max(rect.min + egui::vec2(14.0, CONTENT_PADDING.y), rect.max - egui::vec2(14.0, 20.0));
         let mut ui = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
         // Kopf eingerückt wie die Symbole der Schritte darunter.
         ui.horizontal(|ui| {
@@ -294,7 +308,8 @@ impl Wizard {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(theme::heading("Aegis", 22.0));
-                let subtitle = if matches!(self.mode, Mode::Uninstall { .. }) { "Deinstallation" } else { "Installation" };
+                let subtitle =
+                    if matches!(self.mode, Mode::Uninstall { .. }) { "Deinstallation" } else { "Installation" };
                 ui.label(theme::muted(subtitle, 13.0));
             });
         });
@@ -311,17 +326,33 @@ impl Wizard {
             if i == current {
                 painter.rect_filled(row, 8.0, theme::SURFACE_HI);
             }
-            let color = if i == current { theme::TEXT } else if done { theme::MUTED } else { theme::MUTED.gamma_multiply(0.6) };
+            let color = if i == current {
+                theme::TEXT
+            } else if done {
+                theme::MUTED
+            } else {
+                theme::MUTED.gamma_multiply(0.6)
+            };
             if done {
                 painter.circle_filled(dot, 8.0, theme::ACCENT);
                 check_mark(painter, dot, 4.0, theme::ACCENT_TEXT);
             } else if i == current {
-                painter.circle_stroke(dot, 7.5, Stroke::new(1.5_f32, if failed { theme::DANGER } else { theme::ACCENT }));
+                painter.circle_stroke(
+                    dot,
+                    7.5,
+                    Stroke::new(1.5_f32, if failed { theme::DANGER } else { theme::ACCENT }),
+                );
                 painter.circle_filled(dot, 3.0, if failed { theme::DANGER } else { theme::ACCENT });
             } else {
                 painter.circle_stroke(dot, 7.5, Stroke::new(1.0_f32, theme::BORDER));
             }
-            painter.text(egui::pos2(row.left() + 36.0, row.center().y), Align2::LEFT_CENTER, *name, FontId::proportional(14.0), color);
+            painter.text(
+                egui::pos2(row.left() + 36.0, row.center().y),
+                Align2::LEFT_CENTER,
+                *name,
+                FontId::proportional(14.0),
+                color,
+            );
         }
     }
 
@@ -381,7 +412,11 @@ impl Wizard {
     }
 
     fn license(&mut self, ui: &mut egui::Ui) {
-        page_header(ui, "Lizenz", Some("Bitte lies die Lizenzbedingungen. Aegis ist freie Software unter der Apache-Lizenz 2.0."));
+        page_header(
+            ui,
+            "Lizenz",
+            Some("Bitte lies die Lizenzbedingungen. Aegis ist freie Software unter der Apache-Lizenz 2.0."),
+        );
         // Platz unten für das Kontrollkästchen (24 px) und den Abstand davor.
         let card_height = (ui.available_height() - 44.0).max(80.0);
         // Rechts 28 px Innenabstand: die Scroll-Spur (16 px) liegt so innerhalb der Karte.
@@ -420,12 +455,14 @@ impl Wizard {
                 .font(FontId::monospace(13.0))
                 .desired_width(ui.available_width() - button_width - 8.0 - field_margin);
             let field = ui.add_enabled(!fixed, field);
-            let browse = theme::secondary_button("Durchsuchen…").min_size(egui::vec2(button_width, field.rect.height()));
+            let browse =
+                theme::secondary_button("Durchsuchen…").min_size(egui::vec2(button_width, field.rect.height()));
             if ui.add_enabled(!fixed, browse).clicked() {
                 self.browse = true;
             }
         });
-        let size = self.payload.as_ref().map(|p| format!("{:.1} MB", f64::from(p.size_kib()) / 1024.0).replace('.', ","));
+        let size =
+            self.payload.as_ref().map(|p| format!("{:.1} MB", f64::from(p.size_kib()) / 1024.0).replace('.', ","));
         let hint = match (fixed, size) {
             (true, _) => "Aegis wird im bisherigen Ordner aktualisiert.".to_string(),
             (false, Ok(size)) => format!("Nur für dein Benutzerkonto, ohne Administratorrechte · benötigt {size}"),
@@ -449,11 +486,15 @@ impl Wizard {
             (Step::Shortcuts, "Verknüpfungen anlegen"),
             (Step::Register, "Unter „Apps“ eintragen"),
         ] {
-            step_line(ui, text, self.step.map_or(StepState::Pending, |s| match s.cmp(&step) {
-                std::cmp::Ordering::Less => StepState::Pending,
-                std::cmp::Ordering::Equal => StepState::Running,
-                std::cmp::Ordering::Greater => StepState::Done,
-            }));
+            step_line(
+                ui,
+                text,
+                self.step.map_or(StepState::Pending, |s| match s.cmp(&step) {
+                    std::cmp::Ordering::Less => StepState::Pending,
+                    std::cmp::Ordering::Equal => StepState::Running,
+                    std::cmp::Ordering::Greater => StepState::Done,
+                }),
+            );
         }
     }
 
@@ -474,7 +515,11 @@ impl Wizard {
                 checkbox(ui, &mut self.launch, "Aegis jetzt starten", None);
             }
             Some(Err(problem)) => {
-                page_header(ui, "Installation fehlgeschlagen", Some("Es wurde nichts verändert, was du verlieren könntest."));
+                page_header(
+                    ui,
+                    "Installation fehlgeschlagen",
+                    Some("Es wurde nichts verändert, was du verlieren könntest."),
+                );
                 error_card(ui, problem);
                 ui.add_space(8.0);
                 ui.label(theme::muted("Mit „Zurück“ kannst du es erneut versuchen.", 13.0));
@@ -657,7 +702,13 @@ fn title_bar(ui: &mut egui::Ui, rect: Rect, mark: egui::TextureId, version: &str
     let painter = ui.painter();
     let logo = Rect::from_min_size(egui::pos2(rect.left() + 13.0, rect.center().y - 8.0), egui::vec2(16.0, 16.0));
     painter.image(mark, logo, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
-    let name = painter.text(egui::pos2(logo.right() + 8.0, rect.center().y), Align2::LEFT_CENTER, "Aegis Setup", FontId::proportional(12.0), theme::MUTED);
+    let name = painter.text(
+        egui::pos2(logo.right() + 8.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        "Aegis Setup",
+        FontId::proportional(12.0),
+        theme::MUTED,
+    );
     painter.text(
         egui::pos2(name.right() + 6.0, rect.center().y + 0.5),
         Align2::LEFT_CENTER,
@@ -697,12 +748,14 @@ fn progress_bar(ui: &mut egui::Ui, fraction: f32, moving: bool) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, 3.0, theme::BORDER);
-    let filled = Rect::from_min_max(rect.min, egui::pos2(rect.left() + rect.width() * fraction.clamp(0.0, 1.0), rect.bottom()));
+    let filled =
+        Rect::from_min_max(rect.min, egui::pos2(rect.left() + rect.width() * fraction.clamp(0.0, 1.0), rect.bottom()));
     painter.rect_filled(filled, 3.0, theme::ACCENT);
     if moving && fraction < 1.0 {
         let t = (ui.input(|i| i.time) * 0.8).fract() as f32;
         let x = filled.left() + filled.width() * t;
-        let glow = Rect::from_center_size(egui::pos2(x, rect.center().y), egui::vec2(40.0, rect.height())).intersect(filled);
+        let glow =
+            Rect::from_center_size(egui::pos2(x, rect.center().y), egui::vec2(40.0, rect.height())).intersect(filled);
         painter.rect_filled(glow, 3.0, Color32::from_white_alpha(40));
         ui.ctx().request_repaint();
     }
@@ -725,7 +778,10 @@ fn step_line(ui: &mut egui::Ui, text: &str, state: StepState) {
                 check_mark(ui.painter(), c, 4.0, theme::ACCENT_TEXT);
             }
             StepState::Running => {
-                egui::Spinner::new().size(14.0).color(theme::ACCENT).paint_at(ui, Rect::from_center_size(c, egui::vec2(14.0, 14.0)));
+                egui::Spinner::new()
+                    .size(14.0)
+                    .color(theme::ACCENT)
+                    .paint_at(ui, Rect::from_center_size(c, egui::vec2(14.0, 14.0)));
             }
             StepState::Pending => {
                 ui.painter().circle_stroke(c, 7.5, Stroke::new(1.0_f32, theme::BORDER));
@@ -785,7 +841,11 @@ fn checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str, hint: Option<&str>
                 check_mark(painter, box_rect.center(), 4.5, theme::ACCENT_TEXT);
             } else {
                 painter.rect_filled(box_rect, 4.0, theme::SURFACE);
-                painter.rect_stroke(box_rect, 4.0, Stroke::new(1.0_f32, if hovered { theme::MUTED } else { theme::BORDER }));
+                painter.rect_stroke(
+                    box_rect,
+                    4.0,
+                    Stroke::new(1.0_f32, if hovered { theme::MUTED } else { theme::BORDER }),
+                );
             }
             response
         })
@@ -822,7 +882,10 @@ mod tests {
     #[test]
     fn reflow_joins_paragraph_lines_and_keeps_title_block() {
         let text = "            Apache License\n            Version 2.0\n\n   1. Definitions.\n\n   \"License\" shall mean\n   the terms.\n";
-        assert_eq!(reflow(text), vec!["Apache License\nVersion 2.0", "1. Definitions.", "\"License\" shall mean the terms."]);
+        assert_eq!(
+            reflow(text),
+            vec!["Apache License\nVersion 2.0", "1. Definitions.", "\"License\" shall mean the terms."]
+        );
     }
 
     #[test]

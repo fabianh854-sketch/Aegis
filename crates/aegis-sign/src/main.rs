@@ -35,18 +35,14 @@ fn parse_flags(
     let mut on = Vec::new();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
-        let name = arg
-            .strip_prefix("--")
-            .ok_or_else(|| format!("Unerwartetes Argument: {arg}"))?;
+        let name = arg.strip_prefix("--").ok_or_else(|| format!("Unerwartetes Argument: {arg}"))?;
         if switches.contains(&name) {
             if on.iter().any(|s| s == name) {
                 return Err(format!("--{name} ist doppelt angegeben."));
             }
             on.push(name.to_string());
         } else if valued.contains(&name) {
-            let value = it
-                .next()
-                .ok_or_else(|| format!("--{name} braucht einen Wert."))?;
+            let value = it.next().ok_or_else(|| format!("--{name} braucht einen Wert."))?;
             if values.insert(name.to_string(), value.clone()).is_some() {
                 return Err(format!("--{name} ist doppelt angegeben."));
             }
@@ -58,10 +54,7 @@ fn parse_flags(
 }
 
 fn required(values: &HashMap<String, String>, name: &str) -> Result<PathBuf, String> {
-    values
-        .get(name)
-        .map(PathBuf::from)
-        .ok_or_else(|| format!("--{name} fehlt."))
+    values.get(name).map(PathBuf::from).ok_or_else(|| format!("--{name} fehlt."))
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {
@@ -70,20 +63,13 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
 
 fn load_secret_key(path: &Path) -> Result<(SecretKey, PublicKey), String> {
     // Fragt das Passwort interaktiv ab.
-    let sk = SecretKey::from_file(path, None)
-        .map_err(|e| format!("Schlüssel {} laden: {e}", path.display()))?;
+    let sk = SecretKey::from_file(path, None).map_err(|e| format!("Schlüssel {} laden: {e}", path.display()))?;
     let pk = PublicKey::from_secret_key(&sk).map_err(|e| format!("Public Key ableiten: {e}"))?;
     Ok((sk, pk))
 }
 
 /// Signiert, prüft im Speicher gegen `TRUSTED_KEYS` und schreibt erst danach beide Dateien.
-fn sign_and_write(
-    manifest: &Manifest,
-    sk: &SecretKey,
-    pk: &PublicKey,
-    out: &Path,
-    at: u64,
-) -> Result<(), String> {
+fn sign_and_write(manifest: &Manifest, sk: &SecretKey, pk: &PublicKey, out: &Path, at: u64) -> Result<(), String> {
     // Genau diese Bytes werden signiert und geschrieben.
     let json = serde_json::to_vec(manifest).map_err(|e| format!("Manifest serialisieren: {e}"))?;
     let sig = build::sign_bytes(sk, pk, &json, manifest.version)?;
@@ -91,11 +77,7 @@ fn sign_and_write(
     fs::create_dir_all(out).map_err(|e| format!("{} anlegen: {e}", out.display()))?;
     fs::write(out.join(MANIFEST_NAME), &json).map_err(|e| format!("Manifest schreiben: {e}"))?;
     fs::write(out.join(SIG_NAME), sig).map_err(|e| format!("Signatur schreiben: {e}"))?;
-    println!(
-        "Geschrieben: {} und {}",
-        out.join(MANIFEST_NAME).display(),
-        out.join(SIG_NAME).display()
-    );
+    println!("Geschrieben: {} und {}", out.join(MANIFEST_NAME).display(), out.join(SIG_NAME).display());
     Ok(())
 }
 
@@ -115,9 +97,7 @@ fn check_new_password(pw: &str, confirm: &str) -> Result<(), String> {
         return Err("Das Passwort darf nicht leer sein.".to_string());
     }
     if pw.chars().count() < MIN_PASSWORD_CHARS {
-        return Err(format!(
-            "Das Passwort muss mindestens {MIN_PASSWORD_CHARS} Zeichen lang sein."
-        ));
+        return Err(format!("Das Passwort muss mindestens {MIN_PASSWORD_CHARS} Zeichen lang sein."));
     }
     if pw != confirm {
         return Err("Die Passwörter stimmen nicht überein.".to_string());
@@ -140,17 +120,12 @@ fn keygen(args: &[String]) -> Result<(), String> {
     // Passwort vor dem Anlegen der Dateien abfragen und prüfen.
     let password = rpassword::prompt_password("Passwort für den Signierschlüssel: ")
         .map_err(|e| format!("Passwort lesen: {e}"))?;
-    let confirm = rpassword::prompt_password("Passwort wiederholen: ")
-        .map_err(|e| format!("Passwort lesen: {e}"))?;
+    let confirm = rpassword::prompt_password("Passwort wiederholen: ").map_err(|e| format!("Passwort lesen: {e}"))?;
     check_new_password(&password, &confirm)?;
     fs::create_dir_all(&dir).map_err(|e| format!("{} anlegen: {e}", dir.display()))?;
     // create_new: schlägt fehl, falls die Datei inzwischen existiert.
     let open = |p: &Path| {
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(p)
-            .map_err(|e| format!("{} anlegen: {e}", p.display()))
+        OpenOptions::new().write(true).create_new(true).open(p).map_err(|e| format!("{} anlegen: {e}", p.display()))
     };
     let pub_file = open(&pub_path)?;
     let key_file = match open(&key_path) {
@@ -161,14 +136,13 @@ fn keygen(args: &[String]) -> Result<(), String> {
         }
     };
     // Das geprüfte Passwort wird ausdrücklich übergeben (keine minisign-Abfrage).
-    let KeyPair { pk, .. } =
-        KeyPair::generate_and_write_encrypted_keypair(pub_file, key_file, None, Some(password))
-            .map_err(|e| {
-                // Unvollständige Dateien nicht stehen lassen.
-                let _ = fs::remove_file(&key_path);
-                let _ = fs::remove_file(&pub_path);
-                format!("Schlüsselerzeugung fehlgeschlagen: {e}")
-            })?;
+    let KeyPair { pk, .. } = KeyPair::generate_and_write_encrypted_keypair(pub_file, key_file, None, Some(password))
+        .map_err(|e| {
+            // Unvollständige Dateien nicht stehen lassen.
+            let _ = fs::remove_file(&key_path);
+            let _ = fs::remove_file(&pub_path);
+            format!("Schlüsselerzeugung fehlgeschlagen: {e}")
+        })?;
     eprintln!(
         "Schlüssel gespeichert: {} (verschlüsselt, sicher aufbewahren) und {}.",
         key_path.display(),
@@ -181,24 +155,10 @@ fn keygen(args: &[String]) -> Result<(), String> {
 
 fn manifest(args: &[String]) -> Result<(), String> {
     require_trusted_keys()?;
-    let (values, on) = parse_flags(
-        args,
-        &[
-            "version",
-            "key",
-            "app",
-            "updater",
-            "previous",
-            "previous-sig",
-            "out",
-        ],
-        &["security"],
-    )?;
-    let version: Version = values
-        .get("version")
-        .ok_or("--version fehlt.")?
-        .parse()
-        .map_err(|e| format!("--version: {e}"))?;
+    let (values, on) =
+        parse_flags(args, &["version", "key", "app", "updater", "previous", "previous-sig", "out"], &["security"])?;
+    let version: Version =
+        values.get("version").ok_or("--version fehlt.")?.parse().map_err(|e| format!("--version: {e}"))?;
     let security = on.iter().any(|s| s == "security");
     let key = required(&values, "key")?;
     let app = read(&required(&values, "app")?)?;
@@ -275,12 +235,9 @@ mod tests {
 
     #[test]
     fn parses_values_and_switches() {
-        let (v, on) = parse_flags(
-            &s(&["--version", "1.0.0", "--security", "--out", "o"]),
-            &["version", "out"],
-            &["security"],
-        )
-        .unwrap();
+        let (v, on) =
+            parse_flags(&s(&["--version", "1.0.0", "--security", "--out", "o"]), &["version", "out"], &["security"])
+                .unwrap();
         assert_eq!(v["version"], "1.0.0");
         assert_eq!(v["out"], "o");
         assert_eq!(on, vec!["security"]);
@@ -308,15 +265,11 @@ mod tests {
     #[test]
     fn password_rules() {
         assert!(check_new_password("", "").unwrap_err().contains("leer"));
-        assert!(check_new_password("abcdefghijk", "abcdefghijk")
-            .unwrap_err()
-            .contains("12 Zeichen"));
+        assert!(check_new_password("abcdefghijk", "abcdefghijk").unwrap_err().contains("12 Zeichen"));
         assert!(check_new_password("abcdefghijkl", "abcdefghijkl").is_ok());
         // 12 Umlaute = 24 Bytes, aber nur 12 Zeichen; 11 Umlaute = 22 Bytes, zu kurz.
         assert!(check_new_password("äöüäöüäöüäöü", "äöüäöüäöüäöü").is_ok());
         assert!(check_new_password("äöüäöüäöüäö", "äöüäöüäöüäö").is_err());
-        assert!(check_new_password("abcdefghijkl", "abcdefghijkm")
-            .unwrap_err()
-            .contains("stimmen nicht überein"));
+        assert!(check_new_password("abcdefghijkl", "abcdefghijkm").unwrap_err().contains("stimmen nicht überein"));
     }
 }
