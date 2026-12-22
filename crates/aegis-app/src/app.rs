@@ -636,9 +636,10 @@ impl AegisApp {
         self.new_pin_confirm.zeroize();
         // Der Undo-Verlauf aller Felder enthält Klartext: Master-Passwort, Einträge, Notizen.
         forget_all_text_edits(ctx);
-        self.regenerate(); // das zuletzt gezeigte Passwort kann inzwischen in Gebrauch sein
-                           // Ist die PIN-Sperre noch nicht fertig, gilt diesmal das Master-Passwort. Sonst würde der
-                           // Bildschirm später mitten in der Eingabe auf PIN umspringen.
+        // Das zuletzt gezeigte Passwort kann inzwischen in Gebrauch sein.
+        self.regenerate();
+        // Ist die PIN-Sperre noch nicht fertig, gilt diesmal das Master-Passwort. Sonst würde der
+        // Bildschirm später mitten in der Eingabe auf PIN umspringen.
         self.pin_wrap = None;
         self.use_master = false;
         self.focus_pin = true;
