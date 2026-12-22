@@ -1,0 +1,252 @@
+//! Kurze, ruhige Übergänge. Alle Dauern hängen an `Style::animation_time`: Steht sie auf 0, springt
+//! alles sofort ans Ziel. Neu gezeichnet wird nur, solange sich wirklich etwas bewegt.
+
+use eframe::egui::{self, emath::TSTransform, Align, Color32, Id, Layout, Rect, Response, UiBuilder, Vec2};
+
+/// Wert für `Style::animation_time`, auf den sich die Dauern unten beziehen.
+pub(crate) const ANIMATION_TIME: f32 = 0.12;
+
+/// Farbe unter der Maus.
+const HOVER: f32 = 0.12;
+/// Umschalten und Auf- oder Zuklappen.
+const SWITCH: f32 = 0.2;
+/// Erscheinen eines neuen Inhalts.
+pub const APPEAR: f32 = 0.22;
+/// Wackeln nach einer falschen Eingabe.
+const SHAKE: f32 = 0.35;
+
+/// Dauer in Sekunden nach Berücksichtigung von `Style::animation_time`.
+pub fn duration(ctx: &egui::Context, seconds: f32) -> f32 {
+    seconds * ctx.style().animation_time / ANIMATION_TIME
+}
+
+/// 0 bis 1, je nachdem, wie lange `on` schon gilt. Für Farben unter der Maus.
+pub fn hover(ctx: &egui::Context, id: Id, on: bool) -> f32 {
+    ctx.animate_bool_with_time(id.with("hover"), on, duration(ctx, HOVER))
+}
+
+/// Wie [`hover`] für einen schon gezeichneten Knopf; zählt auch bei Auswahl mit der Tastatur.
+pub fn hover_of(ui: &egui::Ui, response: &Response) -> f32 {
+    hover(ui.ctx(), response.id, response.hovered() || response.has_focus())
+}
+
+/// 0 (aus) bis 1 (an) mit weichem Anfang und Ende. Beim ersten Mal gleich am Ziel.
+pub fn switch(ctx: &egui::Context, id: Id, on: bool) -> f32 {
+    ctx.animate_bool_with_time_and_easing(id, on, duration(ctx, SWITCH), egui::emath::easing::cubic_in_out)
+}
+
+/// Wie [`switch`], mit `snap` ohne Übergang gleich am Ziel.
+pub fn switch_or_snap(ctx: &egui::Context, id: Id, on: bool, snap: bool) -> f32 {
+    if snap {
+        return ctx.animate_bool_with_time(id, on, 0.0);
+    }
+    switch(ctx, id, on)
+}
+
+#[derive(Clone, Copy)]
+struct Glide {
+    from: f32,
+    to: f32,
+    since: f64,
+}
+
+/// Gleitet zu `target`, schnell am Anfang und sanft am Ende. Beim ersten Mal gleich am Ziel.
+pub fn glide(ctx: &egui::Context, id: Id, target: f32) -> f32 {
+    let rest = Glide { from: target, to: target, since: f64::NEG_INFINITY };
+    let glide = ctx.data(|d| d.get_temp::<Glide>(id)).unwrap_or(rest);
+    let value = |g: Glide| egui::lerp(g.from..=g.to, progress(ctx, g.since, SWITCH));
+    let glide =
+        if glide.to == target { glide } else { Glide { from: value(glide), to: target, since: ctx.input(|i| i.time) } };
+    ctx.data_mut(|d| d.insert_temp(id, glide));
+    value(glide)
+}
+
+/// Farbe zwischen `from` und `to`.
+pub fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
+    from.lerp_to_gamma(to, t)
+}
+
+/// Fortschritt seit `since` (egui-Zeit), schnell am Anfang und sanft am Ende.
+pub fn progress(ctx: &egui::Context, since: f64, seconds: f32) -> f32 {
+    let t = linear(ctx, since, seconds);
+    egui::emath::easing::cubic_out(t)
+}
+
+fn linear(ctx: &egui::Context, since: f64, seconds: f32) -> f32 {
+    let total = duration(ctx, seconds);
+    let elapsed = (ctx.input(|i| i.time) - since) as f32;
+    if total <= 0.0 || elapsed >= total {
+        return 1.0;
+    }
+    ctx.request_repaint();
+    (elapsed / total).max(0.0)
+}
+
+/// Vergisst alle laufenden Bewegungen; danach steht alles gleich an seinem Ziel. Beim Sperren nötig,
+/// damit nichts aus dem offenen Tresor nachwirkt.
+pub fn forget_all(ctx: &egui::Context) {
+    ctx.clear_animations();
+    ctx.data_mut(|data| {
+        data.remove_by_type::<Glide>();
+        data.remove_by_type::<Known>();
+    });
+}
+
+/// Hashwert eines Inhalts und seit wann (egui-Zeit) er zu sehen ist.
+#[derive(Clone, Copy)]
+struct Known {
+    key: Id,
+    since: f64,
+}
+
+/// Seit wann `key` unter dieser `id` gilt. Beim ersten Mal „schon immer“.
+fn unchanged_since(ctx: &egui::Context, id: Id, key: impl std::hash::Hash) -> f64 {
+    let key = Id::new(key);
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|data| {
+        let known = data.get_temp_mut_or_insert_with(id, || Known { key, since: f64::NEG_INFINITY });
+        if known.key != key {
+            *known = Known { key, since: now };
+        }
+        known.since
+    })
+}
+
+/// Deckkraft für einen Inhalt, der mit jedem neuen `key` frisch eingeblendet wird. Gemerkt wird nur
+/// ein Hashwert, deshalb gehören keine Geheimnisse in `key`.
+pub fn appear(ctx: &egui::Context, id: Id, key: impl std::hash::Hash) -> f32 {
+    progress(ctx, unchanged_since(ctx, id, key), APPEAR)
+}
+
+/// Seitlicher Versatz, der nach jedem neuen `key` kurz hin und her schwingt.
+pub fn shake(ctx: &egui::Context, id: Id, key: impl std::hash::Hash) -> f32 {
+    let t = linear(ctx, unchanged_since(ctx, id, key), SHAKE);
+    (t * 3.0 * std::f32::consts::TAU).sin() * 7.0 * (1.0 - t)
+}
+
+/// Zeichnet den Inhalt durchscheinend und verschoben. Anklickbar ist er sofort an seinem endgültigen
+/// Platz, damit eine Bewegung die Bedienung nie verzögert.
+pub fn shifted<R>(ui: &mut egui::Ui, opacity: f32, offset: Vec2, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.with_visual_transform(TSTransform::from_translation(offset), |ui| {
+        ui.multiply_opacity(opacity);
+        add(ui)
+    })
+    .inner
+}
+
+/// Klappt einen Bereich auf und zu. Beim Zuklappen ist er noch kurz zu sehen, nimmt aber keine
+/// Eingaben mehr an.
+pub fn reveal(ui: &mut egui::Ui, id: &str, open: bool, add: impl FnOnce(&mut egui::Ui)) {
+    let id = Id::new(id);
+    let t = switch(ui.ctx(), id, open);
+    let area = ui.available_rect_before_wrap();
+    let mut builder = UiBuilder::new().max_rect(area).layout(Layout::top_down(Align::Min));
+    if !open {
+        builder = builder.disabled();
+    }
+    // Auch zugeklappt anlegen: egui zählt Bereiche mit, und die Ids darunter sollen gleich bleiben.
+    let mut child = ui.new_child(builder);
+    if t == 0.0 {
+        return;
+    }
+    if t < 1.0 {
+        // Die Höhe ist erst nach dem Zeichnen bekannt, hier zählt die vom vorigen Durchlauf.
+        let known: f32 = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        child.shrink_clip_rect(area.with_max_y(area.top() + known * t).expand2(egui::vec2(1.0, 0.0)));
+        child.multiply_opacity(t);
+        if open {
+            // Öffnet sich der Bereich am unteren Rand, rollt die Ansicht mit, damit er zu sehen ist.
+            ui.scroll_to_rect(area.with_max_y(area.top() + known * t), None);
+        }
+    }
+    add(&mut child);
+    let height = child.min_rect().height();
+    ui.data_mut(|d| d.insert_temp(id, height));
+    ui.advance_cursor_after_rect(Rect::from_min_size(area.min, egui::vec2(area.width(), height * t)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ein Durchlauf zur Zeit `time`; gibt den Wert und die Wartezeit bis zum nächsten Bild zurück.
+    fn at<R>(ctx: &egui::Context, time: f64, mut run: impl FnMut(&mut egui::Ui) -> R) -> (R, std::time::Duration) {
+        let mut result = None;
+        let input = egui::RawInput { time: Some(time), ..Default::default() };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| result = Some(run(ui)));
+        });
+        (result.unwrap(), out.viewport_output[&egui::ViewportId::ROOT].repaint_delay)
+    }
+
+    fn animated() -> egui::Context {
+        let ctx = egui::Context::default();
+        ctx.style_mut(|s| s.animation_time = ANIMATION_TIME);
+        // egui zeichnet nach dem Start von selbst ein paar Mal neu.
+        for k in 0..5 {
+            at(&ctx, f64::from(k) * 0.01, |_| ());
+        }
+        ctx
+    }
+
+    #[test]
+    fn new_content_appears_once_and_then_rests() {
+        let ctx = animated();
+        let step = |time, key: u32| at(&ctx, time, |ui| appear(ui.ctx(), Id::new("x"), key));
+        assert_eq!(step(1.0, 1).0, 1.0, "am Anfang ohne Bewegung");
+        assert_eq!(step(2.0, 2).0, 0.0);
+        let (half, delay) = step(2.1, 2);
+        assert!(half > 0.5 && half < 1.0, "{half}");
+        assert!(delay.is_zero(), "solange es läuft, folgt sofort das nächste Bild");
+        step(2.5, 2);
+        let (end, delay) = step(2.6, 2);
+        assert_eq!(end, 1.0);
+        assert!(delay > std::time::Duration::from_secs(1), "in Ruhe kein ständiges Neuzeichnen: {delay:?}");
+    }
+
+    #[test]
+    fn without_animation_time_everything_is_there_at_once() {
+        let ctx = animated();
+        ctx.style_mut(|s| s.animation_time = 0.0);
+        let id = Id::new("x");
+        for (time, on) in [(1.0, false), (1.01, true), (1.02, false)] {
+            let (values, _) = at(&ctx, time, |ui| {
+                let ctx = ui.ctx();
+                (appear(ctx, id.with(1), on), switch(ctx, id.with(2), on), shake(ctx, id.with(3), on))
+            });
+            assert_eq!(values, (1.0, if on { 1.0 } else { 0.0 }, 0.0));
+        }
+    }
+
+    #[test]
+    fn revealed_area_grows_shrinks_and_ignores_input_while_closing() {
+        let ctx = animated();
+        let step = |time, open| {
+            at(&ctx, time, |ui| {
+                let top = ui.cursor().top();
+                let mut enabled = None;
+                ui.spacing_mut().item_spacing.y = 0.0;
+                reveal(ui, "x", open, |ui| {
+                    enabled = Some(ui.is_enabled());
+                    ui.allocate_space(egui::vec2(10.0, 100.0));
+                });
+                (ui.cursor().top() - top, enabled)
+            })
+            .0
+        };
+        assert_eq!(step(1.0, false), (0.0, None), "zu wird gar nichts gezeichnet");
+        let mut last = 0.0;
+        for k in 1..=20 {
+            let (height, enabled) = step(1.0 + f64::from(k) * 0.016, true);
+            assert!(height >= last && enabled == Some(true));
+            last = height;
+        }
+        assert_eq!(last, 100.0);
+        let (height, enabled) = step(1.35, false);
+        assert!(height > 0.0 && height < 100.0 && enabled == Some(false), "{height} {enabled:?}");
+        for k in 1..=20 {
+            step(1.35 + f64::from(k) * 0.016, false);
+        }
+        assert_eq!(step(2.0, false), (0.0, None));
+    }
+}

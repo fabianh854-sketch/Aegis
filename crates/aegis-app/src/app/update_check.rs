@@ -28,6 +28,13 @@ pub(super) struct UpdatePoll {
     manual: bool,
 }
 
+impl UpdatePoll {
+    pub(super) fn start(started_at: u64, manual: bool) -> Self {
+        let now = Instant::now();
+        Self { started_at, give_up_at: now + UPDATE_POLL_FOR, next_read: now + UPDATE_POLL_EVERY, manual }
+    }
+}
+
 /// Klick auf den Update-Hinweis.
 pub(super) enum BannerAction {
     Install,
@@ -80,6 +87,16 @@ impl AegisApp {
         }
     }
 
+    /// Fertig geprüft und Update gefunden: Version und ob es ein Sicherheitsupdate ist.
+    pub(super) fn offered_update(&self) -> Option<(String, bool)> {
+        match &self.update_status {
+            Some(UpdateStatus::Available { version, security, .. }) if self.update_poll.is_none() => {
+                Some((version.to_string(), *security))
+            }
+            _ => None,
+        }
+    }
+
     /// Startbildschirm: Schild, Name, Version und Stand der Update-Prüfung.
     /// Ist ein Update da, wird es hier angeboten; sonst geht es von allein zum Entsperren.
     pub(super) fn splash_view(&mut self, ui: &mut egui::Ui) -> Option<BannerAction> {
@@ -89,12 +106,7 @@ impl AegisApp {
                 ui.ctx().load_texture("aegis-logo", splash_logo_image(), egui::TextureOptions::LINEAR)
             })
             .id();
-        let offer = match &self.update_status {
-            Some(UpdateStatus::Available { version, security, .. }) if self.update_poll.is_none() => {
-                Some((version.to_string(), *security))
-            }
-            _ => None,
-        };
+        let offer = self.offered_update();
 
         let height = if offer.is_some() { 420.0 } else { 300.0 };
         let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, height));
@@ -156,13 +168,7 @@ impl AegisApp {
             .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "Updater nicht gefunden"))?;
         let started_at = aegis_update::now();
         updates::spawn_check(&updater)?;
-        let now = Instant::now();
-        self.update_poll = Some(UpdatePoll {
-            started_at,
-            give_up_at: now + UPDATE_POLL_FOR,
-            next_read: now + UPDATE_POLL_EVERY,
-            manual,
-        });
+        self.update_poll = Some(UpdatePoll::start(started_at, manual));
         Ok(())
     }
 
@@ -176,15 +182,7 @@ impl AegisApp {
                 .filter(|status| updates::is_fresh(status, poll.started_at));
             if let Some(status) = fresh {
                 let manual = poll.manual;
-                self.update_poll = None;
-                if manual {
-                    match updates::check_notice(&status) {
-                        Some((text, error)) => self.set_status(text, error),
-                        // Ausdrücklich gesucht: ein früheres „Später“ gilt dann nicht mehr.
-                        None => self.update_dismissed = false,
-                    }
-                }
-                self.update_status = Some(status);
+                self.finish_check(status, manual);
                 return;
             }
         }
@@ -197,6 +195,25 @@ impl AegisApp {
         } else {
             ctx.request_repaint_after(poll.next_read.saturating_duration_since(now));
         }
+    }
+
+    /// Übernimmt das Ergebnis der Prüfung und meldet es, wenn ausdrücklich gesucht wurde.
+    pub(super) fn finish_check(&mut self, status: UpdateStatus, manual: bool) {
+        self.update_poll = None;
+        if manual {
+            match updates::check_notice(&status) {
+                Some((text, error)) => self.set_status(text, error),
+                None => {
+                    // Ausdrücklich gesucht: ein früheres „Später“ gilt dann nicht mehr.
+                    self.update_dismissed = false;
+                    // Das Ergebnis zeigt der Update-Hinweis; „Suche nach Updates…“ stimmt nicht mehr.
+                    if self.status == updates::CHECKING_NOTICE {
+                        self.status.clear();
+                    }
+                }
+            }
+        }
+        self.update_status = Some(status);
     }
 
     /// „Aktualisieren“: sperrt, startet den Updater und schließt die App, damit er sie ersetzen kann.

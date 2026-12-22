@@ -1,7 +1,9 @@
 //! Farben, Schriften und Stil nach dem ursprünglichen Design-Entwurf (nur noch im Git-Verlauf).
 //! Die Farbwerte sind aus den oklch-Angaben des Entwurfs nach sRGB umgerechnet.
 
-use eframe::egui::{self, Color32, FontFamily, FontId, Margin, RichText, Rounding, Stroke, TextStyle};
+use eframe::egui::{self, Color32, FontFamily, FontId, Margin, RichText, Rounding, Stroke, TextStyle, Vec2};
+
+use crate::motion;
 
 pub const PANEL: Color32 = Color32::from_rgb(0x0c, 0x0d, 0x0f); // oklch(0.16 …) Fenster, Seitenleiste
 pub const SURFACE: Color32 = Color32::from_rgb(0x14, 0x16, 0x19); // oklch(0.20 …) Felder, Listen
@@ -84,6 +86,7 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals(v);
 
     ctx.style_mut(|s| {
+        s.animation_time = motion::ANIMATION_TIME;
         s.spacing.item_spacing = egui::vec2(10.0, 8.0);
         s.spacing.button_padding = egui::vec2(14.0, 6.0);
         s.text_styles = [
@@ -103,6 +106,7 @@ fn widget(w: &mut egui::style::WidgetVisuals, fill: Color32) {
     w.bg_stroke = Stroke::new(1.0_f32, BORDER);
     w.rounding = Rounding::same(8.0);
     w.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    w.expansion = 0.0; // sonst springt der Rahmen unter der Maus um 1 px; stattdessen wechselt die Farbe
 }
 
 // ---- Text ----------------------------------------------------------------
@@ -124,25 +128,89 @@ pub fn muted(text: impl Into<String>, size: f32) -> RichText {
 
 // ---- Buttons -------------------------------------------------------------
 
+/// Knopf mit Text, dessen Farbe unter der Maus weich wechselt.
+pub struct Button {
+    text: RichText,
+    look: Look,
+    min_size: Vec2,
+    rounding: f32,
+}
+
+#[derive(Clone, Copy)]
+enum Look {
+    /// Gefüllte Fläche mit dunklem Text.
+    Filled(Color32),
+    /// Nur ein Rahmen.
+    Outlined,
+    /// Nur Text in dieser Farbe.
+    Link(Color32),
+}
+
+impl Button {
+    fn new(text: RichText, look: Look) -> Self {
+        Self { text, look, min_size: egui::vec2(0.0, 36.0), rounding: 8.0 }
+    }
+
+    /// Gefüllter Knopf in `fill` mit eigener Schriftgröße.
+    pub fn filled(text: impl Into<String>, size: f32, fill: Color32) -> Self {
+        Self::new(medium(text, size).color(ACCENT_TEXT), Look::Filled(fill))
+    }
+
+    pub fn min_size(mut self, min_size: Vec2) -> Self {
+        self.min_size = min_size;
+        self
+    }
+
+    pub fn rounding(mut self, rounding: f32) -> Self {
+        self.rounding = rounding;
+        self
+    }
+}
+
+impl egui::Widget for Button {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        // Die Farbe muss vor dem Zeichnen feststehen: Maßgeblich ist die Maus im vorigen Durchlauf.
+        let id = ui.next_auto_id();
+        let last = ui.ctx().read_response(id);
+        let (over, down) = last.map_or((false, false), |r| {
+            (r.enabled && (r.hovered() || r.has_focus()), r.enabled && r.is_pointer_button_down_on())
+        });
+        let over = motion::hover(ui.ctx(), id, over);
+        let down = motion::hover(ui.ctx(), id.with("down"), down);
+
+        let button = match self.look {
+            Look::Filled(fill) => {
+                let fill = motion::mix(motion::mix(fill, Color32::WHITE, 0.22 * over), Color32::BLACK, 0.18 * down);
+                egui::Button::new(self.text).fill(fill).stroke(Stroke::NONE)
+            }
+            Look::Outlined => {
+                let fill = motion::mix(motion::mix(Color32::TRANSPARENT, SURFACE_HI, over), BORDER, 0.6 * down);
+                let border = motion::mix(BORDER, MUTED, 0.45 * over);
+                egui::Button::new(self.text).fill(fill).stroke(Stroke::new(1.0_f32, border))
+            }
+            Look::Link(color) => {
+                let lit = if color == MUTED { TEXT } else { motion::mix(color, Color32::WHITE, 0.5) };
+                let color = motion::mix(motion::mix(color, lit, over), color, 0.6 * down);
+                return ui.add(egui::Button::new(self.text.color(color)).frame(false).small());
+            }
+        };
+        ui.add(button.min_size(self.min_size).rounding(self.rounding))
+    }
+}
+
 /// Primärer Button in Akzentgrün (z. B. „Speichern“), 36 px hoch.
-pub fn accent_button(text: impl Into<String>) -> egui::Button<'static> {
-    egui::Button::new(medium(text, 14.0).color(ACCENT_TEXT))
-        .fill(ACCENT)
-        .stroke(Stroke::NONE)
-        .min_size(egui::vec2(0.0, 36.0))
+pub fn accent_button(text: impl Into<String>) -> Button {
+    Button::filled(text, 14.0, ACCENT)
 }
 
 /// Sekundärer Button mit Rahmen (z. B. „Abbrechen“), 36 px hoch.
-pub fn secondary_button(text: impl Into<String>) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text).size(14.0).color(TEXT))
-        .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::new(1.0_f32, BORDER))
-        .min_size(egui::vec2(0.0, 36.0))
+pub fn secondary_button(text: impl Into<String>) -> Button {
+    Button::new(RichText::new(text).size(14.0).color(TEXT), Look::Outlined)
 }
 
 /// Textlink ohne Rahmen (z. B. „Kopieren“, „Löschen“).
-pub fn link_button(text: impl Into<String>, color: Color32, size: f32) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text).size(size).color(color)).frame(false).small()
+pub fn link_button(text: impl Into<String>, color: Color32, size: f32) -> Button {
+    Button::new(RichText::new(text).size(size), Look::Link(color))
 }
 
 // ---- Flächen und Felder --------------------------------------------------
@@ -237,5 +305,37 @@ mod tests {
             assert_eq!(style.visuals.override_text_color, Some(TEXT), "Text bei {system:?}");
             assert_eq!(style.spacing.item_spacing, egui::vec2(10.0, 8.0), "Abstände bei {system:?}");
         }
+    }
+
+    #[test]
+    fn buttons_change_color_softly_under_the_mouse() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        apply(&ctx);
+        let pos = egui::pos2(20.0, 20.0);
+        let mut time = 0.0;
+        let mut fill = |events: Vec<egui::Event>, wait: f64| {
+            time += wait;
+            let mut area = egui::Rect::NOTHING;
+            let input = egui::RawInput { time: Some(time), events, ..Default::default() };
+            let shapes = ctx
+                .run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| area = ui.add(secondary_button("Text")).rect);
+                })
+                .shapes;
+            let button = shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect == area => Some(r.fill),
+                _ => None,
+            });
+            button.expect("Fläche des Knopfs")
+        };
+        assert_eq!(fill(vec![], 0.016), Color32::TRANSPARENT);
+        fill(vec![egui::Event::PointerMoved(pos)], 0.016);
+        let first = fill(vec![], 0.016);
+        assert!(first != Color32::TRANSPARENT && first != SURFACE_HI, "unterwegs: {first:?}");
+        for _ in 0..20 {
+            fill(vec![], 0.016);
+        }
+        assert_eq!(fill(vec![], 0.016), SURFACE_HI);
     }
 }

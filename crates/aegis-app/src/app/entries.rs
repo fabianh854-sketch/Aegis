@@ -1,14 +1,36 @@
-//! Liste der Einträge und der geöffnete Eintrag.
+//! Liste der Einträge oder nur der Favoriten und der geöffnete Eintrag.
 
 use aegis_core::{Entry, Session};
-use aegis_ui::theme;
-use eframe::egui::{self, Align, FontId, Layout, Margin, Rounding, Stroke};
+use aegis_ui::{motion, theme};
+use eframe::egui::{self, lerp, Align, FontId, Id, Layout, Margin, Rect, Rounding, Stroke, UiBuilder};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
-    widgets::{avatar, bare_icon_button, draw_icon, icon_button, strength_bars, text_button, Icon},
-    AegisApp,
+    widgets::{avatar, draw_icon, eye_button, icon_button, star_button, strength_bars, text_button, Icon},
+    AegisApp, Nav,
 };
+
+/// Platz für Stern und „Details“ rechts in einer Zeile, samt Abständen.
+const ROW_BUTTONS_WIDTH: f32 = 2.0 * (14.0 + 32.0);
+/// Höhe einer Zeile der Liste.
+const ROW_HEIGHT: f32 = 68.0;
+/// Breite des aufgeklappten Suchfelds; zugeklappt ist es so groß wie die Lupe.
+const SEARCH_WIDTH: f32 = 220.0;
+
+/// Zeile der Liste. `shown` ist 1, solange der Eintrag passt, und geht sonst gegen 0.
+struct Row {
+    index: usize,
+    title: String,
+    username: String,
+    favorite: bool,
+    matches: bool,
+    shown: f32,
+}
+
+enum RowClick {
+    Details,
+    Star,
+}
 
 /// Geöffneter Eintrag. `index` ist `None` für einen neuen Eintrag.
 pub(super) struct Editor {
@@ -23,41 +45,46 @@ pub(super) struct Editor {
 
 impl AegisApp {
     pub(super) fn entries_view(&mut self, ui: &mut egui::Ui) {
+        let only_favorites = self.nav == Nav::Favorites;
         let query = self.search.to_lowercase();
-        let rows: Vec<(usize, String, String)> = match self.session.as_ref().map(Session::vault) {
-            Some(vault) => vault
-                .entries
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| {
-                    query.is_empty()
-                        || e.title.to_lowercase().contains(&query)
-                        || e.username.to_lowercase().contains(&query)
-                })
-                .map(|(i, e)| (i, e.title.clone(), e.username.clone()))
-                .collect(),
-            None => return,
-        };
+        let Some(vault) = self.session.as_ref().map(Session::vault) else { return };
+        // Beim Suchen klappen unpassende Zeilen zu und passende wieder auf. Auf einer neuen Seite steht
+        // die Liste dagegen sofort richtig da.
+        let snap = self.page_is_new(ui.ctx());
+        let mut rows = Vec::new();
+        for (index, e) in vault.entries.iter().enumerate() {
+            let matches = (e.favorite || !only_favorites)
+                && (query.is_empty()
+                    || e.title.to_lowercase().contains(&query)
+                    || e.username.to_lowercase().contains(&query));
+            let shown = motion::switch_or_snap(ui.ctx(), Id::new(("row", only_favorites, index)), matches, snap);
+            if shown > 0.0 {
+                let (title, username) = (e.title.clone(), e.username.clone());
+                rows.push(Row { index, title, username, favorite: e.favorite, matches, shown });
+            }
+        }
 
         let mut open_index = None;
+        let mut toggle_index = None;
         let mut new_entry = false;
         ui.horizontal(|ui| {
             ui.set_min_height(36.0);
-            ui.label(theme::heading("Einträge", 28.0));
+            ui.label(theme::heading(if only_favorites { "Favoriten" } else { "Einträge" }, 28.0));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 new_entry = icon_button(ui, Icon::Plus, "Neuer Eintrag", 36.0, true);
-                if self.search_open {
-                    self.search_field(ui);
-                } else if icon_button(ui, Icon::Search, "Suchen", 36.0, false) {
-                    self.open_search();
-                }
+                self.search_field(ui);
             });
         });
         ui.add_space(12.0);
 
+        let opacity = motion::appear(ui.ctx(), Id::new("list_empty"), rows.is_empty());
         if rows.is_empty() {
-            let text = if self.search.is_empty() { "Noch keine Einträge" } else { "Keine Treffer" };
-            ui.label(theme::muted(text, 14.0));
+            let text = match (self.search.is_empty(), only_favorites) {
+                (false, _) => "Keine Treffer",
+                (true, true) => "Noch keine Favoriten. Klicke bei einem Eintrag auf den Stern.",
+                (true, false) => "Noch keine Einträge",
+            };
+            ui.label(theme::muted(text, 14.0).color(theme::MUTED.gamma_multiply(opacity)));
         } else {
             theme::scroll_area(ui, |ui| {
                 egui::Frame::none()
@@ -68,48 +95,20 @@ impl AegisApp {
                         ui.set_width(ui.available_width());
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let last = rows.len() - 1;
-                        for (n, (index, title, username)) in rows.iter().enumerate() {
-                            // Platzhalter für den Hover-Hintergrund, damit er hinter dem Inhalt liegt.
-                            let background = ui.painter().add(egui::Shape::Noop);
-                            let row = egui::Frame::none()
-                                .inner_margin(Margin::symmetric(16.0, 14.0))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 14.0;
-                                        avatar(ui, title);
-                                        ui.vertical(|ui| {
-                                            ui.spacing_mut().item_spacing.y = 2.0;
-                                            ui.label(theme::medium(title.as_str(), 15.0));
-                                            ui.label(theme::muted(username.as_str(), 13.0));
-                                        });
-                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            if icon_button(ui, Icon::Open, "Details", 32.0, false) {
-                                                open_index = Some(*index);
-                                            }
-                                        });
-                                    });
-                                })
-                                .response;
-
-                            let rect = row.rect;
-                            if ui.rect_contains_pointer(rect) {
-                                let top = if n == 0 { 11.0 } else { 0.0 };
-                                let bottom = if n == last { 11.0 } else { 0.0 };
-                                let rounding = Rounding { nw: top, ne: top, sw: bottom, se: bottom };
-                                ui.painter().set(
-                                    background,
-                                    egui::epaint::RectShape::filled(rect, rounding, theme::SURFACE_HI),
-                                );
-                            }
-                            if n < last {
-                                ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, theme::BORDER));
+                        for (n, row) in rows.iter().enumerate() {
+                            match entry_row(ui, row, n == 0, n == last) {
+                                Some(RowClick::Details) => open_index = Some(row.index),
+                                Some(RowClick::Star) => toggle_index = Some(row.index),
+                                None => {}
                             }
                         }
                     });
             });
         }
 
+        if let Some(index) = toggle_index {
+            self.toggle_favorite(index);
+        }
         if let Some(index) = open_index {
             self.open_editor(Some(index));
         }
@@ -118,57 +117,86 @@ impl AegisApp {
         }
     }
 
+    fn toggle_favorite(&mut self, index: usize) {
+        let Some(session) = self.session.as_ref() else { return };
+        let mut candidate = session.vault().clone();
+        let entry = &mut candidate.entries[index];
+        entry.favorite = !entry.favorite;
+        let text = if entry.favorite { "Zu Favoriten hinzugefügt" } else { "Aus Favoriten entfernt" };
+        if self.commit(candidate) {
+            self.set_saved_status(text);
+        }
+    }
+
     pub(super) fn open_search(&mut self) {
         self.search_open = true;
         self.focus_search = true;
     }
 
-    /// Aufgeklapptes Suchfeld mit Lupe und Kreuz. Klappt ohne Suchtext von selbst wieder zu; mit
-    /// Suchtext bleibt es offen, damit immer zu sehen ist, warum Einträge fehlen.
+    /// Lupe, die sich beim Klick nach links zum Suchfeld mit Kreuz aufzieht. Klappt ohne Suchtext von
+    /// selbst wieder zu; mit Suchtext bleibt es offen, damit immer zu sehen ist, warum Einträge fehlen.
     fn search_field(&mut self, ui: &mut egui::Ui) {
-        let id = egui::Id::new("entry_search");
+        let id = Id::new("entry_search");
+        let open = motion::switch(ui.ctx(), id, self.search_open);
+        if open == 0.0 {
+            if icon_button(ui, Icon::Search, "Suchen", 36.0, false) {
+                self.open_search();
+            }
+            return;
+        }
+
         if std::mem::take(&mut self.focus_search) {
             ui.memory_mut(|m| m.request_focus(id));
         }
-        let focused = ui.memory(|m| m.has_focus(id));
-        let mut close = false;
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(220.0, 36.0), egui::Sense::hover());
+        let focused = self.search_open && ui.memory(|m| m.has_focus(id));
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(lerp(36.0..=SEARCH_WIDTH, open), 36.0), egui::Sense::hover());
         let border = Stroke::new(1.0_f32, if focused { theme::ACCENT } else { theme::BORDER });
-        ui.painter().rect(rect, 8.0, theme::SURFACE, border);
-        draw_icon(ui.painter(), Icon::Search, egui::pos2(rect.left() + 17.0, rect.center().y), theme::MUTED);
+        ui.painter().rect(rect, 8.0, theme::SURFACE.gamma_multiply(open), border);
+        let color = motion::mix(theme::TEXT, theme::MUTED, open);
+        draw_icon(ui.painter(), Icon::Search, egui::pos2(rect.left() + 18.0, rect.center().y), color);
+        if !self.search_open {
+            return; // klappt gerade zu: nur noch Rahmen und Lupe
+        }
 
-        let cross = egui::Rect::from_min_max(egui::pos2(rect.right() - 32.0, rect.top()), rect.max);
-        let cross = ui.interact(cross, id.with("close"), egui::Sense::click());
-        cross.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Suche schließen"));
-        let color = if cross.hovered() { theme::TEXT } else { theme::MUTED };
-        draw_icon(ui.painter(), Icon::Close, cross.rect.center(), color);
-        close |= cross.on_hover_text("Suche schließen").clicked();
+        // Text und Kreuz stehen von Anfang an an ihrem Platz und werden vom Rahmen freigegeben.
+        let full = rect.with_min_x(rect.right() - SEARCH_WIDTH);
+        let field = ui.scope(|ui| {
+            ui.shrink_clip_rect(rect);
+            ui.multiply_opacity(open);
+            let mut close = false;
+            let cross = full.with_min_x(full.right() - 32.0);
+            let cross = ui.interact(cross, id.with("close"), egui::Sense::click());
+            cross.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Suche schließen"));
+            let color = motion::mix(theme::MUTED, theme::TEXT, motion::hover_of(ui, &cross));
+            draw_icon(ui.painter(), Icon::Close, cross.rect.center(), color);
+            close |= cross.on_hover_text("Suche schließen").clicked();
 
-        let text = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 34.0, rect.top()),
-            egui::pos2(rect.right() - 34.0, rect.bottom()),
-        );
-        let field = egui::TextEdit::singleline(&mut self.search)
-            .id(id)
-            .frame(false)
-            .margin(Margin::ZERO)
-            .hint_text(theme::muted("Suchen", 13.0))
-            .font(FontId::proportional(13.0))
-            .vertical_align(Align::Center);
-        let field = ui.put(text, field);
-        close |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
-        close |= self.search.is_empty() && !field.has_focus();
-        if close {
+            let text = full.with_min_x(full.left() + 34.0).with_max_x(full.right() - 34.0);
+            let field = egui::TextEdit::singleline(&mut self.search)
+                .id(id)
+                .frame(false)
+                .margin(Margin::ZERO)
+                .hint_text(theme::muted("Suchen", 13.0))
+                .font(FontId::proportional(13.0))
+                .vertical_align(Align::Center);
+            let field = ui.put(text, field);
+            close |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+            close || (self.search.is_empty() && !field.has_focus())
+        });
+        if field.inner {
             self.search.zeroize();
             self.search_open = false;
+            ui.ctx().request_repaint();
         }
     }
 
     pub(super) fn open_editor(&mut self, index: Option<usize>) {
-        let entry = match (index, &self.session) {
-            (Some(i), Some(session)) => session.vault().entries[i].clone(),
-            _ => Entry::default(),
-        };
+        let mut entry = Entry::default();
+        match (index, &self.session) {
+            (Some(i), Some(session)) => entry = session.vault().entries[i].clone(),
+            // Unter „Favoriten“ angelegt, soll der Eintrag dort auch erscheinen.
+            _ => entry.favorite = self.nav == Nav::Favorites,
+        }
         self.editor = Some(Editor {
             index,
             original: entry.clone(),
@@ -202,8 +230,12 @@ impl AegisApp {
                 if ui.add(theme::accent_button("Speichern")).clicked() {
                     save = true;
                 }
-                if confirm_discard && ui.add(theme::secondary_button("Änderungen verwerfen")).clicked() {
-                    discard = true;
+                let opacity = motion::switch(ui.ctx(), Id::new("confirm_discard"), confirm_discard);
+                if confirm_discard {
+                    ui.scope(|ui| {
+                        ui.multiply_opacity(opacity);
+                        discard = ui.add(theme::secondary_button("Änderungen verwerfen")).clicked();
+                    });
                 }
                 // Zuletzt, damit ein langer Titel vor den Knöpfen endet statt darunter.
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -243,7 +275,7 @@ impl AegisApp {
                 }
             });
         });
-        let password_id = egui::Id::new("entry_password");
+        let password_id = Id::new("entry_password");
         let focused = ui.memory(|m| m.has_focus(password_id));
         egui::Frame::none()
             .fill(theme::SURFACE)
@@ -264,9 +296,7 @@ impl AegisApp {
                             .desired_width(width),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (icon, label) =
-                            if editor.reveal { (Icon::EyeOff, "Verbergen") } else { (Icon::Eye, "Anzeigen") };
-                        if bare_icon_button(ui, icon, label).clicked() {
+                        if eye_button(ui, editor.reveal) {
                             editor.reveal = !editor.reveal;
                         }
                     });
@@ -350,4 +380,51 @@ impl AegisApp {
             self.set_saved_status("Eintrag gelöscht");
         }
     }
+}
+
+/// Zeichnet eine Zeile der Liste und meldet einen Klick auf Stern oder „Details“.
+fn entry_row(ui: &mut egui::Ui, row: &Row, first: bool, last: bool) -> Option<RowClick> {
+    let top = ui.cursor().min;
+    let full = Rect::from_min_size(top, egui::vec2(ui.available_width(), ROW_HEIGHT));
+    let rect = full.with_max_y(top.y + ROW_HEIGHT * row.shown);
+    let content = full.shrink2(egui::vec2(16.0, 14.0));
+    let mut ui_row = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::left_to_right(Align::Center)));
+    if row.shown < 1.0 {
+        ui_row.shrink_clip_rect(rect);
+        ui_row.multiply_opacity(row.shown);
+    }
+    ui.advance_cursor_after_rect(rect);
+
+    let ui = &mut ui_row;
+    let over =
+        motion::hover(ui.ctx(), Id::new(("row_hover", row.index)), row.matches && ui.rect_contains_pointer(rect));
+    if over > 0.0 {
+        let (top, bottom) = (if first { 11.0 } else { 0.0 }, if last { 11.0 } else { 0.0 });
+        let rounding = Rounding { nw: top, ne: top, sw: bottom, se: bottom };
+        ui.painter().rect_filled(rect, rounding, theme::SURFACE_HI.gamma_multiply(over));
+    }
+    if !last {
+        ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, theme::BORDER));
+    }
+
+    let mut click = None;
+    ui.spacing_mut().item_spacing.x = 14.0;
+    avatar(ui, &row.title);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        // Langer Text endet vor den Knöpfen, statt sie hinauszuschieben.
+        ui.set_max_width(ui.available_width() - ROW_BUTTONS_WIDTH);
+        ui.add(egui::Label::new(theme::medium(row.title.as_str(), 15.0)).truncate());
+        ui.add(egui::Label::new(theme::muted(row.username.as_str(), 13.0)).truncate());
+    });
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if icon_button(ui, Icon::Open, "Details", 32.0, false) {
+            click = Some(RowClick::Details);
+        }
+        if star_button(ui, row.index, row.favorite) {
+            click = Some(RowClick::Star);
+        }
+    });
+    // Eine Zeile, die gerade zuklappt, nimmt keine Klicks mehr an.
+    click.filter(|_| row.matches)
 }

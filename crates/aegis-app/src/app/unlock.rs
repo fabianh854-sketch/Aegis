@@ -6,7 +6,7 @@ use std::{
 };
 
 use aegis_core::{AegisError, Backup, Opened, Session};
-use aegis_ui::theme;
+use aegis_ui::{motion, theme};
 use eframe::egui::{self, Align, Align2, FontId, Layout, Rect, RichText, Rounding, Sense, Stroke, UiBuilder};
 use zeroize::Zeroize;
 
@@ -82,7 +82,10 @@ impl AegisApp {
 
         let label = if first_start { "Master-Passwort (mind. 12 Zeichen)" } else { "Master-Passwort" };
         ui.label(theme::muted(label, 13.0));
-        let first = ui.add_enabled(enabled, password_input(&mut self.password, UNLOCK_PASSWORD_ID));
+        let shake = self.error_shake(ui.ctx());
+        let first = motion::shifted(&mut ui, 1.0, shake, |ui| {
+            ui.add_enabled(enabled, password_input(&mut self.password, UNLOCK_PASSWORD_ID))
+        });
         let mut enter = first.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
         if first_start {
@@ -131,8 +134,7 @@ impl AegisApp {
             ui.label(RichText::new(problem).size(13.0).color(theme::DANGER));
         } else if !self.status.is_empty() {
             ui.add_space(4.0);
-            let color = if self.status_error { theme::DANGER } else { theme::MUTED };
-            ui.label(RichText::new(&self.status).size(13.0).color(color));
+            self.lock_message(&mut ui, &self.status, self.status_error);
         } else if let Some(text) = self.earlier_failures().filter(|_| !busy && !first_start) {
             ui.add_space(4.0);
             ui.label(RichText::new(text).size(13.0).color(theme::DANGER));

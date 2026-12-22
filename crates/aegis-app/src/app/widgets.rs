@@ -1,7 +1,7 @@
 //! Kleine Bausteine der Oberfläche: Symbole, Knöpfe, Schalter und Regler.
 
-use aegis_ui::theme;
-use eframe::egui::{self, Align, Align2, FontId, Layout, Pos2, Rect, RichText, Rounding, Sense, Stroke};
+use aegis_ui::{motion, theme};
+use eframe::egui::{self, Align, Align2, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke};
 
 use crate::generator;
 
@@ -14,49 +14,43 @@ pub(super) const BUTTON_ROW_HEIGHT: f32 = 34.0 + 32.0;
 pub(super) enum Icon {
     Search,
     List,
+    Star,
     Key,
     Gear,
-    Door,
+    Exit,
     Plus,
     Open,
     Back,
     Close,
-    Eye,
-    EyeOff,
 }
 
-/// Eintrag der Seitenleiste: 36 px hoch, Symbol links, Text 14 px. Eingeklappt nur das Symbol.
-pub(super) fn nav_button(ui: &mut egui::Ui, selected: bool, icon: Icon, label: &str, open: bool) -> bool {
-    let width = if open { ui.available_width() } else { 36.0 };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 36.0), Sense::click());
+/// Eintrag der Seitenleiste: Symbol links, Text 14 px. `open` geht von 0 (nur das Symbol) bis 1.
+/// Die Fläche hinter dem ausgewählten Eintrag zeichnet die Seitenleiste, weil sie dorthin gleitet.
+pub(super) fn nav_button(ui: &mut egui::Ui, rect: Rect, selected: bool, icon: Icon, label: &str, open: f32) -> bool {
+    let response = ui.interact(rect, egui::Id::new(("nav", label)), Sense::click());
+    let over = motion::hover(ui.ctx(), response.id, response.hovered() && !selected);
+    let chosen = motion::hover(ui.ctx(), response.id.with("selected"), selected);
     // Sperren ist im Entwurf rot markiert.
     let color = match icon {
-        Icon::Door => theme::DANGER,
-        _ if selected => theme::TEXT,
-        _ => theme::MUTED,
+        Icon::Exit => theme::DANGER,
+        _ => motion::mix(theme::MUTED, theme::TEXT, chosen),
     };
     let painter = ui.painter();
-    if selected {
-        painter.rect_filled(rect, 8.0, theme::SURFACE_HI);
-    } else if response.hovered() {
-        painter.rect_filled(rect, 8.0, theme::SURFACE);
-    }
-
-    let center = if open { egui::pos2(rect.left() + 18.0, rect.center().y) } else { rect.center() };
-    draw_icon(painter, icon, center, color);
-    if open {
-        painter.text(
+    painter.rect_filled(rect, 8.0, theme::SURFACE.gamma_multiply(over));
+    draw_icon(painter, icon, egui::pos2(rect.left() + 18.0, rect.center().y), color);
+    if open > 0.0 {
+        painter.with_clip_rect(rect.intersect(painter.clip_rect())).text(
             egui::pos2(rect.left() + 36.0, rect.center().y),
             Align2::LEFT_CENTER,
             label,
             FontId::proportional(14.0),
-            color,
+            color.gamma_multiply(open),
         );
     }
     response.on_hover_text(label).clicked()
 }
 
-/// Symbole als feine Linienzeichnungen, ca. 12 × 12 px, ohne gefüllte Flächen.
+/// Symbole als feine Linienzeichnungen, ca. 12 × 12 px.
 pub(super) fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egui::Color32) {
     let stroke = Stroke::new(ICON_STROKE, color);
     let p = |dx: f32, dy: f32| egui::pos2(c.x + dx, c.y + dy);
@@ -72,6 +66,7 @@ pub(super) fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egu
                 painter.line_segment([p(-2.75, dy), p(6.0, dy)], stroke);
             }
         }
+        Icon::Star => draw_star(painter, c, color, 0.0, 1.0),
         Icon::Key => {
             // Ring, Schaft und zwei Zähne.
             painter.circle_stroke(p(-3.25, 0.0), 2.75, stroke);
@@ -98,12 +93,12 @@ pub(super) fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egu
             painter.add(egui::Shape::closed_line(outline, stroke));
             painter.circle_stroke(c, 1.9, stroke);
         }
-        Icon::Door => {
-            // Tür mit Knauf auf einer Bodenlinie, die links und rechts übersteht.
-            let door = Rect::from_min_max(p(-3.75, -6.0), p(3.75, 5.5));
-            painter.rect_stroke(door, Rounding { nw: 1.5, ne: 1.5, sw: 0.0, se: 0.0 }, stroke);
-            painter.line_segment([p(-6.0, 5.5), p(6.0, 5.5)], stroke);
-            painter.circle_filled(p(1.6, 0.0), 0.95, color);
+        Icon::Exit => {
+            // Offener Türrahmen, aus dem ein Pfeil nach rechts zeigt. Auf halben Pixeln, damit er scharf ist.
+            let frame = [p(0.5, -5.5), p(-3.5, -5.5), p(-4.5, -4.5), p(-4.5, 4.5), p(-3.5, 5.5), p(0.5, 5.5)];
+            painter.add(egui::Shape::line(frame.to_vec(), stroke));
+            painter.line_segment([p(-1.5, 0.5), p(5.5, 0.5)], stroke);
+            painter.add(egui::Shape::line(vec![p(3.0, -2.0), p(5.5, 0.5), p(3.0, 3.0)], stroke));
         }
         Icon::Plus => {
             painter.line_segment([p(-5.5, 0.0), p(5.5, 0.0)], stroke);
@@ -120,22 +115,51 @@ pub(super) fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egu
             painter.line_segment([p(-3.5, -3.5), p(3.5, 3.5)], stroke);
             painter.line_segment([p(-3.5, 3.5), p(3.5, -3.5)], stroke);
         }
-        Icon::Eye | Icon::EyeOff => {
-            // Mandelform aus zwei Bögen, innen die Iris oder statt ihr ein schräger Strich.
-            const HALF: f32 = 6.5;
-            let lid = |side: f32| {
-                (-8..=8).map(move |k| {
-                    let x = k as f32 / 8.0;
-                    p(x * HALF * side, side * 4.25 * (1.0 - x * x))
-                })
-            };
-            painter.add(egui::Shape::closed_line(lid(-1.0).chain(lid(1.0)).collect(), stroke));
-            if matches!(icon, Icon::EyeOff) {
-                painter.line_segment([p(-5.0, 5.0), p(5.0, -5.0)], stroke);
-            } else {
-                painter.circle_stroke(c, 1.9, stroke);
-            }
+    }
+}
+
+/// Stern mit fünf Zacken. `filled` geht von 0 (nur der Umriss) bis 1.
+fn draw_star(painter: &egui::Painter, c: Pos2, color: egui::Color32, filled: f32, scale: f32) {
+    let p = |dx: f32, dy: f32| egui::pos2(c.x + dx * scale, c.y + dy * scale);
+    // Außen und innen abwechselnd, die erste Spitze zeigt nach oben.
+    let points: Vec<Pos2> = (0..10)
+        .map(|k| {
+            let r = if k % 2 == 0 { 6.5 } else { 2.9 };
+            let a = k as f32 * std::f32::consts::PI / 5.0;
+            p(r * a.sin(), 0.5 - r * a.cos())
+        })
+        .collect();
+    if filled > 0.0 {
+        // egui füllt nur konvexe Formen, deshalb Dreiecke von der Mitte aus.
+        let fill = color.gamma_multiply(filled);
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(p(0.0, 0.5), fill);
+        for (k, &point) in (1u32..).zip(&points) {
+            mesh.colored_vertex(point, fill);
+            mesh.add_triangle(0, k, k % 10 + 1);
         }
+        painter.add(mesh);
+    }
+    painter.add(egui::Shape::closed_line(points, Stroke::new(ICON_STROKE, color)));
+}
+
+/// Auge: Mandelform aus zwei Bögen, innen die Iris. `struck` geht von 0 (offen) bis 1 (durchgestrichen).
+fn draw_eye(painter: &egui::Painter, c: Pos2, color: egui::Color32, struck: f32) {
+    const HALF: f32 = 6.5;
+    let stroke = Stroke::new(ICON_STROKE, color);
+    let p = |dx: f32, dy: f32| egui::pos2(c.x + dx, c.y + dy);
+    let lid = |side: f32| {
+        (-8..=8).map(move |k| {
+            let x = k as f32 / 8.0;
+            p(x * HALF * side, side * 4.25 * (1.0 - x * x))
+        })
+    };
+    painter.add(egui::Shape::closed_line(lid(-1.0).chain(lid(1.0)).collect(), stroke));
+    if struck < 1.0 {
+        painter.circle_stroke(c, 1.9 * (1.0 - struck), stroke);
+    }
+    if struck > 0.0 {
+        painter.line_segment([p(-5.0, 5.0), p(-5.0 + 10.0 * struck, 5.0 - 10.0 * struck)], stroke);
     }
 }
 
@@ -153,6 +177,21 @@ pub(super) fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str, size: f32,
     response.on_hover_text(label).clicked()
 }
 
+/// Stern zum An- und Abwählen als Favorit, so groß wie der Knopf „Details“ daneben. Ohne Rahmen,
+/// damit eine lange Liste ruhig bleibt; beim Überfahren bekommt er eine grüne Fläche. Beim Umschalten
+/// füllt er sich und wird kurz größer. `index` ist die Nummer des Eintrags im Tresor.
+pub(super) fn star_button(ui: &mut egui::Ui, index: usize, favorite: bool) -> bool {
+    let label = if favorite { "Aus Favoriten entfernen" } else { "Zu Favoriten hinzufügen" };
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(32.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, favorite, label));
+    let over = highlight(ui, rect, &response, theme::ACCENT);
+    let filled = motion::switch(ui.ctx(), egui::Id::new(("star", index)), favorite);
+    let scale = 1.0 + 0.3 * (filled * std::f32::consts::PI).sin();
+    let color = motion::mix(theme::MUTED, theme::ACCENT, filled.max(over));
+    draw_star(ui.painter(), rect.center(), color, filled, scale);
+    response.on_hover_text(label).clicked()
+}
+
 /// Textknopf ohne Rahmen, siehe [`bare_button`].
 pub(super) fn text_button(ui: &mut egui::Ui, label: &str, color: egui::Color32, size: f32) -> egui::Response {
     let text = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(size), color);
@@ -161,11 +200,13 @@ pub(super) fn text_button(ui: &mut egui::Ui, label: &str, color: egui::Color32, 
     response
 }
 
-/// Symbol ohne Rahmen, z. B. in einem Eingabefeld, siehe [`bare_button`].
-pub(super) fn bare_icon_button(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
+/// Auge ohne Rahmen im Passwortfeld, siehe [`bare_button`]. `shown`: Das Passwort ist gerade zu sehen.
+pub(super) fn eye_button(ui: &mut egui::Ui, shown: bool) -> bool {
+    let label = if shown { "Verbergen" } else { "Anzeigen" };
     let (rect, response) = bare_button(ui, egui::Vec2::splat(18.0), label, theme::TEXT);
-    draw_icon(ui.painter(), icon, rect.center(), theme::TEXT);
-    response.on_hover_text(label)
+    let struck = motion::switch(ui.ctx(), response.id.with("struck"), shown);
+    draw_eye(ui.painter(), rect.center(), theme::TEXT, struck);
+    response.on_hover_text(label).clicked()
 }
 
 /// Platz für einen Knopf ohne Rahmen. Beim Überfahren bekommt er eine Fläche in seiner Farbe, die
@@ -176,11 +217,18 @@ fn bare_button(ui: &mut egui::Ui, size: egui::Vec2, label: &str, color: egui::Co
     let area = rect.expand2(egui::vec2(10.0, 5.0));
     let response = ui.interact(area, space.id.with("button"), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    if response.hovered() || response.has_focus() {
-        let strength = if response.is_pointer_button_down_on() { 0.35 } else { 0.22 };
-        ui.painter().rect_filled(area, 8.0, color.gamma_multiply(strength));
-    }
+    highlight(ui, area, &response, color);
     (rect, response)
+}
+
+/// Fläche hinter einem Knopf ohne Rahmen, solange die Maus darauf ist. Sagt, wie stark sie zu sehen ist.
+fn highlight(ui: &egui::Ui, area: Rect, response: &egui::Response, color: egui::Color32) -> f32 {
+    let over = motion::hover_of(ui, response);
+    let down = motion::hover(ui.ctx(), response.id.with("down"), response.is_pointer_button_down_on());
+    if over > 0.0 {
+        ui.painter().rect_filled(area, 8.0, color.gamma_multiply((0.22 + 0.13 * down) * over));
+    }
+    over
 }
 
 pub(super) fn avatar(ui: &mut egui::Ui, title: &str) {
@@ -197,19 +245,21 @@ pub(super) fn strength_bars(ui: &mut egui::Ui, pw: &str, bar_width: f32) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for i in 0..4 {
-            let color = if i < level { theme::ACCENT } else { theme::BORDER };
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(bar_width, 4.0), Sense::hover());
-            ui.painter().rect_filled(rect, 2.0, color);
+            let (rect, bar) = ui.allocate_exact_size(egui::vec2(bar_width, 4.0), Sense::hover());
+            ui.painter().rect_filled(rect, 2.0, theme::BORDER);
+            // Füllt sich von links und leert sich dorthin.
+            let filled = motion::switch(ui.ctx(), bar.id.with("filled"), i < level);
+            if filled > 0.0 {
+                let part = rect.with_max_x(rect.left() + bar_width * filled);
+                ui.painter().rect_filled(part, 2.0, theme::ACCENT);
+            }
         }
     });
 }
 
 /// Großer Akzent-Button der Sperrbildschirme, 320 × 44; dreht beim Rechnen einen Kreis.
 pub(super) fn unlock_button(ui: &mut egui::Ui, label: &str, busy: bool) -> egui::Response {
-    let button = egui::Button::new(theme::medium(label, 15.0).color(theme::ACCENT_TEXT))
-        .fill(theme::ACCENT)
-        .stroke(Stroke::NONE)
-        .min_size(egui::vec2(320.0, 44.0));
+    let button = theme::Button::filled(label, 15.0, theme::ACCENT).min_size(egui::vec2(320.0, 44.0));
     // Text mittig: egui richtet Button-Text nach dem Layout aus.
     let response = ui.vertical_centered_justified(|ui| ui.add_enabled(!busy, button)).inner;
     if busy {
@@ -230,14 +280,14 @@ pub(super) fn toggle(ui: &mut egui::Ui, value: &mut bool) -> egui::Response {
         *value = !*value;
         response.mark_changed();
     }
+    let on = motion::switch(ui.ctx(), response.id.with("on"), *value);
+    let over = motion::hover_of(ui, &response);
     let painter = ui.painter();
-    let (fill, knob, knob_x) = if *value {
-        (theme::ACCENT, theme::ACCENT_TEXT, rect.right() - 10.0)
-    } else {
-        (theme::BORDER, theme::MUTED, rect.left() + 10.0)
-    };
-    painter.rect_filled(rect, 10.0, fill);
-    painter.circle_filled(egui::pos2(knob_x, rect.center().y), 8.0, knob);
+    let off_fill = motion::mix(theme::BORDER, theme::MUTED, 0.25 * over);
+    let on_fill = motion::mix(theme::ACCENT, egui::Color32::WHITE, 0.22 * over);
+    painter.rect_filled(rect, 10.0, motion::mix(off_fill, on_fill, on));
+    let knob = egui::pos2(egui::lerp(rect.left() + 10.0..=rect.right() - 10.0, on), rect.center().y);
+    painter.circle_filled(knob, 8.0, motion::mix(theme::MUTED, theme::ACCENT_TEXT, on));
     response
 }
 
@@ -274,7 +324,7 @@ pub(super) fn toggle_row(ui: &mut egui::Ui, label: &str, hint: Option<&str>, val
 }
 
 /// Button in einer Einstellungszeile, 34 px hoch wie im Entwurf.
-pub(super) fn row_button(text: &str) -> egui::Button<'static> {
+pub(super) fn row_button(text: &str) -> theme::Button {
     theme::secondary_button(text).min_size(egui::vec2(0.0, 34.0))
 }
 
@@ -304,7 +354,8 @@ pub(super) fn length_slider(ui: &mut egui::Ui, value: &mut usize, min: usize, ma
         }
     }
 
-    let t = (*value - min) as f32 / (max - min) as f32;
+    // Der Griff gleitet zum neuen Wert, statt von Stufe zu Stufe zu springen.
+    let t = motion::glide(ui.ctx(), response.id.with("value"), (*value - min) as f32 / (max - min) as f32);
     let x = track.left() + t * track.width();
     let painter = ui.painter();
     painter.rect_filled(track, 2.0, theme::BORDER);

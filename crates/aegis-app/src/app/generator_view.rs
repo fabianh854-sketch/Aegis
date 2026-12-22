@@ -1,6 +1,6 @@
 //! Ansicht „Passwortgenerator“.
 
-use aegis_ui::theme;
+use aegis_ui::{motion, theme};
 use eframe::egui::{self, Align, Layout, Margin, RichText};
 use zeroize::Zeroizing;
 
@@ -31,7 +31,9 @@ impl AegisApp {
                 self.gen_password.to_string()
             };
             // Nicht markierbar, sonst kopiert Strg+C an der geschützten Zwischenablage vorbei.
-            let text = RichText::new(shown).size(20.0).family(theme::mono_medium());
+            let opacity = motion::appear(ui.ctx(), egui::Id::new("generated"), self.gen_count);
+            let color = theme::TEXT.gamma_multiply(opacity);
+            let text = RichText::new(shown).size(20.0).family(theme::mono_medium()).color(color);
             ui.add(egui::Label::new(text).selectable(false));
             ui.horizontal(|ui| {
                 // Balken auf Höhe der 36 px hohen Buttons.
@@ -46,6 +48,7 @@ impl AegisApp {
                     }
                     if ui.add(theme::secondary_button("Neu erzeugen")).clicked() {
                         regenerate = true;
+                        self.gen_count = self.gen_count.wrapping_add(1);
                     }
                 });
             });

@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use aegis_ui::theme;
+use aegis_ui::{theme, window_buttons};
 use aegis_update::APP_EXE;
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Layout, Margin, Rect, RichText, Rounding, Sense, Stroke, UiBuilder,
@@ -651,10 +651,7 @@ impl Wizard {
                 } else {
                     ("Deinstallieren", theme::ACCENT)
                 };
-                let button = egui::Button::new(theme::medium(label, 14.0).color(theme::ACCENT_TEXT))
-                    .fill(fill)
-                    .stroke(Stroke::NONE)
-                    .min_size(size);
+                let button = theme::Button::filled(label, 14.0, fill).min_size(size);
                 if ui.add_enabled(self.places.is_ok(), button).clicked() {
                     self.start_uninstall(&ctx);
                 }
@@ -695,10 +692,7 @@ fn title_bar(ui: &mut egui::Ui, rect: Rect, mark: egui::TextureId, version: &str
     if drag.drag_started_by(egui::PointerButton::Primary) {
         ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
     }
-    let close_rect = Rect::from_min_size(egui::pos2(rect.right() - 46.0, rect.top()), egui::vec2(46.0, rect.height()));
-    let min_rect = close_rect.translate(egui::vec2(-46.0, 0.0));
-    let close = ui.interact(close_rect, egui::Id::new("close"), Sense::click());
-    let minimize = ui.interact(min_rect, egui::Id::new("minimize"), Sense::click());
+    window_buttons::show(ui, rect, closable);
 
     let painter = ui.painter();
     let logo = Rect::from_min_size(egui::pos2(rect.left() + 13.0, rect.center().y - 8.0), egui::vec2(16.0, 16.0));
@@ -717,25 +711,6 @@ fn title_bar(ui: &mut egui::Ui, rect: Rect, mark: egui::TextureId, version: &str
         FontId::monospace(11.0),
         theme::MUTED.gamma_multiply(0.6),
     );
-    if minimize.hovered() {
-        painter.rect_filled(min_rect, 0.0, theme::SURFACE_HI);
-    }
-    if close.hovered() && closable {
-        painter.rect_filled(close_rect, Rounding { ne: 12.0, ..Rounding::ZERO }, theme::DANGER.gamma_multiply(0.35));
-    }
-    let line = Stroke::new(1.0_f32, if closable { theme::TEXT } else { theme::BORDER });
-    let c = min_rect.center();
-    painter.line_segment([c - egui::vec2(5.0, 0.0), c + egui::vec2(5.0, 0.0)], Stroke::new(1.0_f32, theme::TEXT));
-    let c = close_rect.center();
-    painter.line_segment([c + egui::vec2(-6.0, -6.0), c + egui::vec2(6.0, 6.0)], line);
-    painter.line_segment([c + egui::vec2(-6.0, 6.0), c + egui::vec2(6.0, -6.0)], line);
-
-    if minimize.clicked() {
-        ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
-    }
-    if close.clicked() && closable {
-        ui.ctx().send_viewport_cmd(ViewportCommand::Close);
-    }
 }
 
 fn check_mark(painter: &egui::Painter, c: egui::Pos2, size: f32, color: Color32) {
