@@ -619,6 +619,186 @@ fn generated_password_cannot_be_selected_and_copied() {
     assert_eq!(*app.gen_password, secret, "kein Klick hat ein neues Passwort erzeugt");
 }
 
+/// Rechteck jedes gezeichneten Textes, der `text` enthält, auf das Sichtbare beschnitten.
+fn visible_text(shapes: &[egui::epaint::ClippedShape], text: &str) -> Vec<(Rect, Rect)> {
+    let mut found = Vec::new();
+    for clipped in shapes {
+        if let egui::Shape::Text(shape) = &clipped.shape {
+            if shape.galley.text().contains(text) {
+                let full = shape.visual_bounding_rect();
+                found.push((full, full.intersect(clipped.clip_rect)));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn generator_shows_every_option_without_cutting_it_off() {
+    let (mut app, ctx) = ready_to_draw("generator-layout");
+    app.nav = Nav::Generator;
+    app.gen_opts.length = 32;
+    app.regenerate();
+    for sidebar_open in [false, true] {
+        app.sidebar_open = sidebar_open;
+        let window = Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0));
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            let input = egui::RawInput { screen_rect: Some(window), ..Default::default() };
+            shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
+        }
+        // Von oben nach unten: Passwort, Knöpfe, Länge, dann die übrigen Einstellungen.
+        let password = app.gen_password.to_string();
+        let order = [&password, "Kopieren", "Länge", "Großbuchstaben", "Symbole", "Mehrdeutige Zeichen ausschließen"];
+        let mut above = 0.0;
+        for text in order {
+            let found = visible_text(&shapes, text);
+            let [(full, visible)] = found[..] else { panic!("„{text}“ {} mal gezeichnet", found.len()) };
+            assert_eq!(full, visible, "„{text}“ ist abgeschnitten (Seitenleiste offen: {sidebar_open})");
+            assert!(window.shrink(16.0).contains_rect(full), "„{text}“ ragt aus dem Fenster: {full:?}");
+            assert!(full.top() >= above, "„{text}“ steht nicht unter dem vorigen Element");
+            above = full.bottom();
+        }
+    }
+}
+
+/// Klickt wie mit der Maus: hinfahren, drücken, loslassen.
+fn click(app: &mut AegisApp, ctx: &egui::Context, pos: Pos2) {
+    let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+    frame(app, ctx, Instant::now(), vec![egui::Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        frame(app, ctx, Instant::now(), vec![egui::Event::PointerButton { pos, button, pressed, modifiers }]);
+    }
+    frame(app, ctx, Instant::now(), vec![]);
+}
+
+fn press(app: &mut AegisApp, ctx: &egui::Context, key: egui::Key) {
+    let modifiers = egui::Modifiers::NONE;
+    let event = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    frame(app, ctx, Instant::now(), vec![event]);
+    frame(app, ctx, Instant::now(), vec![]);
+}
+
+const NEW_ENTRY_BUTTON: Pos2 = egui::pos2(830.0, 86.0);
+const SEARCH_BUTTON: Pos2 = egui::pos2(784.0, 86.0);
+const BACK_BUTTON: Pos2 = egui::pos2(50.0, 86.0);
+const EMPTY_SPOT: Pos2 = egui::pos2(400.0, 500.0);
+
+#[test]
+fn search_opens_on_click_and_closes_when_it_is_not_needed() {
+    let (mut app, ctx) = ready_to_draw("search-toggle");
+    save_entry(&mut app, "Bank");
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    assert!(!app.search_open, "am Anfang ist nur die Lupe da");
+
+    // Aufgeklappt kann man sofort tippen.
+    click(&mut app, &ctx, SEARCH_BUTTON);
+    type_text(&mut app, &ctx, "ban");
+    assert_eq!(app.search, "ban");
+    // Mit Suchtext bleibt das Feld offen, sonst wäre der Filter unsichtbar.
+    click(&mut app, &ctx, EMPTY_SPOT);
+    assert!(app.search_open);
+    // Das Kreuz am rechten Rand des Feldes leert die Suche.
+    click(&mut app, &ctx, egui::pos2(786.0, 86.0));
+    assert!(!app.search_open && app.search.is_empty());
+
+    // Esc schließt, ein Klick daneben bei leerem Feld auch.
+    click(&mut app, &ctx, SEARCH_BUTTON);
+    type_text(&mut app, &ctx, "x");
+    press(&mut app, &ctx, egui::Key::Escape);
+    assert!(!app.search_open && app.search.is_empty());
+    click(&mut app, &ctx, SEARCH_BUTTON);
+    assert!(app.search_open);
+    click(&mut app, &ctx, EMPTY_SPOT);
+    assert!(!app.search_open);
+
+    click(&mut app, &ctx, SEARCH_BUTTON);
+    app.lock(&ctx);
+    assert!(!app.search_open, "nach dem Sperren wieder zu");
+}
+
+#[test]
+fn icon_buttons_have_a_name_for_screen_readers() {
+    let (mut app, ctx) = ready_to_draw("icon-names");
+    ctx.enable_accesskit();
+    save_entry(&mut app, "Bank");
+    let names = |app: &mut AegisApp| -> Vec<String> {
+        let update = frame(app, &ctx, Instant::now(), vec![]).accesskit_update.unwrap();
+        update.nodes.iter().filter_map(|(_, node)| node.name().map(str::to_owned)).collect()
+    };
+    let list = names(&mut app);
+    for name in ["Suchen", "Neuer Eintrag", "Details"] {
+        assert!(list.iter().any(|n| n == name), "{name} fehlt in {list:?}");
+    }
+    app.open_editor(Some(0));
+    let editor = names(&mut app);
+    for name in ["Zurück", "Anzeigen"] {
+        assert!(editor.iter().any(|n| n == name), "{name} fehlt in {editor:?}");
+    }
+}
+
+#[test]
+fn text_buttons_light_up_under_the_mouse() {
+    let (mut app, ctx) = ready_to_draw("text-hover");
+    save_entry(&mut app, "Bank");
+    app.open_editor(Some(0));
+    // Anzahl der Flächen in dieser Farbe und Ort der Beschriftung.
+    let areas = |app: &mut AegisApp, text: &str, color: egui::Color32, events: Vec<egui::Event>| {
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+        let input = egui::RawInput { screen_rect, events, ..Default::default() };
+        let shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
+        let fill = color.gamma_multiply(0.22);
+        let count = shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == fill)).count();
+        (count, visible_text(&shapes, text)[0].0)
+    };
+    let mut edge = Pos2::ZERO;
+    for (text, color) in [("Kopieren", theme::ACCENT), ("Löschen", theme::DANGER)] {
+        areas(&mut app, text, color, vec![]);
+        let (count, label) = areas(&mut app, text, color, vec![]);
+        assert_eq!(count, 0, "{text}: ohne Maus nur Text");
+        // Auch der Rand der Fläche neben dem Text zählt schon.
+        edge = label.right_center() + egui::vec2(6.0, 0.0);
+        areas(&mut app, text, color, vec![egui::Event::PointerMoved(edge)]);
+        assert_eq!(areas(&mut app, text, color, vec![]).0, 1, "{text}");
+    }
+
+    click(&mut app, &ctx, edge);
+    assert!(app.editor.is_some(), "der erste Klick auf „Löschen“ fragt nur nach");
+    click(&mut app, &ctx, edge);
+    assert!(app.editor.is_none() && titles(&app).is_empty(), "der zweite löscht");
+}
+
+#[test]
+fn eye_shows_and_hides_the_password() {
+    let (mut app, ctx) = ready_to_draw("eye");
+    app.open_editor(None);
+    app.editor.as_mut().unwrap().entry.password = "Sehr-Geheim-7".into();
+    // Rechts im Passwortfeld.
+    let eye = egui::pos2(825.0, 268.0);
+    for shown in [true, false] {
+        click(&mut app, &ctx, eye);
+        assert_eq!(app.editor.as_ref().unwrap().reveal, shown);
+    }
+}
+
+#[test]
+fn back_arrow_never_discards_changes() {
+    let (mut app, ctx) = ready_to_draw("back-arrow");
+    click(&mut app, &ctx, NEW_ENTRY_BUTTON);
+    assert!(app.editor.is_some());
+    click(&mut app, &ctx, BACK_BUTTON);
+    assert!(app.editor.is_none(), "ohne Änderungen geht es sofort zurück");
+
+    click(&mut app, &ctx, NEW_ENTRY_BUTTON);
+    app.editor.as_mut().unwrap().entry.password = "Neu-1".into();
+    click(&mut app, &ctx, BACK_BUTTON);
+    click(&mut app, &ctx, BACK_BUTTON);
+    assert_eq!(app.editor.as_ref().expect("Eintrag bleibt offen").entry.password, "Neu-1");
+    // Links neben „Speichern“ steht jetzt der Knopf zum Verwerfen.
+    click(&mut app, &ctx, egui::pos2(660.0, 86.0));
+    assert!(app.editor.is_none());
+}
+
 #[test]
 fn sidebar_starts_collapsed() {
     assert!(!AegisApp::default().sidebar_open);

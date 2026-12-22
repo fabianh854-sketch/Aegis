@@ -202,6 +202,8 @@ pub fn scroll_area<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui
         .auto_shrink([false, true])
         .show(&mut outer, |ui| {
             ui.set_style(content_style);
+            // Passt alles ohne Scrollen, bleibt die Spur leer, statt dass der Inhalt breiter wird.
+            ui.set_max_width(rect.width());
             add_contents(ui)
         })
         .inner;

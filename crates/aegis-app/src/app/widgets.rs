@@ -17,6 +17,12 @@ pub(super) enum Icon {
     Key,
     Gear,
     Door,
+    Plus,
+    Open,
+    Back,
+    Close,
+    Eye,
+    EyeOff,
 }
 
 /// Eintrag der Seitenleiste: 36 px hoch, Symbol links, Text 14 px. Eingeklappt nur das Symbol.
@@ -50,8 +56,8 @@ pub(super) fn nav_button(ui: &mut egui::Ui, selected: bool, icon: Icon, label: &
     response.on_hover_text(label).clicked()
 }
 
-/// Navigationssymbole als feine Linienzeichnungen, ca. 12 × 12 px, ohne gefüllte Flächen.
-fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egui::Color32) {
+/// Symbole als feine Linienzeichnungen, ca. 12 × 12 px, ohne gefüllte Flächen.
+pub(super) fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egui::Color32) {
     let stroke = Stroke::new(ICON_STROKE, color);
     let p = |dx: f32, dy: f32| egui::pos2(c.x + dx, c.y + dy);
     match icon {
@@ -99,7 +105,82 @@ fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egui::Color32)
             painter.line_segment([p(-6.0, 5.5), p(6.0, 5.5)], stroke);
             painter.circle_filled(p(1.6, 0.0), 0.95, color);
         }
+        Icon::Plus => {
+            painter.line_segment([p(-5.5, 0.0), p(5.5, 0.0)], stroke);
+            painter.line_segment([p(0.0, -5.5), p(0.0, 5.5)], stroke);
+        }
+        Icon::Open => {
+            painter.add(egui::Shape::line(vec![p(-2.0, -4.5), p(2.5, 0.0), p(-2.0, 4.5)], stroke));
+        }
+        Icon::Back => {
+            painter.line_segment([p(-6.0, 0.0), p(6.0, 0.0)], stroke);
+            painter.add(egui::Shape::line(vec![p(-1.5, -4.5), p(-6.0, 0.0), p(-1.5, 4.5)], stroke));
+        }
+        Icon::Close => {
+            painter.line_segment([p(-3.5, -3.5), p(3.5, 3.5)], stroke);
+            painter.line_segment([p(-3.5, 3.5), p(3.5, -3.5)], stroke);
+        }
+        Icon::Eye | Icon::EyeOff => {
+            // Mandelform aus zwei Bögen, innen die Iris oder statt ihr ein schräger Strich.
+            const HALF: f32 = 6.5;
+            let lid = |side: f32| {
+                (-8..=8).map(move |k| {
+                    let x = k as f32 / 8.0;
+                    p(x * HALF * side, side * 4.25 * (1.0 - x * x))
+                })
+            };
+            painter.add(egui::Shape::closed_line(lid(-1.0).chain(lid(1.0)).collect(), stroke));
+            if matches!(icon, Icon::EyeOff) {
+                painter.line_segment([p(-5.0, 5.0), p(5.0, -5.0)], stroke);
+            } else {
+                painter.circle_stroke(c, 1.9, stroke);
+            }
+        }
     }
+}
+
+/// Quadratischer Knopf nur mit Symbol. `label` erscheint beim Überfahren und ist der Name für
+/// Vorleseprogramme.
+pub(super) fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str, size: f32, accent: bool) -> bool {
+    let (button, color) = if accent {
+        (theme::accent_button(""), theme::ACCENT_TEXT)
+    } else {
+        (theme::secondary_button(""), theme::TEXT)
+    };
+    let response = ui.add_sized(egui::Vec2::splat(size), button.min_size(egui::Vec2::ZERO));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    draw_icon(ui.painter(), icon, response.rect.center(), color);
+    response.on_hover_text(label).clicked()
+}
+
+/// Textknopf ohne Rahmen, siehe [`bare_button`].
+pub(super) fn text_button(ui: &mut egui::Ui, label: &str, color: egui::Color32, size: f32) -> egui::Response {
+    let text = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(size), color);
+    let (rect, response) = bare_button(ui, text.size(), label, color);
+    ui.painter().galley(rect.min, text, color);
+    response
+}
+
+/// Symbol ohne Rahmen, z. B. in einem Eingabefeld, siehe [`bare_button`].
+pub(super) fn bare_icon_button(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
+    let (rect, response) = bare_button(ui, egui::Vec2::splat(18.0), label, theme::TEXT);
+    draw_icon(ui.painter(), icon, rect.center(), theme::TEXT);
+    response.on_hover_text(label)
+}
+
+/// Platz für einen Knopf ohne Rahmen. Beim Überfahren bekommt er eine Fläche in seiner Farbe, die
+/// über den Inhalt hinausragt; der Inhalt selbst bleibt dadurch bündig mit den Feldern daneben.
+fn bare_button(ui: &mut egui::Ui, size: egui::Vec2, label: &str, color: egui::Color32) -> (Rect, egui::Response) {
+    let (rect, space) = ui.allocate_exact_size(size, Sense::hover());
+    // Die ganze Fläche ist anklickbar, nicht nur der Inhalt.
+    let area = rect.expand2(egui::vec2(10.0, 5.0));
+    let response = ui.interact(area, space.id.with("button"), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    if response.hovered() || response.has_focus() {
+        let strength = if response.is_pointer_button_down_on() { 0.35 } else { 0.22 };
+        ui.painter().rect_filled(area, 8.0, color.gamma_multiply(strength));
+    }
+    (rect, response)
 }
 
 pub(super) fn avatar(ui: &mut egui::Ui, title: &str) {
@@ -197,15 +278,19 @@ pub(super) fn row_button(text: &str) -> egui::Button<'static> {
     theme::secondary_button(text).min_size(egui::vec2(0.0, 34.0))
 }
 
-/// Längen-Regler wie im Entwurf: „Länge“ darüber, grüne Spur, Zahl als Griff, 12 und 32 an den Enden.
+/// Längen-Regler in einer Zeile: „Länge“, grüne Spur, Zahl als Griff, 12 und 32 an den Enden.
 pub(super) fn length_slider(ui: &mut egui::Ui, value: &mut usize, min: usize, max: usize) -> bool {
-    ui.horizontal(|ui| {
-        ui.set_min_height(40.0);
-        ui.label(RichText::new("Länge").size(15.0));
-    });
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.0), Sense::click_and_drag());
-    let y = rect.top() + 18.0;
-    let track = Rect::from_min_max(egui::pos2(rect.left() + 28.0, y - 2.0), egui::pos2(rect.right() - 28.0, y + 2.0));
+    let (rect, response) = ui
+        .horizontal(|ui| {
+            // Vor dem Text, damit er auf Höhe der Spur steht.
+            ui.set_min_height(32.0);
+            ui.spacing_mut().item_spacing.x = 20.0;
+            ui.label(RichText::new("Länge").size(15.0));
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), Sense::click_and_drag())
+        })
+        .inner;
+    let y = rect.center().y;
+    let track = Rect::from_min_max(egui::pos2(rect.left() + 38.0, y - 2.0), egui::pos2(rect.right() - 38.0, y + 2.0));
 
     let mut changed = false;
     if response.clicked() || response.dragged() {
