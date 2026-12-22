@@ -15,6 +15,6 @@ Stand: 2026-12-22, geprüft am Code von v0.3.4. Erledigtes hier löschen; der Ve
 - **Updater:** Liegt der Zeitpunkt eines Installationsfehlers wegen einer falsch gestellten Uhr in der Zukunft, bleibt die Meldung bei jedem Start sichtbar, bis die Uhr ihn überholt hat. Das ist Absicht: lieber einmal zu viel.
 - **Release:** `release.ps1` lässt `min_secure` bestätigen, bevor die Signatur des alten Manifests geprüft ist. Geprüft wird sie danach, vor dem Signieren.
 - **Signieren:** `aegis-sign` schreibt Manifest und Signatur nacheinander, nicht atomar.
-- **PIN vergessen:** Die PIN lässt sich nur mit der bisherigen ändern. Seit ein Backup sie verlangt, wäre ein Zurücksetzen mit dem Master-Passwort (bei offenem Tresor) sinnvoll.
+- **Master-Passwort ändern:** Falsche Eingaben des aktuellen Passworts bei offenem Tresor werden nicht gezählt und haben keine Wartezeit.
 - **Tresor:** Wird Aegis beim Anlegen des Tresors hart beendet, kann eine unvollständige Datei liegen bleiben.
 - **Tests:** Kein Test hält ausdrücklich fest, dass alte minisign-Signaturen (ohne Vorab-Hash) abgelehnt werden.

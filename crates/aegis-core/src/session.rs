@@ -186,6 +186,12 @@ impl Session {
         Ok(())
     }
 
+    /// Prüft, ob `master` das Master-Passwort dieses Tresors ist. Langsam (Argon2).
+    pub fn check_master(&self, master: &[u8]) -> Result<(), AegisError> {
+        let key = crypto::derive_key(master, &self.header.salt, &self.header.params)?;
+        constant_time_eq(&key[..], &self.key[..]).then_some(()).ok_or(AegisError::WrongPassword)
+    }
+
     /// Wechselt das Master-Passwort. `current` muss zum gehaltenen Schlüssel passen.
     /// Danach wird auch das Backup ersetzt, damit keine Kopie mit dem alten Passwort bleibt.
     /// Ist die Tresordatei geschrieben, gilt der Wechsel als erfolgt; ein Problem mit dem Backup
@@ -196,10 +202,7 @@ impl Session {
         new: &[u8],
         params: &KdfParams,
     ) -> Result<MasterChange, AegisError> {
-        let check = crypto::derive_key(current, &self.header.salt, &self.header.params)?;
-        if !constant_time_eq(&check[..], &self.key[..]) {
-            return Err(AegisError::WrongPassword);
-        }
+        self.check_master(current)?;
         let mut candidate = self.vault.clone();
         candidate.stamp = Some(self.next_stamp()?);
         let header = Header {

@@ -86,8 +86,8 @@ pub struct AegisApp {
     pin_guard: PinGuard,
     /// Falsche Master-Passwörter seit dem letzten Entsperren; bleiben über einen Neustart erhalten.
     master_attempts: MasterAttempts,
-    /// Falsche Eingaben beim Wiederherstellen von Backups mit eigenem Passwort. Eigener Zähler: Sie
-    /// dürfen nie dazu führen, dass der Tresor gelöscht wird.
+    /// Falsche Eingaben beim Wiederherstellen von Backups mit eigenem Passwort und bei „PIN vergessen?“.
+    /// Eigener Zähler: Sie dürfen nie dazu führen, dass der Tresor gelöscht wird.
     restore_attempts: MasterAttempts,
     /// Wiederherstellen oder Bestätigen statt des Sperrbildschirms.
     gate: Option<Gate>,
@@ -136,6 +136,9 @@ pub struct AegisApp {
     new_master_confirm: Zeroizing<String>,
     show_pin_form: bool,
     current_pin: Zeroizing<String>,
+    /// „PIN vergessen?“ gewählt: Das Master-Passwort ersetzt die aktuelle PIN.
+    pin_forgotten: bool,
+    pin_master: Zeroizing<String>,
     /// Neue PIN: in den Einstellungen und bei der Ersteinrichtung der PIN.
     new_pin: Zeroizing<String>,
     new_pin_confirm: Zeroizing<String>,
@@ -209,6 +212,8 @@ impl Default for AegisApp {
             new_master_confirm: Zeroizing::default(),
             show_pin_form: false,
             current_pin: Zeroizing::default(),
+            pin_forgotten: false,
+            pin_master: Zeroizing::default(),
             new_pin: Zeroizing::default(),
             new_pin_confirm: Zeroizing::default(),
             updater: None,
@@ -451,6 +456,7 @@ impl AegisApp {
         self.new_master_confirm.zeroize();
         self.pin.zeroize();
         self.current_pin.zeroize();
+        self.pin_master.zeroize();
         self.new_pin.zeroize();
         self.new_pin_confirm.zeroize();
         // Der Undo-Verlauf aller Felder enthält Klartext: Master-Passwort, Einträge, Notizen.
@@ -465,6 +471,7 @@ impl AegisApp {
         self.confirm_delete_vault = false;
         self.show_master_form = false;
         self.show_pin_form = false;
+        self.pin_forgotten = false;
         self.status.clear();
         self.nav = Nav::Entries;
     }

@@ -4,7 +4,7 @@ use std::fs;
 
 use eframe::egui::Pos2;
 
-use super::*;
+use super::{pin::PinProof, *};
 
 const MASTER: &str = "Test-Master-2026!";
 
@@ -68,7 +68,8 @@ fn set_pin(app: &mut AegisApp, ctx: &egui::Context, current: Option<&str>, new: 
     *app.current_pin = current.unwrap_or_default().into();
     *app.new_pin = new.into();
     *app.new_pin_confirm = new.into();
-    app.save_pin(ctx, current.is_some());
+    let proof = if current.is_some() { PinProof::CurrentPin } else { PinProof::FirstSetup };
+    app.save_pin(ctx, proof, Instant::now());
     settle(app, ctx);
 }
 
@@ -94,7 +95,7 @@ fn first_start_then_pin_setup_then_pin_unlock() {
     assert_eq!(app.status, "Diese PIN ist zu leicht zu erraten (Zahlenfolge)");
     *app.new_pin = "482915".into();
     *app.new_pin_confirm = "482916".into();
-    app.save_pin(&ctx, false);
+    app.save_pin(&ctx, PinProof::FirstSetup, Instant::now());
     assert_eq!(app.status, "Die PINs stimmen nicht überein");
     assert!(app.needs_pin());
 
@@ -934,4 +935,62 @@ fn restore_screens_draw_without_panic() {
     }
     frame(&mut app, &ctx, now, vec![]);
     assert_eq!(app.restore_attempts.count(), 5, "während der Wartezeit zählt nichts");
+}
+
+fn forgotten_pin(app: &mut AegisApp, ctx: &egui::Context, password: &str, new: &str, now: Instant) {
+    *app.pin_master = password.into();
+    *app.new_pin = new.into();
+    *app.new_pin_confirm = new.into();
+    app.save_pin(ctx, PinProof::Master, now);
+    settle(app, ctx);
+}
+
+#[test]
+fn forgotten_pin_is_replaced_with_the_master_password() {
+    let (mut app, ctx) = ready("pin-forgotten");
+    let now = Instant::now();
+    forgotten_pin(&mut app, &ctx, MASTER, "123456", now);
+    assert!(app.status.starts_with("Diese PIN ist zu leicht zu erraten"));
+    assert_eq!(app.restore_attempts.count(), 0);
+    forgotten_pin(&mut app, &ctx, MASTER, "739164", now);
+    assert_eq!(app.status, "PIN geändert");
+    assert!(app.pin_master.is_empty() && app.new_pin.is_empty());
+    assert_eq!(app.restore_attempts.count(), 0);
+    app.lock(&ctx);
+    pin(&mut app, &ctx, "482915");
+    assert!(app.session.is_none(), "alte PIN gilt nicht mehr");
+    pin(&mut app, &ctx, "739164");
+    assert!(app.session.is_some());
+}
+
+#[test]
+fn forgotten_pin_needs_the_right_master_and_waits_after_five_failures() {
+    let (mut app, ctx) = ready("pin-forgotten-wrong");
+    app.persisted.delete_vault_after_failures = true;
+    let now = Instant::now();
+    forgotten_pin(&mut app, &ctx, "", "739164", now);
+    assert_eq!((app.status.as_str(), app.restore_attempts.count()), ("Bitte das Master-Passwort eingeben", 0));
+    forgotten_pin(&mut app, &ctx, "falsch", "739164", now);
+    assert_eq!(app.status, "Falsches Master-Passwort – noch 4 Versuche, dann 60 Sekunden Wartezeit");
+    for _ in 0..4 {
+        forgotten_pin(&mut app, &ctx, "falsch", "739164", now);
+    }
+    forgotten_pin(&mut app, &ctx, MASTER, "739164", now);
+    assert_eq!(app.status, "Nächster Versuch in 1:00");
+    assert_eq!(app.session.as_ref().unwrap().vault().pin.as_deref(), Some("482915"));
+    assert_eq!(app.master_attempts.count(), 0);
+    assert!(vault_path(&app).exists(), "hier wird nie der Tresor gelöscht");
+    forgotten_pin(&mut app, &ctx, MASTER, "739164", now + Duration::from_secs(61));
+    assert_eq!(app.status, "PIN geändert");
+}
+
+#[test]
+fn lock_clears_the_forgotten_pin_form() {
+    let (mut app, ctx) = ready_to_draw("pin-forgotten-lock");
+    app.nav = Nav::Settings;
+    (app.show_pin_form, app.pin_forgotten) = (true, true);
+    *app.pin_master = "abc".into();
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    app.lock(&ctx);
+    assert!(app.pin_master.is_empty() && !app.pin_forgotten);
 }

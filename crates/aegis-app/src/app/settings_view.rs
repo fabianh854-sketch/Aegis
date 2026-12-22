@@ -1,14 +1,17 @@
 //! Ansicht „Einstellungen“ und das Ändern des Master-Passworts.
 
+use std::time::Instant;
+
 use aegis_core::{AegisError, MasterChange};
 use aegis_ui::theme;
 use eframe::egui::{self, Margin, RichText};
 use zeroize::Zeroize;
 
 use super::{
+    pin::PinProof,
     secret_fields::{
         forget_text_edits, keep_digits, password_input, pin_input, CURRENT_MASTER_ID, CURRENT_PIN_ID,
-        NEW_MASTER_CONFIRM_ID, NEW_MASTER_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID,
+        NEW_MASTER_CONFIRM_ID, NEW_MASTER_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, PIN_MASTER_ID,
     },
     unlock::validate_new_master,
     widgets::{row_button, setting_row, toggle_row, BUTTON_ROW_HEIGHT},
@@ -111,16 +114,28 @@ impl AegisApp {
             let hint = Some("Entsperrt Aegis nach dem Sperren");
             if setting_row(ui, "PIN ändern", hint, BUTTON_ROW_HEIGHT, |ui| ui.add(row_button(label)).clicked()) {
                 self.show_pin_form = !self.show_pin_form;
+                self.pin_forgotten = false;
                 self.current_pin.zeroize();
+                self.pin_master.zeroize();
                 self.new_pin.zeroize();
                 self.new_pin_confirm.zeroize();
-                forget_text_edits(ui.ctx(), &[CURRENT_PIN_ID, NEW_PIN_ID, NEW_PIN_CONFIRM_ID]);
+                forget_text_edits(ui.ctx(), &[CURRENT_PIN_ID, PIN_MASTER_ID, NEW_PIN_ID, NEW_PIN_CONFIRM_ID]);
             }
             if self.show_pin_form {
                 theme::card().show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
+                    if self.pin_forgotten {
+                        ui.add(
+                            password_input(&mut self.pin_master, PIN_MASTER_ID)
+                                .hint_text(theme::muted("Master-Passwort", 15.0)),
+                        );
+                    } else {
+                        let hint = theme::muted("Aktuelle PIN", 15.0);
+                        if ui.add(pin_input(&mut self.current_pin, CURRENT_PIN_ID).hint_text(hint)).changed() {
+                            keep_digits(&mut self.current_pin);
+                        }
+                    }
                     let fields = [
-                        (&mut self.current_pin, CURRENT_PIN_ID, "Aktuelle PIN"),
                         (&mut self.new_pin, NEW_PIN_ID, "Neue PIN (6 Ziffern)"),
                         (&mut self.new_pin_confirm, NEW_PIN_CONFIRM_ID, "Wiederholen"),
                     ];
@@ -130,9 +145,23 @@ impl AegisApp {
                             keep_digits(text);
                         }
                     }
-                    if ui.add(theme::accent_button("Speichern")).clicked() {
-                        change_pin = true;
-                    }
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 16.0;
+                        if ui.add(theme::accent_button("Speichern")).clicked() {
+                            change_pin = true;
+                        }
+                        let label = if self.pin_forgotten {
+                            "Doch mit aktueller PIN"
+                        } else {
+                            "PIN vergessen? Mit Master-Passwort"
+                        };
+                        if ui.add(theme::link_button(label, theme::ACCENT, 13.0)).clicked() {
+                            self.pin_forgotten = !self.pin_forgotten;
+                            self.current_pin.zeroize();
+                            self.pin_master.zeroize();
+                            forget_text_edits(ui.ctx(), &[CURRENT_PIN_ID, PIN_MASTER_ID]);
+                        }
+                    });
                 });
                 ui.add_space(8.0);
             }
@@ -162,7 +191,8 @@ impl AegisApp {
         }
         if change_pin {
             let ctx = ui.ctx().clone();
-            self.save_pin(&ctx, true);
+            let proof = if self.pin_forgotten { PinProof::Master } else { PinProof::CurrentPin };
+            self.save_pin(&ctx, proof, Instant::now());
         }
     }
 

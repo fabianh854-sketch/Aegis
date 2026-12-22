@@ -166,7 +166,7 @@ impl AegisApp {
         self.set_restore_failure("Falsche PIN");
     }
 
-    fn set_restore_failure(&mut self, what: &str) {
+    pub(super) fn set_restore_failure(&mut self, what: &str) {
         // `false`: Fehler an einem Backup löschen nie den Tresor.
         let text = match self.restore_attempts.failure(false) {
             MasterFailure::Retry { left, then } => retry_text(what, left, then, ""),
