@@ -6,7 +6,7 @@ use eframe::egui::{self, Align, FontId, Layout, Margin, Rounding, Stroke};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
-    widgets::{avatar, draw_icon, icon_button, strength_bars, text_button, Icon},
+    widgets::{avatar, bare_icon_button, draw_icon, icon_button, strength_bars, text_button, Icon},
     AegisApp,
 };
 
@@ -233,7 +233,7 @@ impl AegisApp {
         });
         ui.add_space(14.0);
 
-        // Passwort: „Kopieren“ rechts über dem Feld, „Anzeigen“ im Feld.
+        // Passwort: „Kopieren“ rechts über dem Feld, das Auge zum Anzeigen im Feld.
         ui.horizontal(|ui| {
             ui.label(theme::muted("Passwort", 13.0));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -253,7 +253,7 @@ impl AegisApp {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    let width = ui.available_width() - 70.0;
+                    let width = ui.available_width() - 40.0;
                     ui.add(
                         egui::TextEdit::singleline(&mut editor.entry.password)
                             .id(password_id)
@@ -264,8 +264,9 @@ impl AegisApp {
                             .desired_width(width),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let label = if editor.reveal { "Verbergen" } else { "Anzeigen" };
-                        if text_button(ui, label, theme::TEXT, 13.0).clicked() {
+                        let (icon, label) =
+                            if editor.reveal { (Icon::EyeOff, "Verbergen") } else { (Icon::Eye, "Anzeigen") };
+                        if bare_icon_button(ui, icon, label).clicked() {
                             editor.reveal = !editor.reveal;
                         }
                     });

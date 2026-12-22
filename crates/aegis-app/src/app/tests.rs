@@ -732,7 +732,9 @@ fn icon_buttons_have_a_name_for_screen_readers() {
     }
     app.open_editor(Some(0));
     let editor = names(&mut app);
-    assert!(editor.iter().any(|n| n == "Zurück"), "{editor:?}");
+    for name in ["Zurück", "Anzeigen"] {
+        assert!(editor.iter().any(|n| n == name), "{name} fehlt in {editor:?}");
+    }
 }
 
 #[test]
@@ -750,12 +752,12 @@ fn text_buttons_light_up_under_the_mouse() {
         (count, visible_text(&shapes, text)[0].0)
     };
     let mut edge = Pos2::ZERO;
-    for (text, color) in [("Kopieren", theme::ACCENT), ("Anzeigen", theme::TEXT), ("Löschen", theme::DANGER)] {
+    for (text, color) in [("Kopieren", theme::ACCENT), ("Löschen", theme::DANGER)] {
         areas(&mut app, text, color, vec![]);
         let (count, label) = areas(&mut app, text, color, vec![]);
         assert_eq!(count, 0, "{text}: ohne Maus nur Text");
         // Auch der Rand der Fläche neben dem Text zählt schon.
-        edge = label.left_center() - egui::vec2(6.0, 0.0);
+        edge = label.right_center() + egui::vec2(6.0, 0.0);
         areas(&mut app, text, color, vec![egui::Event::PointerMoved(edge)]);
         assert_eq!(areas(&mut app, text, color, vec![]).0, 1, "{text}");
     }
@@ -764,6 +766,19 @@ fn text_buttons_light_up_under_the_mouse() {
     assert!(app.editor.is_some(), "der erste Klick auf „Löschen“ fragt nur nach");
     click(&mut app, &ctx, edge);
     assert!(app.editor.is_none() && titles(&app).is_empty(), "der zweite löscht");
+}
+
+#[test]
+fn eye_shows_and_hides_the_password() {
+    let (mut app, ctx) = ready_to_draw("eye");
+    app.open_editor(None);
+    app.editor.as_mut().unwrap().entry.password = "Sehr-Geheim-7".into();
+    // Rechts im Passwortfeld.
+    let eye = egui::pos2(825.0, 268.0);
+    for shown in [true, false] {
+        click(&mut app, &ctx, eye);
+        assert_eq!(app.editor.as_ref().unwrap().reveal, shown);
+    }
 }
 
 #[test]

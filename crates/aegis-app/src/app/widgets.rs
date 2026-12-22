@@ -21,6 +21,8 @@ pub(super) enum Icon {
     Open,
     Back,
     Close,
+    Eye,
+    EyeOff,
 }
 
 /// Eintrag der Seitenleiste: 36 px hoch, Symbol links, Text 14 px. Eingeklappt nur das Symbol.
@@ -118,6 +120,22 @@ pub(super) fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egu
             painter.line_segment([p(-3.5, -3.5), p(3.5, 3.5)], stroke);
             painter.line_segment([p(-3.5, 3.5), p(3.5, -3.5)], stroke);
         }
+        Icon::Eye | Icon::EyeOff => {
+            // Mandelform aus zwei Bögen, innen die Iris oder statt ihr ein schräger Strich.
+            const HALF: f32 = 6.5;
+            let lid = |side: f32| {
+                (-8..=8).map(move |k| {
+                    let x = k as f32 / 8.0;
+                    p(x * HALF * side, side * 4.25 * (1.0 - x * x))
+                })
+            };
+            painter.add(egui::Shape::closed_line(lid(-1.0).chain(lid(1.0)).collect(), stroke));
+            if matches!(icon, Icon::EyeOff) {
+                painter.line_segment([p(-5.0, 5.0), p(5.0, -5.0)], stroke);
+            } else {
+                painter.circle_stroke(c, 1.9, stroke);
+            }
+        }
     }
 }
 
@@ -135,12 +153,26 @@ pub(super) fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str, size: f32,
     response.on_hover_text(label).clicked()
 }
 
-/// Textknopf ohne Rahmen. Beim Überfahren bekommt er eine Fläche in seiner Farbe, die über den
-/// Text hinausragt; der Text selbst bleibt dadurch bündig mit den Feldern daneben.
+/// Textknopf ohne Rahmen, siehe [`bare_button`].
 pub(super) fn text_button(ui: &mut egui::Ui, label: &str, color: egui::Color32, size: f32) -> egui::Response {
     let text = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(size), color);
-    let (rect, space) = ui.allocate_exact_size(text.size(), Sense::hover());
-    // Die ganze Fläche ist anklickbar, nicht nur der Text.
+    let (rect, response) = bare_button(ui, text.size(), label, color);
+    ui.painter().galley(rect.min, text, color);
+    response
+}
+
+/// Symbol ohne Rahmen, z. B. in einem Eingabefeld, siehe [`bare_button`].
+pub(super) fn bare_icon_button(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
+    let (rect, response) = bare_button(ui, egui::Vec2::splat(18.0), label, theme::TEXT);
+    draw_icon(ui.painter(), icon, rect.center(), theme::TEXT);
+    response.on_hover_text(label)
+}
+
+/// Platz für einen Knopf ohne Rahmen. Beim Überfahren bekommt er eine Fläche in seiner Farbe, die
+/// über den Inhalt hinausragt; der Inhalt selbst bleibt dadurch bündig mit den Feldern daneben.
+fn bare_button(ui: &mut egui::Ui, size: egui::Vec2, label: &str, color: egui::Color32) -> (Rect, egui::Response) {
+    let (rect, space) = ui.allocate_exact_size(size, Sense::hover());
+    // Die ganze Fläche ist anklickbar, nicht nur der Inhalt.
     let area = rect.expand2(egui::vec2(10.0, 5.0));
     let response = ui.interact(area, space.id.with("button"), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
@@ -148,8 +180,7 @@ pub(super) fn text_button(ui: &mut egui::Ui, label: &str, color: egui::Color32, 
         let strength = if response.is_pointer_button_down_on() { 0.35 } else { 0.22 };
         ui.painter().rect_filled(area, 8.0, color.gamma_multiply(strength));
     }
-    ui.painter().galley(rect.min, text, color);
-    response
+    (rect, response)
 }
 
 pub(super) fn avatar(ui: &mut egui::Ui, title: &str) {
