@@ -11,7 +11,8 @@
          Vorgänger = höchste veröffentlichte Version unter <Version>. Fehlt ihm Manifest oder Signatur, bricht das
          Skript ab (außer beim allerersten signierten Release mit -FirstSignedRelease).
       3. Alle Commits seit dem letzten Release werden angezeigt; Weiter nur nach Eingabe von "geprüft".
-      4. cargo deny, Tests, Release-Build, Cargo.lock unverändert.
+      4. cargo deny, Tests, Release-Build, Cargo.lock unverändert. Jede fertige .exe wird geprüft: Schutzfunktionen von
+         Windows eingeschaltet, keine Ordner dieses PCs (samt Benutzername) enthalten.
       5. Übernommenes min_secure anzeigen und bestätigen lassen (j/n), dann Manifest bauen und signieren
          (das Werkzeug fragt das Schlüsselpasswort selbst ab; dieses Skript sieht es nie).
       6. Zip + .sha256 und Installer (aegis-vX.Y.Z-setup.exe, mit den signierten Dateien) + .sha256 bauen,
@@ -65,7 +66,6 @@ function Get-TrustedKeys {
     return Get-TrustedKeysFromSource -Source (Get-Content -LiteralPath $Path -Raw -Encoding utf8)
 }
 
-$OldRustFlags = $env:RUSTFLAGS
 $Stage = $null
 $Failed = $true
 
@@ -257,10 +257,7 @@ try {
 
     Write-Host ''
     Write-Host '== Release-Build ==' -ForegroundColor Cyan
-    # Wie in der CI: C-Laufzeit statisch einbinden, damit die .exe ohne Visual-C++-Redistributable startet.
-    $env:RUSTFLAGS = '-C target-feature=+crt-static'
-    Invoke-Native cargo @('build', '--release', '--locked', '-p', 'aegis-app', '-p', 'aegis-updater')
-    $env:RUSTFLAGS = $OldRustFlags
+    Build-ReleaseExe -RepoRoot $RepoRoot -TargetDir $TargetDir -Package 'aegis-app', 'aegis-updater'
     # Das Signierwerkzeug wird getrennt gebaut: Es gehört nicht zu den ausgelieferten Dateien.
     Invoke-Native cargo @('build', '--release', '--locked', '-p', 'aegis-sign')
 
@@ -368,13 +365,11 @@ try {
     Write-Host ''
     Write-Host '== Installer ==' -ForegroundColor Cyan
     $env:AEGIS_PAYLOAD_DIR = $upload
-    $env:RUSTFLAGS = '-C target-feature=+crt-static'
     try {
-        Invoke-Native cargo @('build', '--release', '--locked', '-p', 'aegis-setup')
+        Build-ReleaseExe -RepoRoot $RepoRoot -TargetDir $TargetDir -Package 'aegis-setup'
     }
     finally {
         Remove-Item Env:AEGIS_PAYLOAD_DIR -ErrorAction SilentlyContinue
-        $env:RUSTFLAGS = $OldRustFlags
     }
     $setupName = "aegis-$Tag-setup.exe"
     $setup = Join-Path $upload $setupName
@@ -446,7 +441,6 @@ catch {
     exit 1
 }
 finally {
-    $env:RUSTFLAGS = $OldRustFlags
     if (-not $Failed -and $Stage -and (Test-Path -LiteralPath $Stage)) {
         Remove-Item -LiteralPath $Stage -Recurse -Force -ErrorAction SilentlyContinue
     }

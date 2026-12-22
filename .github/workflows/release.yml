@@ -32,8 +32,6 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       TAG: ${{ github.ref_name }}
-      # C-Laufzeit statisch einbinden, damit die .exe ohne Visual-C++-Redistributable startet.
-      RUSTFLAGS: -C target-feature=+crt-static
     defaults:
       run:
         shell: pwsh
@@ -65,4 +63,8 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Release-Build
-        run: cargo build --release --locked -p aegis-app -p aegis-updater
+        # Gleiche Schalter und gleiche Prüfung der .exe-Dateien wie in release.ps1.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./scripts/release-helpers.ps1
+          Build-ReleaseExe -RepoRoot $PWD.Path -TargetDir (Join-Path $PWD.Path 'target') -Package 'aegis-app', 'aegis-updater'

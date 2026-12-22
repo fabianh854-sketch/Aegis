@@ -4,8 +4,8 @@
     Gemeinsame Funktionen für die Skripte in diesem Ordner (wird per Dot-Sourcing geladen).
 
 .DESCRIPTION
-    Bis auf Invoke-Native, Get-NativeOutput, Get-AegisReleases, Build-SignTool und Resolve-UsbRoot sind alle Funktionen rein (kein Netz,
-    keine Dateien) und lassen sich mit festen Beispieldaten prüfen. Ein Release-Objekt hat die Felder tagName, isDraft, isPrerelease und
+    Bis auf Invoke-Native, Get-NativeOutput, Get-AegisReleases, Build-SignTool, Resolve-UsbRoot und die drei Funktionen zum Bau
+    der .exe-Dateien (…ReleaseRustFlags, …ReleaseExe) sind alle Funktionen rein (kein Netz, keine Dateien) und lassen sich mit festen Beispieldaten prüfen. Ein Release-Objekt hat die Felder tagName, isDraft, isPrerelease und
     assets (Liste der Dateinamen).
 #>
 
@@ -26,6 +26,71 @@ function Get-NativeOutput {
         throw "Befehl fehlgeschlagen (Exit $LASTEXITCODE): $Exe $($ArgList -join ' ')"
     }
     return ,@($out)   # Komma: auch bei einer einzigen Zeile ein Array liefern
+}
+
+# Schalter für den Bau der ausgelieferten Programme, für CARGO_ENCODED_RUSTFLAGS (hat Vorrang vor RUSTFLAGS;
+# Trenner 0x1f, damit Leerzeichen in Ordnernamen nicht stören). Auch release.yml baut damit.
+#   crt-static          C-Laufzeit einbinden, damit die .exe ohne Visual-C++-Redistributable startet.
+#   control-flow-guard  Windows bricht ab, wenn ein Fehler einen Sprung an eine falsche Stelle auslöst.
+#   remap-path-prefix   Ordner dieses PCs (samt Benutzername) nicht in die Dateien schreiben. Passen mehrere,
+#                       gilt der letzte. Ab Rust 1.101 kann das `trim-paths` im Cargo-Profil übernehmen.
+function Get-ReleaseRustFlags {
+    param([Parameter(Mandatory)][string]$RepoRoot)
+    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+    $sysroot = (Get-NativeOutput rustc @('--print', 'sysroot'))[0]
+    $flags = @(
+        '-C', 'target-feature=+crt-static'
+        '-C', 'control-flow-guard'
+        "--remap-path-prefix=$($env:USERPROFILE)=/home"
+        "--remap-path-prefix=$cargoHome=/cargo"
+        "--remap-path-prefix=$sysroot=/rust"
+        "--remap-path-prefix=$RepoRoot=/aegis"
+    )
+    return $flags -join [char]0x1f
+}
+
+# Prüft eine fertige .exe und liefert die Liste der Mängel (leer = in Ordnung): Schutzfunktionen von Windows
+# eingeschaltet, keine Ordner dieses PCs enthalten.
+function Test-ReleaseExe {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$RepoRoot)
+    $problems = @()
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+    # Optional Header beginnt 24 Byte nach "PE\0\0"; DllCharacteristics liegt darin bei 70.
+    $flags = [BitConverter]::ToUInt16($bytes, $pe + 24 + 70)
+    foreach ($f in @(@(0x0020, 'High Entropy ASLR'), @(0x0040, 'ASLR'), @(0x0100, 'DEP'), @(0x4000, 'Control Flow Guard'))) {
+        if (($flags -band $f[0]) -eq 0) { $problems += "$($f[1]) ist nicht eingeschaltet." }
+    }
+    # Einmal als 8-Bit-Text und zweimal als UTF-16 (gerade und ungerade Startstelle).
+    $texts = @([Text.Encoding]::Latin1.GetString($bytes), [Text.Encoding]::Unicode.GetString($bytes),
+        [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1))
+    $folders = @("\Users\$(Split-Path -Leaf $env:USERPROFILE)", $env:USERPROFILE, $env:CARGO_HOME, $RepoRoot) | Where-Object { $_ } | Select-Object -Unique
+    foreach ($folder in $folders) {
+        # UTF-8-Schreibweise des Pfads im 8-Bit-Text suchen (Umlaute im Benutzernamen).
+        $utf8 = [Text.Encoding]::Latin1.GetString([Text.Encoding]::UTF8.GetBytes($folder))
+        $found = $texts[0].Contains($utf8, 'OrdinalIgnoreCase') -or $texts[0].Contains($utf8.Replace('\', '/'), 'OrdinalIgnoreCase')
+        foreach ($t in $texts[1], $texts[2]) { $found = $found -or $t.Contains($folder, 'OrdinalIgnoreCase') }
+        if ($found) { $problems += "Der Ordner $folder steht in der Datei." }
+    }
+    return , $problems
+}
+
+# Baut ausgelieferte Programme mit den Schaltern oben und bricht ab, wenn eines die Prüfung nicht besteht.
+function Build-ReleaseExe {
+    param([Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][string]$TargetDir, [Parameter(Mandatory)][string[]]$Package)
+    $old = $env:CARGO_ENCODED_RUSTFLAGS
+    try {
+        $env:CARGO_ENCODED_RUSTFLAGS = Get-ReleaseRustFlags -RepoRoot $RepoRoot
+        Invoke-Native cargo (@('build', '--release', '--locked') + @($Package | ForEach-Object { '-p', $_ }))
+    }
+    finally { $env:CARGO_ENCODED_RUSTFLAGS = $old }
+    foreach ($name in $Package) {
+        $exe = Join-Path $TargetDir "release\$name.exe"
+        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Erwartete Datei fehlt nach dem Build: $exe" }
+        $problems = Test-ReleaseExe -Path $exe -RepoRoot $RepoRoot
+        if ($problems.Count -gt 0) { throw "$name.exe besteht die Prüfung nicht:`n$($problems -join "`n")" }
+        Write-Host "$name.exe: Schutzfunktionen an, keine Ordner dieses PCs enthalten." -ForegroundColor Green
+    }
 }
 
 # Version wie im Updater (aegis-update/src/version.rs): MAJOR.MINOR.PATCH, optional mit führendem v,
