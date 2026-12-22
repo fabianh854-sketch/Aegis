@@ -236,7 +236,7 @@ impl eframe::App for Wizard {
             .mark
             .get_or_insert_with(|| ctx.load_texture("mark", png(include_bytes!("../../aegis-app/assets/icon/aegis-mark-32.png")), egui::TextureOptions::LINEAR))
             .id();
-        let window = egui::Frame::none().fill(theme::PANEL).stroke(Stroke::new(1.0, theme::BORDER)).rounding(Rounding::same(12.0));
+        let window = egui::Frame::none().fill(theme::PANEL).stroke(Stroke::new(1.0_f32, theme::BORDER)).rounding(Rounding::same(12.0));
         egui::CentralPanel::default().frame(window).show(ctx, |ui| {
             let rect = ui.max_rect();
             let title = Rect::from_min_size(rect.min, egui::vec2(rect.width(), TITLE_BAR_HEIGHT));
@@ -316,10 +316,10 @@ impl Wizard {
                 painter.circle_filled(dot, 8.0, theme::ACCENT);
                 check_mark(painter, dot, 4.0, theme::ACCENT_TEXT);
             } else if i == current {
-                painter.circle_stroke(dot, 7.5, Stroke::new(1.5, if failed { theme::DANGER } else { theme::ACCENT }));
+                painter.circle_stroke(dot, 7.5, Stroke::new(1.5_f32, if failed { theme::DANGER } else { theme::ACCENT }));
                 painter.circle_filled(dot, 3.0, if failed { theme::DANGER } else { theme::ACCENT });
             } else {
-                painter.circle_stroke(dot, 7.5, Stroke::new(1.0, theme::BORDER));
+                painter.circle_stroke(dot, 7.5, Stroke::new(1.0_f32, theme::BORDER));
             }
             painter.text(egui::pos2(row.left() + 36.0, row.center().y), Align2::LEFT_CENTER, *name, FontId::proportional(14.0), color);
         }
@@ -491,7 +491,7 @@ impl Wizard {
         ui.add_space(2.0);
         egui::Frame::none()
             .fill(theme::SURFACE)
-            .stroke(Stroke::new(1.0, theme::BORDER))
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
             .rounding(Rounding::same(8.0))
             .inner_margin(Margin::symmetric(14.0, 10.0))
             .show(ui, |ui| {
@@ -671,9 +671,9 @@ fn title_bar(ui: &mut egui::Ui, rect: Rect, mark: egui::TextureId, version: &str
     if close.hovered() && closable {
         painter.rect_filled(close_rect, Rounding { ne: 12.0, ..Rounding::ZERO }, theme::DANGER.gamma_multiply(0.35));
     }
-    let line = Stroke::new(1.0, if closable { theme::TEXT } else { theme::BORDER });
+    let line = Stroke::new(1.0_f32, if closable { theme::TEXT } else { theme::BORDER });
     let c = min_rect.center();
-    painter.line_segment([c - egui::vec2(5.0, 0.0), c + egui::vec2(5.0, 0.0)], Stroke::new(1.0, theme::TEXT));
+    painter.line_segment([c - egui::vec2(5.0, 0.0), c + egui::vec2(5.0, 0.0)], Stroke::new(1.0_f32, theme::TEXT));
     let c = close_rect.center();
     painter.line_segment([c + egui::vec2(-6.0, -6.0), c + egui::vec2(6.0, 6.0)], line);
     painter.line_segment([c + egui::vec2(-6.0, 6.0), c + egui::vec2(6.0, -6.0)], line);
@@ -687,7 +687,7 @@ fn title_bar(ui: &mut egui::Ui, rect: Rect, mark: egui::TextureId, version: &str
 }
 
 fn check_mark(painter: &egui::Painter, c: egui::Pos2, size: f32, color: Color32) {
-    let stroke = Stroke::new(1.6, color);
+    let stroke = Stroke::new(1.6_f32, color);
     painter.line_segment([c + egui::vec2(-size * 0.9, 0.0), c + egui::vec2(-size * 0.2, size * 0.7)], stroke);
     painter.line_segment([c + egui::vec2(-size * 0.2, size * 0.7), c + egui::vec2(size, -size * 0.7)], stroke);
 }
@@ -728,7 +728,7 @@ fn step_line(ui: &mut egui::Ui, text: &str, state: StepState) {
                 egui::Spinner::new().size(14.0).color(theme::ACCENT).paint_at(ui, Rect::from_center_size(c, egui::vec2(14.0, 14.0)));
             }
             StepState::Pending => {
-                ui.painter().circle_stroke(c, 7.5, Stroke::new(1.0, theme::BORDER));
+                ui.painter().circle_stroke(c, 7.5, Stroke::new(1.0_f32, theme::BORDER));
             }
         }
         let color = if matches!(state, StepState::Pending) { theme::MUTED } else { theme::TEXT };
@@ -739,7 +739,7 @@ fn step_line(ui: &mut egui::Ui, text: &str, state: StepState) {
 fn error_card(ui: &mut egui::Ui, text: &str) {
     egui::Frame::none()
         .fill(theme::DANGER.gamma_multiply(0.12))
-        .stroke(Stroke::new(1.0, theme::DANGER.gamma_multiply(0.5)))
+        .stroke(Stroke::new(1.0_f32, theme::DANGER.gamma_multiply(0.5)))
         .rounding(Rounding::same(10.0))
         .inner_margin(Margin::symmetric(14.0, 12.0))
         .show(ui, |ui| {
@@ -785,7 +785,7 @@ fn checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str, hint: Option<&str>
                 check_mark(painter, box_rect.center(), 4.5, theme::ACCENT_TEXT);
             } else {
                 painter.rect_filled(box_rect, 4.0, theme::SURFACE);
-                painter.rect_stroke(box_rect, 4.0, Stroke::new(1.0, if hovered { theme::MUTED } else { theme::BORDER }));
+                painter.rect_stroke(box_rect, 4.0, Stroke::new(1.0_f32, if hovered { theme::MUTED } else { theme::BORDER }));
             }
             response
         })

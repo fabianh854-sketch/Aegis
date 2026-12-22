@@ -101,7 +101,7 @@ struct UpdatePoll {
     manual: bool,
 }
 
-/// Klick in der Hinweisleiste.
+/// Klick auf den Update-Hinweis.
 enum BannerAction {
     Install,
     Later,
@@ -323,7 +323,7 @@ impl AegisApp {
         }
     }
 
-    /// Startbildschirm (Entwurf 00): Schild, Name, Version und Stand der Update-Prüfung.
+    /// Startbildschirm: Schild, Name, Version und Stand der Update-Prüfung.
     /// Ist ein Update da, wird es hier angeboten; sonst geht es von allein zum Entsperren.
     fn splash_view(&mut self, ui: &mut egui::Ui) -> Option<BannerAction> {
         let logo = self
@@ -407,7 +407,7 @@ impl AegisApp {
         Ok(())
     }
 
-    /// Liest alle 2 s die Statusdatei, bis ein Ergebnis dieser Prüfung da ist (höchstens 2 Minuten).
+    /// Liest regelmäßig die Statusdatei, bis ein Ergebnis dieser Prüfung da ist (höchstens 2 Minuten).
     fn poll_update_status(&mut self, ctx: &egui::Context, now: Instant) {
         let Some(poll) = &mut self.update_poll else { return };
         if now >= poll.next_read {
@@ -516,7 +516,7 @@ impl AegisApp {
         // Ein Fenster ohne Windows-Rahmen: eigener Rand mit Radius 12 und eigene Titelleiste.
         let window = egui::Frame::none()
             .fill(theme::PANEL)
-            .stroke(Stroke::new(1.0, theme::BORDER))
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
             .rounding(Rounding::same(12.0));
         let mark = self
             .mark
@@ -646,7 +646,7 @@ impl AegisApp {
         self.nav = Nav::Entries;
     }
 
-    // ---- Entsperren (Entwurf 01) -------------------------------------------
+    // ---- Entsperren --------------------------------------------------------
 
     fn unlock_view(&mut self, ui: &mut egui::Ui, now: Instant) {
         // Ersteinrichtung genau dann, wenn es noch keine Tresordatei gibt.
@@ -1100,7 +1100,7 @@ impl AegisApp {
 
     fn main_view(&mut self, ui: &mut egui::Ui) {
         let rect = ui.max_rect();
-        // Der Eintrag (Entwurf 03) hat keine Seitenleiste, die Übersichten schon.
+        // Der Eintrag hat keine Seitenleiste, die Übersichten schon.
         let sidebar_width = match (self.editor.is_some(), self.sidebar_open) {
             (true, _) => 0.0,
             (false, true) => SIDEBAR_OPEN_WIDTH,
@@ -1135,7 +1135,7 @@ impl AegisApp {
         }
     }
 
-    /// Seitenleiste (Entwurf 02 aufgeklappt, 02b eingeklappt).
+    /// Seitenleiste, aufgeklappt oder eingeklappt.
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         let open = self.sidebar_open;
         let outer = ui.max_rect();
@@ -1167,7 +1167,7 @@ impl AegisApp {
         }
     }
 
-    // ---- Einträge (Entwurf 02) ---------------------------------------------
+    // ---- Einträge ----------------------------------------------------------
 
     fn entries_view(&mut self, ui: &mut egui::Ui) {
         let query = self.search.to_lowercase();
@@ -1217,7 +1217,7 @@ impl AegisApp {
             theme::scroll_area(ui, |ui| {
                 egui::Frame::none()
                     .fill(theme::SURFACE)
-                    .stroke(Stroke::new(1.0, theme::BORDER))
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER))
                     .rounding(Rounding::same(12.0))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -1241,7 +1241,7 @@ impl AegisApp {
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                             let details = egui::Button::new(RichText::new("Details").size(13.0))
                                                 .fill(egui::Color32::TRANSPARENT)
-                                                .stroke(Stroke::new(1.0, theme::BORDER))
+                                                .stroke(Stroke::new(1.0_f32, theme::BORDER))
                                                 .min_size(egui::vec2(0.0, 30.0));
                                             if ui.add(details).clicked() {
                                                 open_index = Some(*index);
@@ -1262,7 +1262,7 @@ impl AegisApp {
                                 );
                             }
                             if n < last {
-                                ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, theme::BORDER));
+                                ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, theme::BORDER));
                             }
                         }
                     });
@@ -1292,7 +1292,7 @@ impl AegisApp {
         });
     }
 
-    // ---- Eintrag (Entwurf 03) ----------------------------------------------
+    // ---- Eintrag -----------------------------------------------------------
 
     fn editor_view(&mut self, ui: &mut egui::Ui) {
         let is_new = self.editor.as_ref().is_none_or(|e| e.index.is_none());
@@ -1357,7 +1357,7 @@ impl AegisApp {
         let focused = ui.memory(|m| m.has_focus(password_id));
         egui::Frame::none()
             .fill(theme::SURFACE)
-            .stroke(Stroke::new(1.0, if focused { theme::ACCENT } else { theme::BORDER }))
+            .stroke(Stroke::new(1.0_f32, if focused { theme::ACCENT } else { theme::BORDER }))
             .rounding(Rounding::same(8.0))
             .inner_margin(Margin::symmetric(14.0, 12.0))
             .show(ui, |ui| {
@@ -1473,7 +1473,7 @@ impl AegisApp {
         }
     }
 
-    // ---- Passwortgenerator (Entwurf 04) ------------------------------------
+    // ---- Passwortgenerator -------------------------------------------------
 
     /// Kopiert ein Geheimnis geschützt. Klappt das nicht, normal kopieren und darauf hinweisen.
     fn copy_secret(&mut self, ctx: &egui::Context, secret: &str) {
@@ -1561,7 +1561,7 @@ impl AegisApp {
         }
     }
 
-    // ---- Einstellungen (Entwurf 05) ----------------------------------------
+    // ---- Einstellungen -----------------------------------------------------
 
     fn settings_view(&mut self, ui: &mut egui::Ui) {
         let mut change_master = false;
@@ -1745,7 +1745,7 @@ impl AegisApp {
         });
     }
 
-    /// Speichert die dauerhaften Einstellungen sofort; Fehler erscheinen rot in der Statusleiste.
+    /// Speichert die dauerhaften Einstellungen sofort; Fehler erscheinen rot in der Titelleiste.
     fn save_persisted(&mut self) {
         let result = match &self.settings_path {
             Some(path) => settings::save(path, &self.persisted).map_err(|e| e.to_string()),
@@ -1859,7 +1859,7 @@ fn wrong_masters_text(count: u32) -> String {
 /// Steht während einer Wartezeit an der Stelle des Entsperren-Knopfs, gleich hoch.
 fn wait_notice(ui: &mut egui::Ui, left: Duration) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(320.0, 44.0), Sense::hover());
-    ui.painter().rect(rect, Rounding::same(8.0), theme::SURFACE, Stroke::new(1.0, theme::BORDER));
+    ui.painter().rect(rect, Rounding::same(8.0), theme::SURFACE, Stroke::new(1.0_f32, theme::BORDER));
     let text = format!("Nächster Versuch in {}", countdown(left));
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(15.0), theme::MUTED);
     ui.ctx().request_repaint_after(left.min(Duration::from_millis(250)));
@@ -1954,7 +1954,7 @@ fn title_bar(ui: &mut egui::Ui, rect: Rect, mark: egui::TextureId, sidebar_toggl
         let rounding = Rounding { ne: 12.0, ..Rounding::ZERO };
         painter.rect_filled(close_rect, rounding, theme::DANGER.gamma_multiply(0.35));
     }
-    let line = Stroke::new(1.0, theme::TEXT);
+    let line = Stroke::new(1.0_f32, theme::TEXT);
     let c = min_rect.center();
     painter.line_segment([c - egui::vec2(5.0, 0.0), c + egui::vec2(5.0, 0.0)], line);
     let c = close_rect.center();
@@ -1988,7 +1988,7 @@ enum UpdateBadge {
     InstallFailed,
 }
 
-/// Leitet den Hinweis aus Hinweisleisten-Zustand, laufender Prüfung und letztem Ergebnis ab.
+/// Leitet das Abzeichen aus Update-Hinweis, laufender Prüfung und letztem Ergebnis ab.
 /// Eine laufende Prüfung verdeckt nur „Aktuell“ und „nichts“, nie ein gefundenes Update.
 fn update_badge(banner: &Banner, checking: bool, status: Option<&UpdateStatus>, dismissed: bool) -> UpdateBadge {
     match banner {

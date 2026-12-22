@@ -37,7 +37,8 @@ cargo run -p aegis-app
 ## Prüfen
 
 ```powershell
-cargo clippy --workspace --all-targets -- -D warnings -A float_literal_f32_fallback
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check
 cargo build --release --offline
 ```

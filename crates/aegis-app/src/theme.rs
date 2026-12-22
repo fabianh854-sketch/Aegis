@@ -77,7 +77,7 @@ pub fn apply(ctx: &egui::Context) {
     v.extreme_bg_color = SURFACE;
     v.override_text_color = Some(TEXT);
     v.selection.bg_fill = ACCENT.gamma_multiply(0.3);
-    v.selection.stroke = Stroke::new(1.0, ACCENT); // Rahmen eines fokussierten Eingabefelds
+    v.selection.stroke = Stroke::new(1.0_f32, ACCENT); // Rahmen eines fokussierten Eingabefelds
     widget(&mut v.widgets.noninteractive, PANEL);
     widget(&mut v.widgets.inactive, SURFACE);
     widget(&mut v.widgets.hovered, SURFACE_HI);
@@ -102,9 +102,9 @@ pub fn apply(ctx: &egui::Context) {
 fn widget(w: &mut egui::style::WidgetVisuals, fill: Color32) {
     w.bg_fill = fill;
     w.weak_bg_fill = fill;
-    w.bg_stroke = Stroke::new(1.0, BORDER);
+    w.bg_stroke = Stroke::new(1.0_f32, BORDER);
     w.rounding = Rounding::same(8.0);
-    w.fg_stroke = Stroke::new(1.0, TEXT);
+    w.fg_stroke = Stroke::new(1.0_f32, TEXT);
 }
 
 // ---- Text ----------------------------------------------------------------
@@ -138,7 +138,7 @@ pub fn accent_button(text: impl Into<String>) -> egui::Button<'static> {
 pub fn secondary_button(text: impl Into<String>) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text).size(14.0).color(TEXT))
         .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .min_size(egui::vec2(0.0, 36.0))
 }
 
@@ -160,7 +160,7 @@ pub fn plain_card(fill: Color32, margin: Margin) -> egui::Frame {
 pub fn card() -> egui::Frame {
     egui::Frame::none()
         .fill(SURFACE)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .rounding(Rounding::same(12.0))
         .inner_margin(Margin::same(16.0))
 }
