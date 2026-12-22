@@ -14,7 +14,7 @@ use super::{
         NEW_MASTER_CONFIRM_ID, NEW_MASTER_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, PIN_MASTER_ID,
     },
     unlock::validate_new_master,
-    widgets::{danger_button, row_button, setting_row, toggle_row, BUTTON_ROW_HEIGHT},
+    widgets::{row_button, setting_row, text_button, toggle_row, BUTTON_ROW_HEIGHT},
     AegisApp,
 };
 use crate::settings;
@@ -213,7 +213,7 @@ impl AegisApp {
                     self.confirm_delete_vault = false;
                 }
                 ui.add_space(10.0);
-                if danger_button(ui, "Löschen einschalten").clicked() {
+                if text_button(ui, "Löschen einschalten", theme::DANGER, 14.0).clicked() {
                     self.confirm_delete_vault = false;
                     self.persisted.delete_vault_after_failures = true;
                     self.save_persisted();

@@ -135,10 +135,10 @@ pub(super) fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str, size: f32,
     response.on_hover_text(label).clicked()
 }
 
-/// Roter Textknopf zum Löschen. Beim Überfahren bekommt er eine rote Fläche, die über den Text
-/// hinausragt; der Text selbst bleibt dadurch bündig mit den Feldern darüber.
-pub(super) fn danger_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let text = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(14.0), theme::DANGER);
+/// Textknopf ohne Rahmen. Beim Überfahren bekommt er eine Fläche in seiner Farbe, die über den
+/// Text hinausragt; der Text selbst bleibt dadurch bündig mit den Feldern daneben.
+pub(super) fn text_button(ui: &mut egui::Ui, label: &str, color: egui::Color32, size: f32) -> egui::Response {
+    let text = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(size), color);
     let (rect, space) = ui.allocate_exact_size(text.size(), Sense::hover());
     // Die ganze Fläche ist anklickbar, nicht nur der Text.
     let area = rect.expand2(egui::vec2(10.0, 5.0));
@@ -146,9 +146,9 @@ pub(super) fn danger_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     if response.hovered() || response.has_focus() {
         let strength = if response.is_pointer_button_down_on() { 0.35 } else { 0.22 };
-        ui.painter().rect_filled(area, 8.0, theme::DANGER.gamma_multiply(strength));
+        ui.painter().rect_filled(area, 8.0, color.gamma_multiply(strength));
     }
-    ui.painter().galley(rect.min, text, theme::DANGER);
+    ui.painter().galley(rect.min, text, color);
     response
 }
 

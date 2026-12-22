@@ -6,7 +6,7 @@ use eframe::egui::{self, Align, FontId, Layout, Margin, Rounding, Stroke};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
-    widgets::{avatar, danger_button, draw_icon, icon_button, strength_bars, Icon},
+    widgets::{avatar, draw_icon, icon_button, strength_bars, text_button, Icon},
     AegisApp,
 };
 
@@ -238,7 +238,7 @@ impl AegisApp {
             ui.label(theme::muted("Passwort", 13.0));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(14.0);
-                if ui.add(theme::link_button("Kopieren", theme::ACCENT, 13.0)).clicked() {
+                if text_button(ui, "Kopieren", theme::ACCENT, 13.0).clicked() {
                     copy = true;
                 }
             });
@@ -265,7 +265,7 @@ impl AegisApp {
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let label = if editor.reveal { "Verbergen" } else { "Anzeigen" };
-                        if ui.add(theme::link_button(label, theme::TEXT, 13.0)).clicked() {
+                        if text_button(ui, label, theme::TEXT, 13.0).clicked() {
                             editor.reveal = !editor.reveal;
                         }
                     });
@@ -288,7 +288,7 @@ impl AegisApp {
         if !is_new {
             ui.add_space(12.0);
             let label = if editor.confirm_delete { "Wirklich löschen?" } else { "Löschen" };
-            if danger_button(ui, label).clicked() {
+            if text_button(ui, label, theme::DANGER, 14.0).clicked() {
                 if editor.confirm_delete {
                     delete = true;
                 } else {
