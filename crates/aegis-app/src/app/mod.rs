@@ -30,7 +30,8 @@ use self::{
     restore::Gate,
     secret_fields::forget_all_text_edits,
     title_bar::{
-        title_bar, title_mark_image, title_notices, update_badge, UpdateBadge, TITLE_BAR_HEIGHT, WINDOW_BUTTONS_WIDTH,
+        repeats_badge, title_bar, title_mark_image, title_notices, update_badge, UpdateBadge, TITLE_BAR_HEIGHT,
+        WINDOW_BUTTONS_WIDTH,
     },
     unlock::{UnlockKind, UnlockResult},
     update_check::{BannerAction, Splash, UpdatePoll},
@@ -315,8 +316,6 @@ impl AegisApp {
             let title_rect = Rect::from_min_size(app_rect.min, egui::vec2(app_rect.width(), TITLE_BAR_HEIGHT));
             let unlocked = self.session.is_some();
             let needs_pin = self.needs_pin();
-            // Meldungen des Sperrbildschirms stehen dort beim Formular, nicht in der Titelleiste.
-            let status = if unlocked { self.status.as_str() } else { "" };
             // Der Seitenleisten-Knopf erscheint nur dort, wo es eine Seitenleiste gibt.
             let toggle = (unlocked && !needs_pin && self.editor.is_none()).then_some(self.sidebar_open);
             let (toggled, left_end) = title_bar(ui, title_rect, mark, toggle);
@@ -332,6 +331,12 @@ impl AegisApp {
             } else {
                 update_badge(&banner, self.update_poll.is_some(), self.update_status.as_ref(), self.update_dismissed)
             };
+            // Sonst stünde z. B. „Suche nach Updates…“ zweimal da.
+            if repeats_badge(&self.status, &badge) {
+                self.status.clear();
+            }
+            // Meldungen des Sperrbildschirms stehen dort beim Formular, nicht in der Titelleiste.
+            let status = if unlocked { self.status.as_str() } else { "" };
             let notices = Rect::from_min_max(
                 egui::pos2(left_end + 16.0, title_rect.top()),
                 egui::pos2(title_rect.right() - WINDOW_BUTTONS_WIDTH - 10.0, title_rect.bottom()),

@@ -58,11 +58,16 @@ pub fn select_banner(install_failure: Option<&str>, status: Option<&UpdateStatus
     }
 }
 
+/// Rückmeldung beim Klick auf „Jetzt nach Updates suchen“, solange geprüft wird.
+pub const CHECKING_NOTICE: &str = "Suche nach Updates…";
+/// Ergebnis einer ausdrücklichen Suche ohne neuere Version.
+pub const NO_UPDATE_NOTICE: &str = "Kein Update verfügbar";
+
 /// Rückmeldung für „Jetzt nach Updates suchen“: (Text, ist Fehler).
 /// `None`, wenn der Update-Hinweis das Ergebnis zeigt.
 pub fn check_notice(status: &UpdateStatus) -> Option<(String, bool)> {
     match status {
-        UpdateStatus::None { .. } => Some(("Kein Update verfügbar".to_string(), false)),
+        UpdateStatus::None { .. } => Some((NO_UPDATE_NOTICE.to_string(), false)),
         UpdateStatus::Error { message, .. } => Some((format!("Update-Prüfung fehlgeschlagen: {message}"), true)),
         UpdateStatus::Available { .. }
         | UpdateStatus::Stale { .. }
@@ -321,10 +326,7 @@ mod tests {
 
     #[test]
     fn manual_check_notice() {
-        assert_eq!(
-            check_notice(&UpdateStatus::None { checked_at: 1 }),
-            Some(("Kein Update verfügbar".to_string(), false))
-        );
+        assert_eq!(check_notice(&UpdateStatus::None { checked_at: 1 }), Some((NO_UPDATE_NOTICE.to_string(), false)));
         let err =
             UpdateStatus::Error { checked_at: 1, message: "Netzwerkfehler: offline".into(), during_install: false };
         assert_eq!(

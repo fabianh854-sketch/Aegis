@@ -4,7 +4,7 @@ use std::fs;
 
 use eframe::egui::Pos2;
 
-use super::{pin::PinProof, *};
+use super::{pin::PinProof, update_check::UpdatePoll, *};
 
 const MASTER: &str = "Test-Master-2026!";
 
@@ -779,6 +779,67 @@ fn eye_shows_and_hides_the_password() {
         click(&mut app, &ctx, eye);
         assert_eq!(app.editor.as_ref().unwrap().reveal, shown);
     }
+}
+
+/// Alle Texte im Fenster.
+fn drawn_texts(app: &mut AegisApp, ctx: &egui::Context) -> Vec<String> {
+    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+    let input = egui::RawInput { screen_rect, ..Default::default() };
+    let shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
+    let texts = shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+        _ => None,
+    });
+    texts.collect()
+}
+
+#[test]
+fn update_check_is_announced_only_once() {
+    let (mut app, ctx) = ready_to_draw("update-once");
+    let count = |texts: &[String], text: &str| texts.iter().filter(|t| *t == text).count();
+    let search = |app: &mut AegisApp| {
+        app.set_status(updates::CHECKING_NOTICE, false);
+        app.update_poll = Some(UpdatePoll::start(1, true));
+    };
+
+    // Wie der Klick auf „Jetzt suchen“: ein Text mit Ladekreis.
+    search(&mut app);
+    let texts = drawn_texts(&mut app, &ctx);
+    assert_eq!(count(&texts, updates::CHECKING_NOTICE), 1, "{texts:?}");
+
+    // Kein Update: nur „Aktuell“, nicht dazu noch „Kein Update verfügbar“.
+    app.finish_check(UpdateStatus::None { checked_at: 1 }, true);
+    let texts = drawn_texts(&mut app, &ctx);
+    assert_eq!((count(&texts, "Aktuell"), count(&texts, updates::NO_UPDATE_NOTICE)), (1, 0), "{texts:?}");
+
+    // Zwischendurch gesperrt: Auch beim Formular des Sperrbildschirms steht es nicht noch einmal.
+    search(&mut app);
+    app.lock(&ctx);
+    app.finish_check(UpdateStatus::None { checked_at: 1 }, true);
+    let texts = drawn_texts(&mut app, &ctx);
+    assert_eq!((count(&texts, "Aktuell"), count(&texts, updates::NO_UPDATE_NOTICE)), (1, 0), "{texts:?}");
+    let (mut app, ctx) = ready_to_draw("update-once-open");
+
+    // Update gefunden oder Status unbestätigt: „Suche nach Updates…“ bleibt nicht daneben stehen.
+    let version = "9.9.9".parse().unwrap();
+    for status in [
+        UpdateStatus::Available { checked_at: 1, version, security: false },
+        UpdateStatus::Unconfirmed { checked_at: 1 },
+    ] {
+        search(&mut app);
+        app.finish_check(status, true);
+        let texts = drawn_texts(&mut app, &ctx);
+        assert_eq!(count(&texts, updates::CHECKING_NOTICE), 0, "{texts:?}");
+    }
+
+    // Verdeckt ein anderer Hinweis das Abzeichen, bleibt die Meldung die einzige Rückmeldung.
+    app.install_failure = Some("x".into());
+    search(&mut app);
+    let texts = drawn_texts(&mut app, &ctx);
+    assert_eq!(count(&texts, updates::CHECKING_NOTICE), 1, "{texts:?}");
+    app.finish_check(UpdateStatus::None { checked_at: 1 }, true);
+    let texts = drawn_texts(&mut app, &ctx);
+    assert_eq!(count(&texts, updates::NO_UPDATE_NOTICE), 1, "{texts:?}");
 }
 
 #[test]

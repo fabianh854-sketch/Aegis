@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 
 use super::{update_check::BannerAction, widgets::ICON_STROKE};
-use crate::updates::Banner;
+use crate::updates::{self, Banner};
 
 pub(super) const TITLE_BAR_HEIGHT: f32 = 40.0;
 /// Breite der beiden Fensterknöpfe (Minimieren, Schließen) rechts in der Titelleiste.
@@ -135,6 +135,16 @@ pub(super) fn update_badge(
     }
 }
 
+/// Sagt die Meldung dasselbe wie das Abzeichen daneben? Dann reicht das Abzeichen. Verdeckt ein
+/// anderer Hinweis (z. B. „Update fehlgeschlagen“) die Prüfung, bleibt die Meldung nötig.
+pub(super) fn repeats_badge(status: &str, badge: &UpdateBadge) -> bool {
+    match badge {
+        UpdateBadge::Checking => status == updates::CHECKING_NOTICE,
+        UpdateBadge::UpToDate => status == updates::NO_UPDATE_NOTICE,
+        _ => false,
+    }
+}
+
 /// Rechter Teil der Titelleiste (zwischen Logo/Version und den Fensterknöpfen): ganz rechts der
 /// Update-Hinweis, links daneben die aktuelle Meldung (z. B. „Gespeichert“).
 /// `detail` ist der ausführliche Text für den Tooltip.
@@ -166,7 +176,7 @@ pub(super) fn title_notices(
     match badge {
         UpdateBadge::None => {}
         UpdateBadge::Checking => {
-            ui.label(small("Suche nach Updates…", theme::MUTED));
+            ui.label(small(updates::CHECKING_NOTICE, theme::MUTED));
             ui.add(egui::Spinner::new().size(12.0).color(theme::MUTED));
         }
         UpdateBadge::UpToDate => {

@@ -17,7 +17,7 @@ use super::{
     widgets::{row_button, setting_row, text_button, toggle_row, BUTTON_ROW_HEIGHT},
     AegisApp,
 };
-use crate::settings;
+use crate::{settings, updates};
 
 impl AegisApp {
     pub(super) fn settings_view(&mut self, ui: &mut egui::Ui) {
@@ -68,7 +68,7 @@ impl AegisApp {
                     let busy = self.update_poll.is_some();
                     if ui.add_enabled(!busy, row_button("Jetzt nach Updates suchen")).clicked() {
                         match self.start_update_check(true) {
-                            Ok(()) => self.set_status("Suche nach Updates…", false),
+                            Ok(()) => self.set_status(updates::CHECKING_NOTICE, false),
                             Err(e) => self.set_status(format!("Updater konnte nicht gestartet werden: {e}"), true),
                         }
                     }
