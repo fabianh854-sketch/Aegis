@@ -108,21 +108,28 @@ fn own_temp_copy() -> Option<PathBuf> {
 }
 
 /// Löscht die Temp-Kopie kurz nach dem Beenden (eine laufende .exe kann sich nicht selbst löschen).
+///
+/// Feste Pfade nach System32: Ohne sie würde zuerst im Ordner dieser .exe gesucht, also in %TEMP%,
+/// und eine dort abgelegte fremde `cmd.exe` gestartet. Der Dateiname kommt über eine Variable, damit
+/// Zeichen wie `&` in einem Benutzernamen nicht als Befehl gelten.
+#[cfg(windows)]
 fn delete_after_exit(exe: &std::path::Path) {
-    let mut command = Command::new("cmd");
-    command
-        .args(["/d", "/c", "ping", "127.0.0.1", "-n", "3", ">", "nul", "&", "del", "/f", "/q"])
-        .arg(exe)
+    use std::os::windows::process::CommandExt;
+    const SYSTEM32: &str = r"C:\Windows\System32";
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let _ = Command::new(format!(r"{SYSTEM32}\cmd.exe"))
+        .raw_arg(format!(r#"/d /v:off /s /c "{SYSTEM32}\ping.exe 127.0.0.1 -n 3 >nul & del /f /q "%AEGIS_TEMP_COPY%"""#))
+        .env("AEGIS_TEMP_COPY", exe)
+        .current_dir(SYSTEM32)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let _ = command.spawn();
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
 }
+
+#[cfg(not(windows))]
+fn delete_after_exit(_exe: &std::path::Path) {}
 
 #[cfg(test)]
 mod tests {
@@ -141,5 +148,24 @@ mod tests {
             Launch::Uninstall { dir: PathBuf::from(r"C:\Aegis") }
         );
         assert_eq!(parse_args(&args(&["--irgendwas"])), Launch::Install);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn temp_copy_with_special_characters_is_deleted() {
+        let dir = std::env::temp_dir().join(format!("aegis-setup-self-delete & ein Test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("aegis-uninstall-1.exe");
+        let other = dir.join("bleibt.txt");
+        std::fs::write(&copy, b"x").unwrap();
+        std::fs::write(&other, b"x").unwrap();
+        delete_after_exit(&copy);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while copy.exists() {
+            assert!(std::time::Instant::now() < deadline, "Kopie wurde nicht gelöscht");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(other.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
