@@ -15,6 +15,7 @@
       5. Übernommenes min_secure anzeigen und bestätigen lassen (j/n), dann Manifest bauen und signieren
          (das Werkzeug fragt das Schlüsselpasswort selbst ab; dieses Skript sieht es nie).
       6. Zip + .sha256 und Installer (aegis-vX.Y.Z-setup.exe, mit den signierten Dateien) + .sha256 bauen,
+         Installer signieren (zweite Passwortabfrage: Er enthält das signierte Manifest und entsteht erst danach),
          Release mit allen Dateien auf GitHub veröffentlichen.
 
     Gebaut wird in einem frischen Ordner unter $env:TEMP; ins Repository wird nie geschrieben.
@@ -349,6 +350,18 @@ try {
     "$setupHash  $setupName" | Out-File -Encoding ascii -LiteralPath "$setup.sha256"
 
     $uploadList = @($setup, "$setup.sha256", $zip, "$zip.sha256") + @($ReleaseFiles | ForEach-Object { Join-Path $upload $_ })
+
+    # ---------------------------------------------------------------- 6c. Installer signieren
+    # Der Installer kann seine eigene Echtheit nicht belegen: Ein gefälschter prüft einfach nichts. Deshalb liegt
+    # eine Signatur daneben, die man vor dem Starten prüfen kann. Sie läuft nicht ab; refresh-manifest.ps1 braucht
+    # sie nicht zu erneuern.
+    Write-Host ''
+    Write-Host '== Installer signieren ==' -ForegroundColor Cyan
+    Write-Host 'Das Signierwerkzeug fragt noch einmal nach dem Passwort, jetzt für den Installer.' -ForegroundColor Cyan
+    & $signExe setup --version $Version --key $KeyFile --file $setup
+    if ($LASTEXITCODE -ne 0) { throw "Das Signieren des Installers ist fehlgeschlagen (Exit $LASTEXITCODE)." }
+    if (-not (Test-Path -LiteralPath "$setup.minisig" -PathType Leaf)) { throw "Die Signatur fehlt: $setup.minisig" }
+    $uploadList += "$setup.minisig"
 
     # ---------------------------------------------------------------- 7. Veröffentlichen
     Write-Host ''

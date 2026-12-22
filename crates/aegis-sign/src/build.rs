@@ -1,7 +1,7 @@
-//! Manifest bauen, erneuern, signieren und prüfen (ohne Dateizugriff, daher testbar).
+//! Manifest bauen, erneuern, signieren und prüfen, Installer signieren (ohne Dateizugriff, daher testbar).
 
 use aegis_update::{sha256_hex, verify, FileEntry, Manifest, Version, VALIDITY_SECS};
-use minisign::{PublicKey, SecretKey};
+use minisign::{PublicKey, SecretKey, SignatureBox};
 use std::io::Cursor;
 
 /// Baut das Manifest für eine neue Version.
@@ -44,9 +44,11 @@ pub fn refresh_manifest(old: &Manifest, now: u64) -> Manifest {
 
 /// Signiert genau `data` (prehashed) mit vertrauenswürdigem Kommentar `aegis-manifest v=<version>`.
 pub fn sign_bytes(sk: &SecretKey, pk: &PublicKey, data: &[u8], version: Version) -> Result<String, String> {
-    let comment = format!("aegis-manifest v={version}");
-    minisign::sign(Some(pk), sk, Cursor::new(data), Some(&comment), None)
-        .map(|sig| sig.into_string())
+    sign_with_comment(sk, pk, data, &format!("aegis-manifest v={version}")).map(|sig| sig.into_string())
+}
+
+fn sign_with_comment(sk: &SecretKey, pk: &PublicKey, data: &[u8], comment: &str) -> Result<SignatureBox, String> {
+    minisign::sign(Some(pk), sk, Cursor::new(data), Some(comment), None)
         .map_err(|e| format!("Signieren fehlgeschlagen: {e}"))
 }
 
@@ -79,6 +81,41 @@ pub fn previous_paths<'a>(
         }
         (None, Some(_)) => Err("--previous-sig ohne --previous angegeben.".to_string()),
     }
+}
+
+/// Der Installer heißt immer `aegis-vX.Y.Z-setup.exe`. Der Name kommt in den signierten Kommentar.
+pub fn check_setup_name(file_name: &str, version: Version) -> Result<(), String> {
+    let expected = format!("aegis-v{version}-setup.exe");
+    if file_name != expected {
+        return Err(format!("Der Installer heißt {file_name}, erwartet wird {expected}."));
+    }
+    Ok(())
+}
+
+/// Signiert den Installer und prüft die Signatur gegen `keys`, so wie Nutzer sie mit minisign prüfen.
+/// Der Dateiname im Kommentar verrät einen alten Installer, den jemand als neuen ausgibt.
+pub fn sign_setup(
+    sk: &SecretKey,
+    pk: &PublicKey,
+    file_name: &str,
+    data: &[u8],
+    version: Version,
+    keys: &[&str],
+) -> Result<String, String> {
+    if keys.is_empty() {
+        return Err(NO_KEY_MSG.to_string());
+    }
+    check_setup_name(file_name, version)?;
+    let sig = sign_with_comment(sk, pk, data, &format!("aegis-setup file={file_name}"))?;
+    let trusted = keys.iter().any(|key| {
+        PublicKey::from_base64(key)
+            .and_then(|pk| minisign::verify(&pk, &sig, Cursor::new(data), true, false, false))
+            .is_ok()
+    });
+    if !trusted {
+        return Err("Selbstprüfung fehlgeschlagen: Der Schlüssel steht nicht in TRUSTED_KEYS.".to_string());
+    }
+    Ok(sig.into_string())
 }
 
 #[cfg(test)]
@@ -208,5 +245,44 @@ mod tests {
         assert_eq!(previous_paths(Some("m"), Some("s")).unwrap(), Some(("m", "s")));
         assert!(previous_paths(Some("m"), None).unwrap_err().contains("--previous-sig"));
         assert!(previous_paths(None, Some("s")).unwrap_err().contains("--previous"));
+    }
+
+    const SETUP: &str = "aegis-v0.3.6-setup.exe";
+
+    /// Prüft wie `minisign -V`; liefert den vertrauenswürdigen Kommentar.
+    fn minisign_check(data: &[u8], sig: &str, pk: &PublicKey) -> Option<String> {
+        let sig = minisign::SignatureBox::from_string(sig).unwrap();
+        minisign::verify(pk, &sig, Cursor::new(data), true, false, false).ok()?;
+        Some(sig.trusted_comment().unwrap())
+    }
+
+    #[test]
+    fn signed_setup_verifies_and_names_its_version() {
+        let kp = KeyPair::generate_unencrypted_keypair().unwrap();
+        let sig = sign_setup(&kp.sk, &kp.pk, SETUP, b"installer", v(0, 3, 6), &[&kp.pk.to_base64()]).unwrap();
+        // Der Dateiname steht im signierten Kommentar: Ein umbenannter alter Installer fällt so auf.
+        assert_eq!(minisign_check(b"installer", &sig, &kp.pk).unwrap(), "aegis-setup file=aegis-v0.3.6-setup.exe");
+        assert!(minisign_check(b"installer!", &sig, &kp.pk).is_none());
+        let other = KeyPair::generate_unencrypted_keypair().unwrap();
+        assert!(minisign_check(b"installer", &sig, &other.pk).is_none());
+    }
+
+    #[test]
+    fn setup_is_not_signed_under_a_wrong_name() {
+        let kp = KeyPair::generate_unencrypted_keypair().unwrap();
+        let pk = kp.pk.to_base64();
+        for name in ["aegis-v0.3.5-setup.exe", "aegis-setup.exe", "aegis.exe"] {
+            let err = sign_setup(&kp.sk, &kp.pk, name, b"installer", v(0, 3, 6), &[&pk]).unwrap_err();
+            assert!(err.contains(SETUP), "{name}: {err}");
+        }
+    }
+
+    #[test]
+    fn setup_signed_with_an_untrusted_key_is_rejected() {
+        let kp = KeyPair::generate_unencrypted_keypair().unwrap();
+        let other = KeyPair::generate_unencrypted_keypair().unwrap().pk.to_base64();
+        let sign = |keys: &[&str]| sign_setup(&kp.sk, &kp.pk, SETUP, b"installer", v(0, 3, 6), keys);
+        assert!(sign(&[&other]).unwrap_err().contains("TRUSTED_KEYS"));
+        assert_eq!(sign(&[]).unwrap_err(), NO_KEY_MSG);
     }
 }
