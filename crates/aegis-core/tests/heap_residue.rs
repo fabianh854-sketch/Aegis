@@ -69,6 +69,7 @@ fn freed_memory_never_contains_vault_plaintext() {
             username: format!("GEHEIM-MARKER Nutzer {i}"),
             password: format!("GEHEIM-MARKER \"pw\\{i}\""),
             notes: format!("Zeile 1\nGEHEIM-MARKER {i}\nZeile 3"),
+            favorite: i % 2 == 0,
         });
     }
 

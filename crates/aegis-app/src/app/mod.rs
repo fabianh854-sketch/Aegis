@@ -55,6 +55,7 @@ const SIDEBAR_CLOSED_WIDTH: f32 = 56.0;
 #[derive(Clone, Copy, PartialEq)]
 enum Nav {
     Entries,
+    Favorites,
     Generator,
     Settings,
 }
@@ -408,7 +409,7 @@ impl AegisApp {
             self.editor_view(&mut main_ui);
         } else {
             match self.nav {
-                Nav::Entries => self.entries_view(&mut main_ui),
+                Nav::Entries | Nav::Favorites => self.entries_view(&mut main_ui),
                 Nav::Generator => self.generator_view(&mut main_ui),
                 Nav::Settings => self.settings_view(&mut main_ui),
             }
@@ -430,6 +431,7 @@ impl AegisApp {
         }
         let items = [
             (Nav::Entries, Icon::List, "Alle Einträge"),
+            (Nav::Favorites, Icon::Star, "Favoriten"),
             (Nav::Generator, Icon::Key, "Passwortgenerator"),
             (Nav::Settings, Icon::Gear, "Einstellungen"),
         ];

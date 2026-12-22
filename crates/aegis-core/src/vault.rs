@@ -38,6 +38,9 @@ pub struct Entry {
     pub username: String,
     pub password: String,
     pub notes: String,
+    /// Als Favorit markiert. Fehlt in Dateien bis v0.3.7; ältere Versionen überlesen das Feld.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
 }
 
 /// Unverschlüsselter Dateikopf. Sein serialisierter Inhalt ist die Associated Data.
@@ -97,6 +100,17 @@ mod tests {
     fn header_with(m: u32, t: u32, p: u32) -> [u8; HEADER_LEN] {
         Header { params: KdfParams { m_cost: m, t_cost: t, p_cost: p }, salt: [0; SALT_LEN], nonce: [0; NONCE_LEN] }
             .encode()
+    }
+
+    #[test]
+    fn favorite_is_optional_in_the_file() {
+        let old = r#"{"title":"Bank","username":"u","password":"p","notes":"n"}"#;
+        let mut entry: Entry = serde_json::from_str(old).unwrap();
+        assert!(!entry.favorite);
+        assert_eq!(serde_json::to_string(&entry).unwrap(), old, "ohne Favorit bleibt die Datei wie bisher");
+        entry.favorite = true;
+        let json = serde_json::to_string(&entry).unwrap();
+        assert_eq!(serde_json::from_str::<Entry>(&json).unwrap(), entry);
     }
 
     #[test]

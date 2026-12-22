@@ -14,6 +14,8 @@ pub(super) const BUTTON_ROW_HEIGHT: f32 = 34.0 + 32.0;
 pub(super) enum Icon {
     Search,
     List,
+    Star,
+    StarFilled,
     Key,
     Gear,
     Exit,
@@ -56,7 +58,7 @@ pub(super) fn nav_button(ui: &mut egui::Ui, selected: bool, icon: Icon, label: &
     response.on_hover_text(label).clicked()
 }
 
-/// Symbole als feine Linienzeichnungen, ca. 12 × 12 px, ohne gefüllte Flächen.
+/// Symbole als feine Linienzeichnungen, ca. 12 × 12 px. Nur der Stern eines Favoriten ist gefüllt.
 pub(super) fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egui::Color32) {
     let stroke = Stroke::new(ICON_STROKE, color);
     let p = |dx: f32, dy: f32| egui::pos2(c.x + dx, c.y + dy);
@@ -71,6 +73,27 @@ pub(super) fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egu
                 painter.circle_filled(p(-5.25, dy), 0.95, color);
                 painter.line_segment([p(-2.75, dy), p(6.0, dy)], stroke);
             }
+        }
+        Icon::Star | Icon::StarFilled => {
+            // Fünf Zacken: außen und innen abwechselnd, die erste Spitze zeigt nach oben.
+            let points: Vec<Pos2> = (0..10)
+                .map(|k| {
+                    let r = if k % 2 == 0 { 6.5 } else { 2.9 };
+                    let a = k as f32 * std::f32::consts::PI / 5.0;
+                    p(r * a.sin(), 0.5 - r * a.cos())
+                })
+                .collect();
+            if matches!(icon, Icon::StarFilled) {
+                // egui füllt nur konvexe Formen, deshalb Dreiecke von der Mitte aus.
+                let mut mesh = egui::Mesh::default();
+                mesh.colored_vertex(p(0.0, 0.5), color);
+                for (k, &point) in (1u32..).zip(&points) {
+                    mesh.colored_vertex(point, color);
+                    mesh.add_triangle(0, k, k % 10 + 1);
+                }
+                painter.add(mesh);
+            }
+            painter.add(egui::Shape::closed_line(points, stroke));
         }
         Icon::Key => {
             // Ring, Schaft und zwei Zähne.
@@ -153,6 +176,21 @@ pub(super) fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str, size: f32,
     response.on_hover_text(label).clicked()
 }
 
+/// Stern zum An- und Abwählen als Favorit, so groß wie der Knopf „Details“ daneben. Ohne Rahmen,
+/// damit eine lange Liste ruhig bleibt; beim Überfahren bekommt er eine grüne Fläche.
+pub(super) fn star_button(ui: &mut egui::Ui, favorite: bool) -> bool {
+    let (icon, color, label) = if favorite {
+        (Icon::StarFilled, theme::ACCENT, "Aus Favoriten entfernen")
+    } else {
+        (Icon::Star, theme::MUTED, "Zu Favoriten hinzufügen")
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(32.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, favorite, label));
+    let lit = highlight(ui, rect, &response, theme::ACCENT);
+    draw_icon(ui.painter(), icon, rect.center(), if lit { theme::ACCENT } else { color });
+    response.on_hover_text(label).clicked()
+}
+
 /// Textknopf ohne Rahmen, siehe [`bare_button`].
 pub(super) fn text_button(ui: &mut egui::Ui, label: &str, color: egui::Color32, size: f32) -> egui::Response {
     let text = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(size), color);
@@ -176,11 +214,18 @@ fn bare_button(ui: &mut egui::Ui, size: egui::Vec2, label: &str, color: egui::Co
     let area = rect.expand2(egui::vec2(10.0, 5.0));
     let response = ui.interact(area, space.id.with("button"), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    if response.hovered() || response.has_focus() {
+    highlight(ui, area, &response, color);
+    (rect, response)
+}
+
+/// Fläche hinter einem Knopf ohne Rahmen, solange die Maus darauf ist. Sagt, ob sie zu sehen ist.
+fn highlight(ui: &egui::Ui, area: Rect, response: &egui::Response, color: egui::Color32) -> bool {
+    let lit = response.hovered() || response.has_focus();
+    if lit {
         let strength = if response.is_pointer_button_down_on() { 0.35 } else { 0.22 };
         ui.painter().rect_filled(area, 8.0, color.gamma_multiply(strength));
     }
-    (rect, response)
+    lit
 }
 
 pub(super) fn avatar(ui: &mut egui::Ui, title: &str) {

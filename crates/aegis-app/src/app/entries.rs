@@ -1,4 +1,4 @@
-//! Liste der Einträge und der geöffnete Eintrag.
+//! Liste der Einträge oder nur der Favoriten und der geöffnete Eintrag.
 
 use aegis_core::{Entry, Session};
 use aegis_ui::theme;
@@ -6,9 +6,12 @@ use eframe::egui::{self, Align, FontId, Layout, Margin, Rounding, Stroke};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
-    widgets::{avatar, bare_icon_button, draw_icon, icon_button, strength_bars, text_button, Icon},
-    AegisApp,
+    widgets::{avatar, bare_icon_button, draw_icon, icon_button, star_button, strength_bars, text_button, Icon},
+    AegisApp, Nav,
 };
+
+/// Platz für Stern und „Details“ rechts in einer Zeile, samt Abständen.
+const ROW_BUTTONS_WIDTH: f32 = 2.0 * (14.0 + 32.0);
 
 /// Geöffneter Eintrag. `index` ist `None` für einen neuen Eintrag.
 pub(super) struct Editor {
@@ -23,27 +26,30 @@ pub(super) struct Editor {
 
 impl AegisApp {
     pub(super) fn entries_view(&mut self, ui: &mut egui::Ui) {
+        let only_favorites = self.nav == Nav::Favorites;
         let query = self.search.to_lowercase();
-        let rows: Vec<(usize, String, String)> = match self.session.as_ref().map(Session::vault) {
+        let rows: Vec<(usize, String, String, bool)> = match self.session.as_ref().map(Session::vault) {
             Some(vault) => vault
                 .entries
                 .iter()
                 .enumerate()
+                .filter(|(_, e)| e.favorite || !only_favorites)
                 .filter(|(_, e)| {
                     query.is_empty()
                         || e.title.to_lowercase().contains(&query)
                         || e.username.to_lowercase().contains(&query)
                 })
-                .map(|(i, e)| (i, e.title.clone(), e.username.clone()))
+                .map(|(i, e)| (i, e.title.clone(), e.username.clone(), e.favorite))
                 .collect(),
             None => return,
         };
 
         let mut open_index = None;
+        let mut toggle_index = None;
         let mut new_entry = false;
         ui.horizontal(|ui| {
             ui.set_min_height(36.0);
-            ui.label(theme::heading("Einträge", 28.0));
+            ui.label(theme::heading(if only_favorites { "Favoriten" } else { "Einträge" }, 28.0));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 new_entry = icon_button(ui, Icon::Plus, "Neuer Eintrag", 36.0, true);
                 if self.search_open {
@@ -56,7 +62,11 @@ impl AegisApp {
         ui.add_space(12.0);
 
         if rows.is_empty() {
-            let text = if self.search.is_empty() { "Noch keine Einträge" } else { "Keine Treffer" };
+            let text = match (self.search.is_empty(), only_favorites) {
+                (false, _) => "Keine Treffer",
+                (true, true) => "Noch keine Favoriten. Klicke bei einem Eintrag auf den Stern.",
+                (true, false) => "Noch keine Einträge",
+            };
             ui.label(theme::muted(text, 14.0));
         } else {
             theme::scroll_area(ui, |ui| {
@@ -68,7 +78,7 @@ impl AegisApp {
                         ui.set_width(ui.available_width());
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let last = rows.len() - 1;
-                        for (n, (index, title, username)) in rows.iter().enumerate() {
+                        for (n, (index, title, username, favorite)) in rows.iter().enumerate() {
                             // Platzhalter für den Hover-Hintergrund, damit er hinter dem Inhalt liegt.
                             let background = ui.painter().add(egui::Shape::Noop);
                             let row = egui::Frame::none()
@@ -80,12 +90,19 @@ impl AegisApp {
                                         avatar(ui, title);
                                         ui.vertical(|ui| {
                                             ui.spacing_mut().item_spacing.y = 2.0;
-                                            ui.label(theme::medium(title.as_str(), 15.0));
-                                            ui.label(theme::muted(username.as_str(), 13.0));
+                                            // Langer Text endet vor den Knöpfen, statt sie hinauszuschieben.
+                                            ui.set_max_width(ui.available_width() - ROW_BUTTONS_WIDTH);
+                                            let title = theme::medium(title.as_str(), 15.0);
+                                            ui.add(egui::Label::new(title).truncate());
+                                            let username = theme::muted(username.as_str(), 13.0);
+                                            ui.add(egui::Label::new(username).truncate());
                                         });
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                             if icon_button(ui, Icon::Open, "Details", 32.0, false) {
                                                 open_index = Some(*index);
+                                            }
+                                            if star_button(ui, *favorite) {
+                                                toggle_index = Some(*index);
                                             }
                                         });
                                     });
@@ -110,11 +127,25 @@ impl AegisApp {
             });
         }
 
+        if let Some(index) = toggle_index {
+            self.toggle_favorite(index);
+        }
         if let Some(index) = open_index {
             self.open_editor(Some(index));
         }
         if new_entry {
             self.open_editor(None);
+        }
+    }
+
+    fn toggle_favorite(&mut self, index: usize) {
+        let Some(session) = self.session.as_ref() else { return };
+        let mut candidate = session.vault().clone();
+        let entry = &mut candidate.entries[index];
+        entry.favorite = !entry.favorite;
+        let text = if entry.favorite { "Zu Favoriten hinzugefügt" } else { "Aus Favoriten entfernt" };
+        if self.commit(candidate) {
+            self.set_saved_status(text);
         }
     }
 
@@ -165,10 +196,12 @@ impl AegisApp {
     }
 
     pub(super) fn open_editor(&mut self, index: Option<usize>) {
-        let entry = match (index, &self.session) {
-            (Some(i), Some(session)) => session.vault().entries[i].clone(),
-            _ => Entry::default(),
-        };
+        let mut entry = Entry::default();
+        match (index, &self.session) {
+            (Some(i), Some(session)) => entry = session.vault().entries[i].clone(),
+            // Unter „Favoriten“ angelegt, soll der Eintrag dort auch erscheinen.
+            _ => entry.favorite = self.nav == Nav::Favorites,
+        }
         self.editor = Some(Editor {
             index,
             original: entry.clone(),

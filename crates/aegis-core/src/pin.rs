@@ -89,8 +89,13 @@ mod tests {
     }
 
     fn vault_with(title: &str) -> Vault {
-        let entry =
-            Entry { title: title.into(), username: String::new(), password: String::new(), notes: String::new() };
+        let entry = Entry {
+            title: title.into(),
+            username: String::new(),
+            password: String::new(),
+            notes: String::new(),
+            favorite: false,
+        };
         Vault { entries: vec![entry], pin: Some("482915".into()), stamp: None }
     }
 

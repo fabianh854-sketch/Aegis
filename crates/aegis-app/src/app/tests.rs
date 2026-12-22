@@ -717,6 +717,74 @@ fn search_opens_on_click_and_closes_when_it_is_not_needed() {
     assert!(!app.search_open, "nach dem Sperren wieder zu");
 }
 
+/// Stern und „Details“ der ersten Zeile und „Favoriten“ in der eingeklappten Seitenleiste.
+const FIRST_STAR: Pos2 = egui::pos2(776.0, 150.0);
+const FIRST_DETAILS: Pos2 = egui::pos2(816.0, 150.0);
+const FAVORITES_NAV: Pos2 = egui::pos2(28.0, 170.0);
+
+fn favorites(app: &AegisApp) -> Vec<bool> {
+    app.session.as_ref().expect("offen").vault().entries.iter().map(|e| e.favorite).collect()
+}
+
+#[test]
+fn star_marks_favorites_and_survives_a_restart() {
+    let (mut app, ctx) = ready_to_draw("favorites");
+    save_entry(&mut app, "Bank");
+    save_entry(&mut app, "GitHub");
+    click(&mut app, &ctx, FAVORITES_NAV);
+    let shown = drawn_texts(&mut app, &ctx);
+    assert!(shown.iter().any(|t| t.starts_with("Noch keine Favoriten")), "{shown:?}");
+
+    app.nav = Nav::Entries;
+    click(&mut app, &ctx, FIRST_STAR);
+    assert_eq!(favorites(&app), [true, false]);
+    assert_eq!(app.status, "Zu Favoriten hinzugefügt");
+    assert!(app.editor.is_none(), "der Stern öffnet den Eintrag nicht");
+
+    let mut app = app_at(app.files.clone());
+    master(&mut app, &ctx, MASTER);
+    assert_eq!(favorites(&app), [true, false]);
+
+    click(&mut app, &ctx, FAVORITES_NAV);
+    let shown = drawn_texts(&mut app, &ctx);
+    assert!(shown.iter().any(|t| t == "Bank") && !shown.iter().any(|t| t == "GitHub"), "{shown:?}");
+    click(&mut app, &ctx, FIRST_STAR);
+    assert_eq!(favorites(&app), [false, false]);
+    assert_eq!(app.status, "Aus Favoriten entfernt");
+}
+
+/// In den Favoriten hat eine Zeile eine andere Nummer als im Tresor.
+#[test]
+fn favorites_open_and_unmark_the_right_entry() {
+    let (mut app, ctx) = ready_to_draw("favorites-index");
+    save_entry(&mut app, "Bank");
+    app.nav = Nav::Favorites;
+    save_entry(&mut app, "GitHub");
+    assert_eq!(favorites(&app), [false, true], "unter „Favoriten“ angelegt ist gleich ein Favorit");
+
+    click(&mut app, &ctx, FIRST_DETAILS);
+    let editor = app.editor.as_mut().expect("Eintrag offen");
+    assert_eq!(editor.entry.title, "GitHub");
+    editor.entry.username = "fabelwesen".into();
+    app.save_editor();
+    assert_eq!(favorites(&app), [false, true], "Bearbeiten behält den Stern");
+
+    click(&mut app, &ctx, FIRST_STAR);
+    assert_eq!(favorites(&app), [false, false]);
+}
+
+/// Auch ein sehr langer Titel darf Stern und „Details“ nicht verdecken oder hinausschieben.
+#[test]
+fn long_titles_leave_room_for_the_star() {
+    let (mut app, ctx) = ready_to_draw("favorites-long");
+    save_entry(&mut app, &"Sehr langer Titel ".repeat(12));
+    app.sidebar_open = true;
+    click(&mut app, &ctx, FIRST_STAR);
+    assert_eq!(favorites(&app), [true]);
+    click(&mut app, &ctx, FIRST_DETAILS);
+    assert!(app.editor.is_some());
+}
+
 #[test]
 fn icon_buttons_have_a_name_for_screen_readers() {
     let (mut app, ctx) = ready_to_draw("icon-names");
@@ -727,7 +795,7 @@ fn icon_buttons_have_a_name_for_screen_readers() {
         update.nodes.iter().filter_map(|(_, node)| node.name().map(str::to_owned)).collect()
     };
     let list = names(&mut app);
-    for name in ["Suchen", "Neuer Eintrag", "Details"] {
+    for name in ["Suchen", "Neuer Eintrag", "Zu Favoriten hinzufügen", "Details"] {
         assert!(list.iter().any(|n| n == name), "{name} fehlt in {list:?}");
     }
     app.open_editor(Some(0));

@@ -405,7 +405,13 @@ mod tests {
     }
 
     fn entry(title: &str) -> Entry {
-        Entry { title: title.into(), username: "fabian".into(), password: "geheim".into(), notes: String::new() }
+        Entry {
+            title: title.into(),
+            username: "fabian".into(),
+            password: "geheim".into(),
+            notes: String::new(),
+            favorite: false,
+        }
     }
 
     fn with_entry(title: &str) -> Vault {
@@ -910,15 +916,25 @@ mod tests {
         assert!(!shares_password(&files, &files.vault), "keine Tresordatei");
     }
 
-    /// v0.3.6 liest die neuen Dateien weiter: gleiches Format, das zusätzliche Feld wird überlesen.
+    /// v0.3.6 liest die neuen Dateien weiter: gleiches Format, zusätzliche Felder werden überlesen.
     #[test]
     fn file_format_stays_readable_for_older_versions() {
         #[derive(serde::Deserialize)]
+        struct OldEntry {
+            title: String,
+        }
+        #[derive(serde::Deserialize)]
         struct OldVault {
-            entries: Vec<Entry>,
+            entries: Vec<OldEntry>,
             pin: Option<String>,
         }
         let (files, _) = two_saves("f_compat");
+        let mut session = open(&files, b"master").unwrap();
+        let mut vault = session.vault().clone();
+        vault.entries[0].favorite = true;
+        session.commit(vault).unwrap();
+        drop(session);
+        assert!(open(&files, b"master").unwrap().vault().entries[0].favorite);
         let data = fs::read(&files.vault).unwrap();
         assert_eq!(&data[..5], b"AEGS\x01");
         let l = Loaded::with_master(&files.vault, b"master").unwrap();
