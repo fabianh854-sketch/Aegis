@@ -8,6 +8,8 @@ use std::{
     time::Duration,
 };
 
+use aegis_ui::theme;
+use aegis_update::APP_EXE;
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Layout, Margin, Rect, RichText, Rounding, Sense, Stroke, UiBuilder,
     ViewportCommand,
@@ -16,7 +18,6 @@ use eframe::egui::{
 use crate::{
     install::{self, Existing, Options, Places, Step},
     payload::Payload,
-    theme,
 };
 
 const TITLE_BAR_HEIGHT: f32 = 40.0;
@@ -201,7 +202,7 @@ impl Wizard {
     fn finish(&mut self, ctx: &egui::Context) {
         if self.page == Page::Done && self.launch && matches!(self.outcome, Some(Ok(()))) {
             let dir = PathBuf::from(self.dir_text.trim());
-            let _ = Command::new(dir.join("aegis.exe")).current_dir(&dir).spawn();
+            let _ = Command::new(dir.join(APP_EXE)).current_dir(&dir).spawn();
         }
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }

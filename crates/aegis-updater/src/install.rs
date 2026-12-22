@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use aegis_update::{sha256_hex, FileEntry, Manifest, UpdateError};
+use aegis_update::{sha256_hex, FileEntry, Manifest, UpdateError, APP_EXE, UPDATER_EXE};
 
 use crate::{
     fetch::Fetch,
@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// Die einzigen Dateien, die der Updater jemals schreibt oder ersetzt.
-const FILES: [&str; 2] = ["aegis.exe", "aegis-updater.exe"];
+const FILES: [&str; 2] = [APP_EXE, UPDATER_EXE];
 
 fn io_err(context: &str, e: io::Error) -> UpdateError {
     UpdateError::Io(format!("{context}: {e}"))

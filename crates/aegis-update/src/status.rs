@@ -1,16 +1,14 @@
 //! Statusdatei `update.json`: Der Updater schreibt sie, die App liest sie.
 
 use std::{
-    fs::{self, OpenOptions},
-    io::Write,
+    fs,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
 
-use crate::{manifest::UpdateError, version::Version};
+use crate::{files::write_atomic, manifest::UpdateError, version::Version};
 
 /// Ergebnis der letzten Update-Prüfung.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -61,33 +59,10 @@ impl UpdateStatus {
     }
 }
 
-fn io_err(e: std::io::Error) -> UpdateError {
-    UpdateError::Io(e.to_string())
-}
-
-/// Schreibt atomar: Temp-Datei im selben Ordner, dann umbenennen.
+/// Schreibt die Statusdatei atomar.
 pub fn write_status(path: &Path, status: &UpdateStatus) -> Result<(), UpdateError> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
     let data = serde_json::to_vec(status).map_err(|e| UpdateError::BadFormat(e.to_string()))?;
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent).map_err(io_err)?;
-    }
-    let mut name = path.as_os_str().to_owned();
-    name.push(format!(".{}-{}.tmp", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
-    let tmp = PathBuf::from(name);
-
-    let result = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        file.write_all(&data)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, path) // unter Windows wird die Zieldatei ersetzt
-    })();
-    if let Err(e) = result {
-        let _ = fs::remove_file(&tmp); // Aufräumen; der eigentliche Fehler geht an den Aufrufer
-        return Err(io_err(e));
-    }
-    Ok(())
+    write_atomic(path, &data).map_err(|e| UpdateError::Io(e.to_string()))
 }
 
 /// Liest die Statusdatei; jedes Problem (fehlt, kaputt, unbekannt) ergibt `None`.
@@ -118,6 +93,7 @@ pub fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     fn temp_dir(name: &str) -> PathBuf {
         static N: AtomicU64 = AtomicU64::new(0);

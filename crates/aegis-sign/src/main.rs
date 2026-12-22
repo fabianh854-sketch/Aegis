@@ -4,7 +4,7 @@
 
 mod build;
 
-use aegis_update::{now, Manifest, Version, TRUSTED_KEYS};
+use aegis_update::{now, Manifest, Version, MANIFEST_NAME, SIGNATURE_NAME, TRUSTED_KEYS};
 use minisign::{KeyPair, PublicKey, SecretKey};
 use std::{
     collections::HashMap,
@@ -12,9 +12,6 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
 };
-
-const MANIFEST_NAME: &str = "aegis-manifest.json";
-const SIG_NAME: &str = "aegis-manifest.json.minisig";
 
 fn usage() -> String {
     "Verwendung:\n  \
@@ -76,8 +73,8 @@ fn sign_and_write(manifest: &Manifest, sk: &SecretKey, pk: &PublicKey, out: &Pat
     build::self_check(&json, &sig, TRUSTED_KEYS, at)?;
     fs::create_dir_all(out).map_err(|e| format!("{} anlegen: {e}", out.display()))?;
     fs::write(out.join(MANIFEST_NAME), &json).map_err(|e| format!("Manifest schreiben: {e}"))?;
-    fs::write(out.join(SIG_NAME), sig).map_err(|e| format!("Signatur schreiben: {e}"))?;
-    println!("Geschrieben: {} und {}", out.join(MANIFEST_NAME).display(), out.join(SIG_NAME).display());
+    fs::write(out.join(SIGNATURE_NAME), sig).map_err(|e| format!("Signatur schreiben: {e}"))?;
+    println!("Geschrieben: {} und {}", out.join(MANIFEST_NAME).display(), out.join(SIGNATURE_NAME).display());
     Ok(())
 }
 

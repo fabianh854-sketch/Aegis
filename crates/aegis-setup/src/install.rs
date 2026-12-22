@@ -8,21 +8,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use aegis_update::Version;
+use aegis_update::{Version, APP_EXE, UNINSTALL_KEY, UPDATER_EXE};
 
 use crate::payload::Payload;
 
 const DISPLAY_NAME: &str = "Aegis";
 const PUBLISHER: &str = "Aegis";
 const REPO_URL: &str = "https://github.com/fabianh854-sketch/Aegis";
-/// HKCU: Eintrag unter „Einstellungen → Apps“ (und „Programme und Features“).
-const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Aegis";
 const SHELL_FOLDERS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
 const SHORTCUT: &str = "Aegis.lnk";
 pub const UNINSTALLER: &str = "uninstall.exe";
 /// Alles, was im Programmordner von Aegis stammt. Nur diese Dateien (und ihre `.new`/`.old`-Reste
 /// vom Updater) löscht die Deinstallation; der Ordner selbst nur, wenn er danach leer ist.
-const OWN_FILES: [&str; 3] = ["aegis.exe", "aegis-updater.exe", UNINSTALLER];
+const OWN_FILES: [&str; 3] = [APP_EXE, UPDATER_EXE, UNINSTALLER];
 
 /// Orte, an denen Aegis etwas ablegt. In Tests zeigen sie in einen Temp-Ordner.
 #[derive(Debug, Clone)]
@@ -93,7 +91,7 @@ pub fn find_existing() -> Option<Existing> {
 /// Fehlt das Programm im eingetragenen Ordner, wird nichts Neueres ersetzt.
 pub fn downgrade_problem(existing: &Existing, new: Version) -> Option<String> {
     let installed: Version = existing.version.parse().ok()?;
-    (installed > new && existing.dir.join("aegis.exe").is_file()).then(|| {
+    (installed > new && existing.dir.join(APP_EXE).is_file()).then(|| {
         format!(
             "Installiert ist bereits Aegis v{installed}. Dieser Installer enthält die ältere Version v{new} \
              und könnte geschlossene Sicherheitslücken zurückbringen. Bitte den neuesten Installer \
@@ -119,13 +117,10 @@ pub fn install(
     progress(Step::Files);
     fs::create_dir_all(&opts.dir).map_err(|e| format!("Zielordner konnte nicht angelegt werden: {e}"))?;
     let uninstaller = fs::read(setup_exe).map_err(|e| format!("Installer konnte nicht gelesen werden: {e}"))?;
-    replace_files(
-        &opts.dir,
-        &[("aegis.exe", payload.app), ("aegis-updater.exe", payload.updater), (UNINSTALLER, &uninstaller)],
-    )?;
+    replace_files(&opts.dir, &[(APP_EXE, payload.app), (UPDATER_EXE, payload.updater), (UNINSTALLER, &uninstaller)])?;
 
     progress(Step::Shortcuts);
-    let app = opts.dir.join("aegis.exe");
+    let app = opts.dir.join(APP_EXE);
     for (wanted, folder) in [(opts.start_menu, &places.start_menu), (opts.desktop, &places.desktop)] {
         let link = folder.join(SHORTCUT);
         if wanted {
@@ -227,7 +222,7 @@ fn register_app(payload: &Payload, dir: &Path) -> Result<(), String> {
     let err = |e: io::Error| format!("Eintrag unter „Apps“ konnte nicht geschrieben werden: {e}");
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(UNINSTALL_KEY).map_err(err)?;
     let dir_text = dir.display().to_string();
-    let app = dir.join("aegis.exe").display().to_string();
+    let app = dir.join(APP_EXE).display().to_string();
     let uninstall = format!("\"{}\" --uninstall", dir.join(UNINSTALLER).display());
     let strings = [
         ("DisplayName", DISPLAY_NAME.to_string()),
@@ -288,7 +283,7 @@ pub fn uninstall(dir: &Path, places: &Places, remove_data: bool, unregister: boo
     for name in OWN_FILES {
         for file in [name.to_string(), format!("{name}.new"), format!("{name}.old")] {
             remove_if_exists(&dir.join(&file)).map_err(|e| {
-                if file == "aegis.exe" && e.contains("Zugriff") {
+                if file == APP_EXE && e.contains("Zugriff") {
                     "Aegis läuft gerade. Bitte Aegis schließen und erneut versuchen.".to_string()
                 } else {
                     e

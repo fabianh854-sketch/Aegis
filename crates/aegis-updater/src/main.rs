@@ -13,7 +13,7 @@ mod testutil;
 use std::path::{Path, PathBuf};
 
 use aegis_update::{
-    installed, now, staging_dir, status_path, write_status, Decision, UpdateError, UpdateStatus, TRUSTED_KEYS,
+    installed, now, staging_dir, status_path, write_status, Decision, UpdateError, UpdateStatus, APP_EXE, TRUSTED_KEYS,
 };
 
 use crate::{
@@ -114,7 +114,7 @@ fn install(fetch: &dyn Fetch, target: &Path, wait_pid: u32) -> Result<Installed,
 
 /// Startet `aegis.exe` aus dem Zielordner.
 fn start_aegis(target: &Path) {
-    let _ = std::process::Command::new(target.join("aegis.exe")).current_dir(target).spawn();
+    let _ = std::process::Command::new(target.join(APP_EXE)).current_dir(target).spawn();
 }
 
 /// Status nach `--install`; jeder Fehler ist als Installationsfehler markiert.

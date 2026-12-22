@@ -4,10 +4,29 @@
     Gemeinsame Funktionen für release.ps1 und refresh-manifest.ps1 (wird per Dot-Sourcing geladen).
 
 .DESCRIPTION
-    Bis auf Get-AegisReleases sind alle Funktionen rein (kein Netz, keine Dateien) und lassen sich mit
-    festen Beispieldaten prüfen. Ein Release-Objekt hat die Felder tagName, isDraft, isPrerelease und
+    Bis auf Invoke-Native, Get-NativeOutput und Get-AegisReleases sind alle Funktionen rein (kein Netz,
+    keine Dateien) und lassen sich mit festen Beispieldaten prüfen. Ein Release-Objekt hat die Felder tagName, isDraft, isPrerelease und
     assets (Liste der Dateinamen).
 #>
+
+# Führt einen nativen Befehl aus und bricht bei Exit-Code <> 0 ab (ErrorActionPreference greift dafür nicht).
+function Invoke-Native {
+    param([Parameter(Mandatory)][string]$Exe, [string[]]$ArgList = @())
+    & $Exe @ArgList
+    if ($LASTEXITCODE -ne 0) {
+        throw "Befehl fehlgeschlagen (Exit $LASTEXITCODE): $Exe $($ArgList -join ' ')"
+    }
+}
+
+# Wie Invoke-Native, liefert aber die Ausgabe zeilenweise zurück.
+function Get-NativeOutput {
+    param([Parameter(Mandatory)][string]$Exe, [string[]]$ArgList = @())
+    $out = & $Exe @ArgList
+    if ($LASTEXITCODE -ne 0) {
+        throw "Befehl fehlgeschlagen (Exit $LASTEXITCODE): $Exe $($ArgList -join ' ')"
+    }
+    return ,@($out)   # Komma: auch bei einer einzigen Zeile ein Array liefern
+}
 
 # Version wie im Updater (aegis-update/src/version.rs): MAJOR.MINOR.PATCH, optional mit führendem v,
 # nur Ziffern, keine führende Null. Alles andere ergibt $null.

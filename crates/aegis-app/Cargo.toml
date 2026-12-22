@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 aegis-core = { path = "../aegis-core" }
+aegis-ui = { path = "../aegis-ui" }
 aegis-update = { path = "../aegis-update" }
 eframe = "0.29"
 arboard = { version = "3.6", default-features = false }

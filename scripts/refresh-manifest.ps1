@@ -27,23 +27,6 @@ $Work = $null
 
 . (Join-Path $PSScriptRoot 'release-helpers.ps1')
 
-function Invoke-Native {
-    param([Parameter(Mandatory)][string]$Exe, [string[]]$ArgList = @())
-    & $Exe @ArgList
-    if ($LASTEXITCODE -ne 0) {
-        throw "Befehl fehlgeschlagen (Exit $LASTEXITCODE): $Exe $($ArgList -join ' ')"
-    }
-}
-
-function Get-NativeOutput {
-    param([Parameter(Mandatory)][string]$Exe, [string[]]$ArgList = @())
-    $out = & $Exe @ArgList
-    if ($LASTEXITCODE -ne 0) {
-        throw "Befehl fehlgeschlagen (Exit $LASTEXITCODE): $Exe $($ArgList -join ' ')"
-    }
-    return ,@($out)   # Komma: auch bei einer einzigen Zeile ein Array liefern
-}
-
 try {
     foreach ($tool in 'git', 'cargo', 'gh') {
         if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {

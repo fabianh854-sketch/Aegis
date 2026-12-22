@@ -129,6 +129,7 @@ name = "aegis-app"
 version = "0.3.5"
 dependencies = [
  "aegis-core",
+ "aegis-ui",
  "aegis-update",
  "arboard",
  "eframe",
@@ -158,6 +159,7 @@ dependencies = [
 name = "aegis-setup"
 version = "0.3.5"
 dependencies = [
+ "aegis-ui",
  "aegis-update",
  "eframe",
  "embed-resource",
@@ -174,6 +176,13 @@ dependencies = [
  "minisign",
  "rpassword",
  "serde_json",
+]
+
+[[package]]
+name = "aegis-ui"
+version = "0.3.5"
+dependencies = [
+ "eframe",
 ]
 
 [[package]]

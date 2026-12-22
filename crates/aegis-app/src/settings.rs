@@ -1,10 +1,8 @@
 //! Dauerhafte Einstellungen in `%APPDATA%\Aegis\settings.json`.
 
 use std::{
-    fs::{self, OpenOptions},
-    io::Write,
+    fs,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 use serde::{Deserialize, Serialize};
@@ -37,28 +35,10 @@ pub fn load(path: &Path) -> Persisted {
     fs::read(path).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
 }
 
-/// Schreibt atomar: Temp-Datei im selben Ordner, dann umbenennen.
+/// Schreibt die Einstellungen atomar.
 pub fn save(path: &Path, p: &Persisted) -> std::io::Result<()> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
     let data = serde_json::to_vec_pretty(p).map_err(std::io::Error::other)?;
-    if let Some(parent) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)?;
-    }
-    let mut name = path.as_os_str().to_owned();
-    name.push(format!(".{}-{}.tmp", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
-    let tmp = PathBuf::from(name);
-
-    let result = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        file.write_all(&data)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, path) // unter Windows wird die Zieldatei ersetzt
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp); // Aufräumen; der eigentliche Fehler geht an den Aufrufer
-    }
-    result
+    aegis_update::write_atomic(path, &data)
 }
 
 #[cfg(test)]

@@ -1,0 +1,249 @@
+//! Startbildschirm, Update-Prüfung und Start des Updaters.
+
+use std::time::{Duration, Instant};
+
+use aegis_ui::theme;
+use aegis_update::UpdateStatus;
+use eframe::egui::{self, Align, Layout, Rect, RichText, UiBuilder, ViewportCommand};
+
+use super::{title_bar::app_version, widgets::unlock_button, AegisApp};
+use crate::updates;
+
+/// Wie oft die Statusdatei des Updaters während einer Prüfung gelesen wird.
+const UPDATE_POLL_EVERY: Duration = Duration::from_millis(500);
+/// So lange wird höchstens auf das Ergebnis der Update-Prüfung gewartet.
+const UPDATE_POLL_FOR: Duration = Duration::from_secs(2 * 60);
+/// So lange bleibt der Startbildschirm mindestens stehen, damit er nicht nur aufblitzt.
+const SPLASH_MIN: Duration = Duration::from_millis(900);
+/// Spätestens dann geht es zum Entsperren; die Prüfung läuft im Hintergrund weiter.
+const SPLASH_MAX: Duration = Duration::from_secs(8);
+
+/// Wartet auf das Ergebnis einer laufenden Update-Prüfung des Updaters.
+pub(super) struct UpdatePoll {
+    /// Startzeit (Unix-Sekunden): nur Ergebnisse ab diesem Zeitpunkt zählen.
+    started_at: u64,
+    give_up_at: Instant,
+    next_read: Instant,
+    /// „Jetzt nach Updates suchen“: auch „kein Update“ und Fehler melden (die Startprüfung bleibt still).
+    manual: bool,
+}
+
+/// Klick auf den Update-Hinweis.
+pub(super) enum BannerAction {
+    Install,
+    Later,
+    /// Installationsfehler gelesen und geschlossen.
+    DismissInstallFailure,
+    /// Startbildschirm verlassen, ohne etwas am Update zu ändern.
+    Continue,
+}
+
+/// Startbildschirm beim Öffnen der App, solange die Update-Prüfung läuft.
+pub(super) struct Splash {
+    pub(super) shown_at: Instant,
+}
+
+/// Wie es auf dem Startbildschirm weitergeht.
+#[derive(Debug, PartialEq)]
+enum SplashStep {
+    /// Prüfung läuft noch (oder Mindestzeit nicht um): weiter warten.
+    Wait,
+    /// Update gefunden: auf dem Startbildschirm anbieten.
+    Offer,
+    /// Kein Update, Fehler oder Zeit abgelaufen: weiter zum Entsperren.
+    Leave,
+}
+
+/// Entscheidet anhand der verstrichenen Zeit, ob die Prüfung noch läuft, und ihres Ergebnisses.
+fn splash_step(elapsed: Duration, checking: bool, status: Option<&UpdateStatus>) -> SplashStep {
+    let found = matches!(status, Some(UpdateStatus::Available { .. }));
+    if found && !checking {
+        SplashStep::Offer
+    } else if elapsed >= SPLASH_MAX {
+        SplashStep::Leave
+    } else if checking || elapsed < SPLASH_MIN {
+        SplashStep::Wait
+    } else {
+        SplashStep::Leave
+    }
+}
+
+impl AegisApp {
+    /// Schaltet den Startbildschirm weiter, sobald die Prüfung fertig ist (oder zu lange dauert).
+    pub(super) fn advance_splash(&mut self, ctx: &egui::Context, now: Instant) {
+        let Some(splash) = &self.splash else { return };
+        let elapsed = now.duration_since(splash.shown_at);
+        match splash_step(elapsed, self.update_poll.is_some(), self.update_status.as_ref()) {
+            SplashStep::Leave => self.splash = None,
+            SplashStep::Offer => {}
+            SplashStep::Wait => ctx.request_repaint_after(Duration::from_millis(100)),
+        }
+    }
+
+    /// Startbildschirm: Schild, Name, Version und Stand der Update-Prüfung.
+    /// Ist ein Update da, wird es hier angeboten; sonst geht es von allein zum Entsperren.
+    pub(super) fn splash_view(&mut self, ui: &mut egui::Ui) -> Option<BannerAction> {
+        let logo = self
+            .logo
+            .get_or_insert_with(|| {
+                ui.ctx().load_texture("aegis-logo", splash_logo_image(), egui::TextureOptions::LINEAR)
+            })
+            .id();
+        let offer = match &self.update_status {
+            Some(UpdateStatus::Available { version, security, .. }) if self.update_poll.is_none() => {
+                Some((version.to_string(), *security))
+            }
+            _ => None,
+        };
+
+        let height = if offer.is_some() { 420.0 } else { 300.0 };
+        let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, height));
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Center)));
+        ui.spacing_mut().item_spacing.y = 8.0;
+
+        ui.add(egui::Image::new((logo, egui::vec2(96.0, 96.0))));
+        ui.add_space(8.0);
+        ui.label(theme::heading("Aegis", 34.0));
+        ui.label(theme::muted(app_version(), 13.0).monospace());
+        ui.add_space(20.0);
+
+        let mut action = None;
+        match offer {
+            None => {
+                ui.horizontal(|ui| {
+                    // Spinner und Text zusammen mittig: Breite vorher bekannt machen.
+                    let text_width = 140.0;
+                    ui.add_space((ui.available_width() - text_width - 22.0) / 2.0);
+                    ui.add(egui::Spinner::new().size(14.0).color(theme::MUTED));
+                    ui.label(theme::muted("Suche nach Updates…", 13.0));
+                });
+                ui.add_space(16.0);
+                if ui.add(theme::link_button("Überspringen", theme::MUTED, 13.0)).clicked() {
+                    action = Some(BannerAction::Continue);
+                }
+            }
+            Some((version, security)) => {
+                let (title, color) = if security {
+                    (format!("Sicherheitsupdate v{version}"), theme::DANGER)
+                } else {
+                    (format!("Update auf v{version} verfügbar"), theme::TEXT)
+                };
+                ui.label(theme::medium(title, 17.0).color(color));
+                let text = if security {
+                    "Diese Version schließt eine Sicherheitslücke. Bitte jetzt aktualisieren."
+                } else {
+                    "Aegis wird kurz geschlossen, aktualisiert und danach neu gestartet."
+                };
+                ui.label(RichText::new(text).size(14.0).color(theme::MUTED));
+                ui.add_space(12.0);
+                if unlock_button(&mut ui, "Jetzt aktualisieren", false).clicked() {
+                    action = Some(BannerAction::Install);
+                }
+                ui.add_space(6.0);
+                if ui.add(theme::link_button("Später", theme::MUTED, 13.0)).clicked() {
+                    action = Some(BannerAction::Later);
+                }
+            }
+        }
+        action
+    }
+
+    /// Startet `--check` und wartet danach auf ein frisches Ergebnis in `update.json`.
+    pub(super) fn start_update_check(&mut self, manual: bool) -> std::io::Result<()> {
+        let updater = self
+            .updater
+            .clone()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "Updater nicht gefunden"))?;
+        let started_at = aegis_update::now();
+        updates::spawn_check(&updater)?;
+        let now = Instant::now();
+        self.update_poll = Some(UpdatePoll {
+            started_at,
+            give_up_at: now + UPDATE_POLL_FOR,
+            next_read: now + UPDATE_POLL_EVERY,
+            manual,
+        });
+        Ok(())
+    }
+
+    /// Liest regelmäßig die Statusdatei, bis ein Ergebnis dieser Prüfung da ist (höchstens 2 Minuten).
+    pub(super) fn poll_update_status(&mut self, ctx: &egui::Context, now: Instant) {
+        let Some(poll) = &mut self.update_poll else { return };
+        if now >= poll.next_read {
+            poll.next_read = now + UPDATE_POLL_EVERY;
+            let fresh = aegis_update::status_path()
+                .and_then(|path| aegis_update::read_status(&path))
+                .filter(|status| updates::is_fresh(status, poll.started_at));
+            if let Some(status) = fresh {
+                let manual = poll.manual;
+                self.update_poll = None;
+                if manual {
+                    match updates::check_notice(&status) {
+                        Some((text, error)) => self.set_status(text, error),
+                        // Ausdrücklich gesucht: ein früheres „Später“ gilt dann nicht mehr.
+                        None => self.update_dismissed = false,
+                    }
+                }
+                self.update_status = Some(status);
+                return;
+            }
+        }
+        if now >= poll.give_up_at {
+            let manual = poll.manual;
+            self.update_poll = None;
+            if manual {
+                self.set_status(updates::CHECK_TIMEOUT_NOTICE, true);
+            }
+        } else {
+            ctx.request_repaint_after(poll.next_read.saturating_duration_since(now));
+        }
+    }
+
+    /// „Aktualisieren“: sperrt, startet den Updater und schließt die App, damit er sie ersetzen kann.
+    pub(super) fn install_update(&mut self, ctx: &egui::Context) {
+        let Some(updater) = self.updater.clone() else {
+            self.set_status("Updater konnte nicht gestartet werden: nicht gefunden", true);
+            return;
+        };
+        if self.session.is_some() {
+            self.lock(ctx); // leert auch die Zwischenablage, falls so eingestellt
+        }
+        match updates::spawn_install(&updater) {
+            Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Err(e) => self.set_status(format!("Updater konnte nicht gestartet werden: {e}"), true),
+        }
+    }
+}
+
+/// Großes Schild für den Startbildschirm, aus `assets/icon/aegis-256.png`.
+fn splash_logo_image() -> egui::ColorImage {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon/aegis-256.png"))
+        .expect("eingebettetes App-Icon ist ein gültiges PNG");
+    egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn available(security: bool) -> UpdateStatus {
+        UpdateStatus::Available { checked_at: 1, version: "0.9.0".parse().unwrap(), security }
+    }
+
+    #[test]
+    fn splash_waits_offers_or_leaves() {
+        let ms = Duration::from_millis;
+        let none = UpdateStatus::None { checked_at: 1 };
+        // Prüfung läuft: warten, bis höchstens SPLASH_MAX.
+        assert_eq!(splash_step(ms(100), true, None), SplashStep::Wait);
+        assert_eq!(splash_step(SPLASH_MAX, true, None), SplashStep::Leave);
+        // Schnelles Ergebnis „kein Update“: erst nach der Mindestzeit weiter.
+        assert_eq!(splash_step(ms(100), false, Some(&none)), SplashStep::Wait);
+        assert_eq!(splash_step(SPLASH_MIN, false, Some(&none)), SplashStep::Leave);
+        // Update gefunden: anbieten, auch nach SPLASH_MAX (der Nutzer entscheidet).
+        assert_eq!(splash_step(ms(100), false, Some(&available(false))), SplashStep::Offer);
+        assert_eq!(splash_step(SPLASH_MAX * 2, false, Some(&available(true))), SplashStep::Offer);
+        // Altes Ergebnis während einer neuen Prüfung zählt noch nicht.
+        assert_eq!(splash_step(ms(100), true, Some(&available(false))), SplashStep::Wait);
+    }
+}
