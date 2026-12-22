@@ -197,15 +197,19 @@ pub(super) fn row_button(text: &str) -> egui::Button<'static> {
     theme::secondary_button(text).min_size(egui::vec2(0.0, 34.0))
 }
 
-/// Längen-Regler wie im Entwurf: „Länge“ darüber, grüne Spur, Zahl als Griff, 12 und 32 an den Enden.
+/// Längen-Regler in einer Zeile: „Länge“, grüne Spur, Zahl als Griff, 12 und 32 an den Enden.
 pub(super) fn length_slider(ui: &mut egui::Ui, value: &mut usize, min: usize, max: usize) -> bool {
-    ui.horizontal(|ui| {
-        ui.set_min_height(40.0);
-        ui.label(RichText::new("Länge").size(15.0));
-    });
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.0), Sense::click_and_drag());
-    let y = rect.top() + 18.0;
-    let track = Rect::from_min_max(egui::pos2(rect.left() + 28.0, y - 2.0), egui::pos2(rect.right() - 28.0, y + 2.0));
+    let (rect, response) = ui
+        .horizontal(|ui| {
+            // Vor dem Text, damit er auf Höhe der Spur steht.
+            ui.set_min_height(32.0);
+            ui.spacing_mut().item_spacing.x = 20.0;
+            ui.label(RichText::new("Länge").size(15.0));
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), Sense::click_and_drag())
+        })
+        .inner;
+    let y = rect.center().y;
+    let track = Rect::from_min_max(egui::pos2(rect.left() + 38.0, y - 2.0), egui::pos2(rect.right() - 38.0, y + 2.0));
 
     let mut changed = false;
     if response.clicked() || response.dragged() {

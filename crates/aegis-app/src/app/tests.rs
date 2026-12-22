@@ -619,6 +619,49 @@ fn generated_password_cannot_be_selected_and_copied() {
     assert_eq!(*app.gen_password, secret, "kein Klick hat ein neues Passwort erzeugt");
 }
 
+/// Rechteck jedes gezeichneten Textes, der `text` enthält, auf das Sichtbare beschnitten.
+fn visible_text(shapes: &[egui::epaint::ClippedShape], text: &str) -> Vec<(Rect, Rect)> {
+    let mut found = Vec::new();
+    for clipped in shapes {
+        if let egui::Shape::Text(shape) = &clipped.shape {
+            if shape.galley.text().contains(text) {
+                let full = shape.visual_bounding_rect();
+                found.push((full, full.intersect(clipped.clip_rect)));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn generator_shows_every_option_without_cutting_it_off() {
+    let (mut app, ctx) = ready_to_draw("generator-layout");
+    app.nav = Nav::Generator;
+    app.gen_opts.length = 32;
+    app.regenerate();
+    for sidebar_open in [false, true] {
+        app.sidebar_open = sidebar_open;
+        let window = Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0));
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            let input = egui::RawInput { screen_rect: Some(window), ..Default::default() };
+            shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
+        }
+        // Von oben nach unten: Passwort, Knöpfe, Länge, dann die übrigen Einstellungen.
+        let password = app.gen_password.to_string();
+        let order = [&password, "Kopieren", "Länge", "Großbuchstaben", "Symbole", "Mehrdeutige Zeichen ausschließen"];
+        let mut above = 0.0;
+        for text in order {
+            let found = visible_text(&shapes, text);
+            let [(full, visible)] = found[..] else { panic!("„{text}“ {} mal gezeichnet", found.len()) };
+            assert_eq!(full, visible, "„{text}“ ist abgeschnitten (Seitenleiste offen: {sidebar_open})");
+            assert!(window.shrink(16.0).contains_rect(full), "„{text}“ ragt aus dem Fenster: {full:?}");
+            assert!(full.top() >= above, "„{text}“ steht nicht unter dem vorigen Element");
+            above = full.bottom();
+        }
+    }
+}
+
 #[test]
 fn sidebar_starts_collapsed() {
     assert!(!AegisApp::default().sidebar_open);

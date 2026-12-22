@@ -21,16 +21,17 @@ impl AegisApp {
         ui.label(theme::heading("Passwortgenerator", 28.0));
         ui.add_space(4.0);
 
-        theme::plain_card(theme::SURFACE_HI, Margin::same(18.0)).show(ui, |ui| {
+        // Passwort und Länge stehen fest, nur die übrigen Einstellungen darunter scrollen.
+        theme::plain_card(theme::SURFACE_HI, Margin::symmetric(18.0, 14.0)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 14.0;
+            ui.spacing_mut().item_spacing.y = 10.0;
             let shown = if self.gen_password.is_empty() {
                 "Mindestens eine Zeichengruppe wählen".to_string()
             } else {
                 self.gen_password.to_string()
             };
             // Nicht markierbar, sonst kopiert Strg+C an der geschützten Zwischenablage vorbei.
-            let text = RichText::new(shown).size(22.0).family(theme::mono_medium());
+            let text = RichText::new(shown).size(20.0).family(theme::mono_medium());
             ui.add(egui::Label::new(text).selectable(false));
             ui.horizontal(|ui| {
                 // Balken auf Höhe der 36 px hohen Buttons.
@@ -49,16 +50,21 @@ impl AegisApp {
                 });
             });
         });
-        ui.add_space(4.0);
-
-        ui.spacing_mut().item_spacing.y = 0.0;
         regenerate |= length_slider(ui, &mut self.gen_opts.length, 12, 32);
-        regenerate |= toggle_row(ui, "Großbuchstaben", None, &mut self.gen_opts.upper, 40.0);
-        regenerate |= toggle_row(ui, "Kleinbuchstaben", None, &mut self.gen_opts.lower, 40.0);
-        regenerate |= toggle_row(ui, "Zahlen", None, &mut self.gen_opts.digits, 40.0);
-        regenerate |= toggle_row(ui, "Symbole", None, &mut self.gen_opts.symbols, 40.0);
-        regenerate |=
-            toggle_row(ui, "Mehrdeutige Zeichen ausschließen", None, &mut self.gen_opts.exclude_ambiguous, 40.0);
+
+        theme::scroll_area(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let opts = &mut self.gen_opts;
+            for (label, value) in [
+                ("Großbuchstaben", &mut opts.upper),
+                ("Kleinbuchstaben", &mut opts.lower),
+                ("Zahlen", &mut opts.digits),
+                ("Symbole", &mut opts.symbols),
+                ("Mehrdeutige Zeichen ausschließen", &mut opts.exclude_ambiguous),
+            ] {
+                regenerate |= toggle_row(ui, label, None, value, 0.0);
+            }
+        });
 
         if copy {
             let secret = self.gen_password.clone();
