@@ -1,13 +1,18 @@
 //! Netzwerkfreie Bausteine für sichere Updates: Version, signiertes Manifest, Prüfung.
 
 mod files;
+mod key_change;
 mod keys;
 mod manifest;
 mod status;
 mod version;
 
-pub use files::{write_atomic, APP_EXE, MANIFEST_NAME, SIGNATURE_NAME, UNINSTALL_KEY, UPDATER_EXE};
-pub use keys::TRUSTED_KEYS;
+pub use files::{
+    write_atomic, APP_EXE, KEY_CHANGE_NAME, KEY_CHANGE_SIGNATURE_NAME, MANIFEST_NAME, SIGNATURE_NAME, UNINSTALL_KEY,
+    UPDATER_EXE,
+};
+pub use key_change::{verify_key_change, KeyChange, KeySet};
+pub use keys::{MAIN_KEY_SERIAL, RECOVERY_KEYS, TRUSTED_KEYS};
 pub use manifest::{
     decide, sha256_hex, verify, Decision, FileEntry, Manifest, UpdateError, REASON_CLOCK, VALIDITY_SECS,
 };

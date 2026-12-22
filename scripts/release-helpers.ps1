@@ -1,10 +1,10 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-    Gemeinsame Funktionen für release.ps1 und refresh-manifest.ps1 (wird per Dot-Sourcing geladen).
+    Gemeinsame Funktionen für die Skripte in diesem Ordner (wird per Dot-Sourcing geladen).
 
 .DESCRIPTION
-    Bis auf Invoke-Native, Get-NativeOutput und Get-AegisReleases sind alle Funktionen rein (kein Netz,
+    Bis auf Invoke-Native, Get-NativeOutput, Get-AegisReleases, Build-SignTool und Resolve-UsbRoot sind alle Funktionen rein (kein Netz,
     keine Dateien) und lassen sich mit festen Beispieldaten prüfen. Ein Release-Objekt hat die Felder tagName, isDraft, isPrerelease und
     assets (Liste der Dateinamen).
 #>
@@ -75,6 +75,53 @@ function Get-TrustedKeysFromSource {
         if ($key -cnotmatch '^RW[A-Za-z0-9+/]{54}$') { return @() }
     }
     return $entries
+}
+
+# Laufende Nummer des Hauptschlüssels aus dem Quelltext von keys.rs. Stände vor v0.3.6 kennen sie nicht: 0.
+function Get-MainKeySerialFromSource {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Source)
+    $m = [regex]::Match($Source, '(?m)^pub const MAIN_KEY_SERIAL: u32 = ([0-9]{1,9});')
+    if ($m.Success) { return [int]$m.Groups[1].Value }
+    if ($Source.Contains('MAIN_KEY_SERIAL')) { throw 'MAIN_KEY_SERIAL in keys.rs ist nicht lesbar.' }
+    return 0
+}
+
+# Baut aegis-sign aus dem sauberen, ausgecheckten Stand und liefert den Pfad. Das Werkzeug bekommt Passwörter;
+# deshalb nie aus einem Stand mit ungeprüften Änderungen.
+function Build-SignTool {
+    $dirty = Get-NativeOutput git @('status', '--porcelain')
+    if ($dirty.Count -gt 0) {
+        throw "Der Arbeitsbaum ist nicht sauber. Das Signierwerkzeug wird aus diesem Stand gebaut und bekommt deine Eingaben; deshalb nur mit sauberem, geprüftem Stand:`n$($dirty -join "`n")"
+    }
+    Write-Host 'Signierwerkzeug wird gebaut aus:' -ForegroundColor Cyan
+    # Out-Host: Die Ausgabe gehört auf den Bildschirm, nicht in den Rückgabewert.
+    Invoke-Native git @('-c', 'core.quotepath=off', '--no-pager', 'log', '-1', '--format=%h %an %s') | Out-Host
+    Invoke-Native cargo @('build', '--release', '--locked', '-p', 'aegis-sign') | Out-Host
+    $meta = (Get-NativeOutput cargo @('metadata', '--no-deps', '--format-version', '1', '--locked')) -join "`n" | ConvertFrom-Json
+    $exe = Join-Path $meta.target_directory 'release\aegis-sign.exe'
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Erwartete Datei fehlt nach dem Build: $exe" }
+    return $exe
+}
+
+# Wurzel des USB-Sticks, z. B. "E:\". Ohne Angabe wird der einzige angeschlossene USB-Datenträger genommen.
+function Resolve-UsbRoot {
+    param([AllowEmptyString()][string]$Drive)
+    if ($Drive) {
+        if ($Drive -notmatch '^[A-Za-z]:?\\?$') { throw "Ungültiges Laufwerk '$Drive'. Beispiel: -Drive E:" }
+        $letter = $Drive.Substring(0, 1).ToUpperInvariant()
+    }
+    else {
+        $letters = @(Get-Disk | Where-Object BusType -EQ 'USB' | Get-Partition | Where-Object DriveLetter |
+                ForEach-Object { [string]$_.DriveLetter })
+        if ($letters.Count -eq 0) { throw 'Kein USB-Stick gefunden. Einstecken oder das Laufwerk angeben, z. B. -Drive E:' }
+        if ($letters.Count -gt 1) {
+            throw "Mehrere USB-Laufwerke gefunden ($(($letters | ForEach-Object { "${_}:" }) -join ', ')). Bitte eines angeben, z. B. -Drive $($letters[0]):"
+        }
+        $letter = $letters[0]
+    }
+    if ("${letter}:" -eq $env:SystemDrive) { throw "$letter`: ist das Windows-Laufwerk. Der Notfallschlüssel gehört nur auf den Stick." }
+    if (-not (Test-Path -LiteralPath "${letter}:\")) { throw "Laufwerk ${letter}: ist nicht erreichbar." }
+    return "${letter}:\"
 }
 
 # Nur veröffentlichte Releases (kein Entwurf, kein Vorab-Release) mit gültigem Versions-Tag, mit Feld Version.

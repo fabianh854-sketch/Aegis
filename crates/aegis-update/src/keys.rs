@@ -1,10 +1,15 @@
-//! Vertrauenswürdige Minisign-Public-Keys (Base64, eine Zeile je Schlüssel).
+//! Vertrauenswürdige Minisign-Public-Keys (Base64). Von `aegis-sign rotate` erzeugt; das Format
+//! prüft ein Test in aegis-sign. Ablauf im Notfall: docs/notfall-schluesselwechsel.md
 
-/// Jeder Eintrag darf Release-Manifeste signieren. Ein Wechsel geht nur über ein Release,
-/// das mit einem hier bereits eingetragenen Schlüssel signiert ist.
+/// Der Hauptschlüssel signiert die Release-Manifeste.
 pub const TRUSTED_KEYS: &[&str] = &[
-    // Hauptschlüssel, Key-ID 61B77B041B1F5258, erzeugt am 2026-12-21.
+    // Key-ID 61B77B041B1F5258
     "RWRYUh8bBHu3Yf4urLMnCQHUtXhixoE04+ywzqGR977xc3XHk8Gj91cG",
-    // Der alte Schlüssel C4FE01C4EC24E778 (privater Teil verloren) wurde mit v0.3.3 entfernt;
-    // v0.3.2 als Vorgänger ist bereits mit dem neuen Schlüssel signiert.
 ];
+
+/// Laufende Nummer des Hauptschlüssels. Ein signierter Schlüsselwechsel gilt nur mit höherer Nummer.
+pub const MAIN_KEY_SERIAL: u32 = 0;
+
+/// Notfallschlüssel (nur offline auf dem USB-Stick). Er darf ausschließlich einen Schlüsselwechsel
+/// signieren, keine Manifeste.
+pub const RECOVERY_KEYS: &[&str] = &[];

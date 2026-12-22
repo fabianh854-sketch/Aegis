@@ -17,6 +17,10 @@
       6. Zip + .sha256 und Installer (aegis-vX.Y.Z-setup.exe, mit den signierten Dateien) + .sha256 bauen,
          Release mit allen Dateien auf GitHub veröffentlichen.
 
+    Wechselt das Release den Hauptschlüssel (scripts\change-main-key.ps1, erkennbar an MAIN_KEY_SERIAL in keys.rs),
+    ist -Security Pflicht. Das Manifest des Vorgängers wird dann nicht herangezogen: Es ist mit dem alten, nicht
+    mehr vertrauenswürdigen Schlüssel signiert.
+
     Gebaut wird in einem frischen Ordner unter $env:TEMP; ins Repository wird nie geschrieben.
 
 .PARAMETER Version
@@ -158,8 +162,37 @@ try {
     $prev = Select-PreviousRelease -Releases $allReleases -Version $Version
     $prevTag = if ($prev) { $prev.tagName } else { $null }
 
-    $prevHasManifest = $false
+    # Neuer Hauptschlüssel gegenüber dem Vorgänger? Dann ist dessen Manifest mit dem alten Schlüssel signiert und
+    # zählt nicht mehr. min_secure geht dabei nicht verloren: Mit -Security ist es diese (höchste) Version.
+    $keySerial = Get-MainKeySerialFromSource (Get-Content -LiteralPath $keysFile -Raw -Encoding utf8)
+    $prevKeySerial = 0
     if ($prevTag) {
+        $prevKeys = Get-NativeOutput git @('show', "${prevTag}:crates/aegis-update/src/keys.rs")
+        $prevKeySerial = Get-MainKeySerialFromSource ($prevKeys -join "`n")
+    }
+    if ($keySerial -lt $prevKeySerial) {
+        throw "MAIN_KEY_SERIAL ist $keySerial, im Vorgänger $prevTag aber $prevKeySerial. Der Schlüsselwechsel fehlt in diesem Stand."
+    }
+    $keyChange = $prevTag -and $keySerial -gt $prevKeySerial
+    if ($keyChange) {
+        if (-not $Security) {
+            throw "Dieses Release wechselt den Hauptschlüssel. Dann ist -Security Pflicht: scripts\release.ps1 -Version $Version -Security"
+        }
+        Write-Host "Dieses Release wechselt den Hauptschlüssel (Nummer $prevKeySerial -> $keySerial)." -ForegroundColor Yellow
+    }
+
+    # Seit dem ersten Wechsel liegt der vom Notfallschlüssel signierte Wechsel jedem Release bei. Ohne ihn erkennen
+    # ältere Versionen den neuen Schlüssel nicht. Signatur und Inhalt prüfen die Tests in Schritt 4.
+    $keyChangeFiles = @()
+    if ($keySerial -gt 0) {
+        $keyChangeFiles = @('aegis-key.json', 'aegis-key.json.minisig' | ForEach-Object { Join-Path $RepoRoot "crates\aegis-update\keys\$_" })
+        foreach ($f in $keyChangeFiles) {
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Der signierte Schlüsselwechsel fehlt: $f" }
+        }
+    }
+
+    $prevHasManifest = $false
+    if ($prevTag -and -not $keyChange) {
         $hasManifest = $prev.assets -contains 'aegis-manifest.json'
         $hasSig = $prev.assets -contains 'aegis-manifest.json.minisig'
         if ($hasManifest -and -not $hasSig) {
@@ -170,7 +203,7 @@ try {
     if ($prevHasManifest -and $FirstSignedRelease) {
         throw "-FirstSignedRelease ist nicht erlaubt: Das vorherige Release $prevTag hat bereits ein signiertes Manifest."
     }
-    if (-not $prevHasManifest) {
+    if (-not $prevHasManifest -and -not $keyChange) {
         $why = if ($prevTag) { "Das vorherige Release $prevTag enthält kein Manifest samt Signatur." } else { 'Es gibt kein vorheriges Release.' }
         if (-not $FirstSignedRelease) {
             throw "$why Ohne signiertes Vorgänger-Manifest ginge min_secure verloren (Beginn bei 0.0.0). Nur beim allerersten signierten Release mit -FirstSignedRelease erlaubt."
@@ -257,7 +290,7 @@ try {
         '--app', (Join-Path $upload 'aegis.exe'), '--updater', (Join-Path $upload 'aegis-updater.exe'))
 
     $carried = '0.0.0'
-    $carriedFrom = 'Beginn (erstes signiertes Release)'
+    $carriedFrom = if ($keyChange) { 'nicht übernommen, weil der Hauptschlüssel wechselt' } else { 'Beginn (erstes signiertes Release)' }
     if ($prevHasManifest) {
         $prevDir = Join-Path $Stage 'previous'
         New-Item -ItemType Directory -Path $prevDir | Out-Null
@@ -348,7 +381,10 @@ try {
     $setupHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
     "$setupHash  $setupName" | Out-File -Encoding ascii -LiteralPath "$setup.sha256"
 
-    $uploadList = @($setup, "$setup.sha256", $zip, "$zip.sha256") + @($ReleaseFiles | ForEach-Object { Join-Path $upload $_ })
+    foreach ($f in $keyChangeFiles) { Copy-Item -LiteralPath $f -Destination $upload }
+
+    $uploadList = @($setup, "$setup.sha256", $zip, "$zip.sha256") + @($ReleaseFiles | ForEach-Object { Join-Path $upload $_ }) +
+        @($keyChangeFiles | ForEach-Object { Join-Path $upload (Split-Path -Leaf $_) })
 
     # ---------------------------------------------------------------- 7. Veröffentlichen
     Write-Host ''
@@ -372,6 +408,21 @@ try {
     Write-Host ''
     Write-Host "Fertig: https://github.com/$Repo/releases/tag/$Tag" -ForegroundColor Green
     Write-Host 'Erinnerung: Das Manifest läuft nach 7 Tagen ab. Mindestens wöchentlich scripts\refresh-manifest.ps1 ausführen, sonst meldet der Updater "nicht bestätigt".' -ForegroundColor Yellow
+
+    # change-main-key.ps1 legt den alten Schlüssel nur beiseite. Gebraucht wird er jetzt nicht mehr.
+    if ($keyChange) {
+        $oldKeys = @(Get-ChildItem -LiteralPath (Split-Path -Parent $KeyFile) -File | Where-Object Name -Match '^aegis-alt-[0-9]+\.(key|pub)$')
+        if ($oldKeys.Count -gt 0) {
+            Write-Host ''
+            Write-Host 'Der alte Hauptschlüssel wird nicht mehr gebraucht:' -ForegroundColor Cyan
+            $oldKeys | ForEach-Object { Write-Host "  $($_.FullName)" }
+            if ((Read-Host 'Jetzt endgültig löschen? (j/n)') -eq 'j') {
+                $oldKeys | Remove-Item -Force
+                Write-Host 'Gelöscht. Vernichte auch die Sicherungskopie des alten Schlüssels, falls du eine hast.' -ForegroundColor Green
+            }
+        }
+        Write-Host 'Neuen Hauptschlüssel jetzt offline sichern und den Notfall-Stick wieder wegschließen.' -ForegroundColor Yellow
+    }
 }
 catch {
     Write-Host ''

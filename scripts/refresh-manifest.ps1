@@ -36,12 +36,7 @@ try {
     $RepoRoot = Split-Path -Parent $PSScriptRoot
     Set-Location $RepoRoot
 
-    $dirty = Get-NativeOutput git @('status', '--porcelain')
-    if ($dirty.Count -gt 0) {
-        throw "Der Arbeitsbaum ist nicht sauber. Das Signierwerkzeug wird aus diesem Stand gebaut und bekommt dein Passwort; deshalb nur mit sauberem, geprüftem Stand:`n$($dirty -join "`n")"
-    }
-    Write-Host 'Signierwerkzeug wird gebaut aus:' -ForegroundColor Cyan
-    Invoke-Native git @('-c', 'core.quotepath=off', 'log', '-1', '--format=%h %an %s')
+    $signExe = Build-SignTool
 
     $KeyFile = Join-Path $env:USERPROFILE '.aegis-signing\aegis.key'
     if (-not (Test-Path -LiteralPath $KeyFile -PathType Leaf)) {
@@ -70,11 +65,6 @@ try {
 
     Invoke-Native gh @('release', 'download', $tag, '--repo', $Repo, '--dir', $inDir,
         '-p', 'aegis-manifest.json', '-p', 'aegis-manifest.json.minisig')
-
-    Invoke-Native cargo @('build', '--release', '--locked', '-p', 'aegis-sign')
-    $meta = (Get-NativeOutput cargo @('metadata', '--no-deps', '--format-version', '1', '--locked')) -join "`n" | ConvertFrom-Json
-    $signExe = Join-Path $meta.target_directory 'release\aegis-sign.exe'
-    if (-not (Test-Path -LiteralPath $signExe -PathType Leaf)) { throw "Erwartete Datei fehlt nach dem Build: $signExe" }
 
     Write-Host ''
     Write-Host 'Gleich fragt das Signierwerkzeug nach dem Passwort des Schlüssels.' -ForegroundColor Cyan

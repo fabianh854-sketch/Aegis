@@ -2,7 +2,10 @@
 
 use std::collections::HashMap;
 
-use aegis_update::{decide, verify, Decision, Manifest, UpdateError, Version, MANIFEST_NAME, SIGNATURE_NAME};
+use aegis_update::{
+    decide, verify, verify_key_change, Decision, KeyChange, KeySet, Manifest, UpdateError, Version, KEY_CHANGE_NAME,
+    KEY_CHANGE_SIGNATURE_NAME, MANIFEST_NAME, SIGNATURE_NAME,
+};
 use serde::Deserialize;
 
 use crate::fetch::Fetch;
@@ -86,7 +89,31 @@ fn load_manifest(
     Ok(verify(&json, &sig, keys, now))
 }
 
+/// Lädt den Schlüsselwechsel eines Releases, falls einer beiliegt.
+///
+/// Ein ungültiger wird übergangen, als läge er nicht bei: Wer ihn fälschen kann, könnte ihn auch
+/// weglassen, und nach einem Austausch des Notfallschlüssels können ältere Versionen neuere Wechsel
+/// nicht mehr prüfen, ihrem Hauptschlüssel aber womöglich noch trauen.
+fn load_key_change(
+    fetch: &dyn Fetch,
+    release: &ReleaseRef,
+    recovery: &[&str],
+) -> Result<Option<KeyChange>, UpdateError> {
+    let (Some(url), Some(sig_url)) =
+        (release.assets.get(KEY_CHANGE_NAME), release.assets.get(KEY_CHANGE_SIGNATURE_NAME))
+    else {
+        return Ok(None);
+    };
+    let json = fetch.get(url)?;
+    let sig = fetch.get(sig_url)?;
+    Ok(String::from_utf8(sig).ok().and_then(|sig| verify_key_change(&json, &sig, recovery)))
+}
+
 /// Prüfung samt der zugehörigen Releases (für die Installation).
+///
+/// Zuerst werden die Schlüsselwechsel aller betrachteten Releases gesammelt, dann gilt für alle
+/// Manifeste derselbe Hauptschlüssel. Ein gesperrter Schlüssel zählt also auch bei Releases nicht
+/// mehr, denen kein Wechsel beiliegt.
 ///
 /// Geprüft werden Releases über `installed`, absteigend nach Tag-Version, höchstens
 /// [`MAX_CANDIDATES`]. Gibt es keine, wird das höchste übrige Release geprüft: Sein Manifest muss
@@ -94,7 +121,7 @@ fn load_manifest(
 pub fn check_releases(
     fetch: &dyn Fetch,
     installed: Version,
-    keys: &[&str],
+    keys: &KeySet,
     now: u64,
 ) -> Result<(Decision, Vec<ReleaseRef>), UpdateError> {
     let json = fetch.get(RELEASES_URL)?;
@@ -103,15 +130,22 @@ pub fn check_releases(
     let newer = releases.iter().filter(|r| r.tag > installed).count();
     releases.truncate(newer.clamp(1, MAX_CANDIDATES));
 
+    let mut changes = Vec::new();
+    for release in &releases {
+        changes.extend(load_key_change(fetch, release, keys.recovery)?);
+    }
+    let main = keys.effective(changes);
+    let main: Vec<&str> = main.iter().map(String::as_str).collect();
+
     let mut candidates = Vec::with_capacity(releases.len());
     for release in &releases {
-        candidates.push((release.tag, load_manifest(fetch, release, keys, now)?));
+        candidates.push((release.tag, load_manifest(fetch, release, &main, now)?));
     }
     Ok((decide(installed, candidates, now), releases))
 }
 
 /// Holt Releases und Manifeste und entscheidet über ein Update-Angebot.
-pub fn check(fetch: &dyn Fetch, installed: Version, keys: &[&str], now: u64) -> Result<Decision, UpdateError> {
+pub fn check(fetch: &dyn Fetch, installed: Version, keys: &KeySet, now: u64) -> Result<Decision, UpdateError> {
     check_releases(fetch, installed, keys, now).map(|(decision, _)| decision)
 }
 
@@ -120,6 +154,11 @@ mod tests {
     use super::*;
     use crate::testutil::*;
     use serde_json::json;
+
+    /// Nur Hauptschlüssel, kein Notfallschlüssel.
+    fn main_only<'a>(main: &'a [&'a str]) -> KeySet<'a> {
+        KeySet { main, serial: 0, recovery: &[] }
+    }
 
     #[test]
     fn parse_releases_skips_drafts_prereleases_and_foreign_urls() {
@@ -168,7 +207,7 @@ mod tests {
             release_entry("v0.1.0", false, false, &[]),
         ];
         set_releases(&mut fetch, entries);
-        let decision = check(&fetch, v("0.1.0"), &[&key.public()], NOW).unwrap();
+        let decision = check(&fetch, v("0.1.0"), &main_only(&[&key.public()]), NOW).unwrap();
         match decision {
             Decision::Available { manifest, security } => {
                 assert_eq!(manifest, test_manifest("0.3.0"));
@@ -177,7 +216,7 @@ mod tests {
             other => panic!("unerwartet: {other:?}"),
         }
 
-        let (_, releases) = check_releases(&fetch, v("0.1.0"), &[&key.public()], NOW).unwrap();
+        let (_, releases) = check_releases(&fetch, v("0.1.0"), &main_only(&[&key.public()]), NOW).unwrap();
         assert_eq!(releases[0].tag, v("0.3.0"), "absteigend sortiert");
     }
 
@@ -187,9 +226,9 @@ mod tests {
         let mut fetch = FakeFetch::default();
         let entries = vec![publish(&mut fetch, &key, "v0.2.0"), release_entry("v0.1.0", false, false, &[])];
         set_releases(&mut fetch, entries);
-        assert_eq!(check(&fetch, v("0.2.0"), &[&key.public()], NOW), Ok(Decision::UpToDate));
+        assert_eq!(check(&fetch, v("0.2.0"), &main_only(&[&key.public()]), NOW), Ok(Decision::UpToDate));
         // Ohne vertrauenswürdigen Schlüssel ist „nichts Neues“ nicht bestätigt.
-        assert_eq!(check(&fetch, v("0.2.0"), &[], NOW), Ok(Decision::Unconfirmed));
+        assert_eq!(check(&fetch, v("0.2.0"), &main_only(&[]), NOW), Ok(Decision::Unconfirmed));
     }
 
     #[test]
@@ -201,7 +240,7 @@ mod tests {
         set_releases(&mut fetch, entries);
         let expired_at = test_manifest("0.2.0").expires_at;
         assert_eq!(
-            check(&fetch, v("0.2.0"), &[&key.public()], expired_at + 1),
+            check(&fetch, v("0.2.0"), &main_only(&[&key.public()]), expired_at + 1),
             Ok(Decision::Stale { version: v("0.2.0"), expired_at })
         );
     }
@@ -212,7 +251,7 @@ mod tests {
         let mut fetch = FakeFetch::default();
         for entries in [vec![], vec![release_entry("v0.2.0", false, false, &[])]] {
             set_releases(&mut fetch, entries);
-            assert_eq!(check(&fetch, v("0.2.0"), &[&key.public()], NOW), Ok(Decision::Unconfirmed));
+            assert_eq!(check(&fetch, v("0.2.0"), &main_only(&[&key.public()]), NOW), Ok(Decision::Unconfirmed));
         }
     }
 
@@ -223,7 +262,7 @@ mod tests {
         let entries = ["v0.1.0", "v0.3.0", "v0.2.0"].map(|tag| publish(&mut fetch, &key, tag)).to_vec();
         set_releases(&mut fetch, entries);
         let counting = CountingFetch::new(&fetch);
-        assert_eq!(check(&counting, v("0.3.0"), &[&key.public()], NOW), Ok(Decision::UpToDate));
+        assert_eq!(check(&counting, v("0.3.0"), &main_only(&[&key.public()]), NOW), Ok(Decision::UpToDate));
         let manifests = counting.requested(MANIFEST_NAME);
         assert_eq!(manifests.len(), 1, "{manifests:?}");
         assert!(manifests[0].contains("v0.3.0"));
@@ -246,12 +285,12 @@ mod tests {
         let entries = vec![publish(&mut fetch, &attacker, "v0.3.0"), release_entry("v0.1.0", false, false, &[])];
         set_releases(&mut fetch, entries);
         assert!(matches!(
-            check(&fetch, v("0.1.0"), &[&key.public()], NOW),
+            check(&fetch, v("0.1.0"), &main_only(&[&key.public()]), NOW),
             Ok(Decision::Rejected { version, .. }) if version == v("0.3.0")
         ));
         // Leere Schlüsselliste: neueres Release wird ebenfalls abgelehnt.
         assert!(matches!(
-            check(&fetch, v("0.1.0"), &[], NOW),
+            check(&fetch, v("0.1.0"), &main_only(&[]), NOW),
             Ok(Decision::Rejected { version, .. }) if version == v("0.3.0")
         ));
     }
@@ -263,7 +302,7 @@ mod tests {
         let entries = vec![release_entry("v0.3.0", false, false, &[("aegis.exe", asset_url("v0.3.0", "aegis.exe"))])];
         set_releases(&mut fetch, entries);
         assert!(matches!(
-            check(&fetch, v("0.1.0"), &[&key.public()], NOW),
+            check(&fetch, v("0.1.0"), &main_only(&[&key.public()]), NOW),
             Ok(Decision::Rejected { version, .. }) if version == v("0.3.0")
         ));
     }
@@ -271,7 +310,7 @@ mod tests {
     #[test]
     fn check_network_error_is_error() {
         let fetch = FakeFetch::default();
-        assert!(matches!(check(&fetch, v("0.1.0"), &[], NOW), Err(UpdateError::Network(_))));
+        assert!(matches!(check(&fetch, v("0.1.0"), &main_only(&[]), NOW), Err(UpdateError::Network(_))));
     }
 
     #[test]
@@ -284,7 +323,7 @@ mod tests {
         }
         set_releases(&mut fetch, entries);
         let counting = CountingFetch::new(&fetch);
-        let decision = check(&counting, v("0.1.0"), &[&key.public()], NOW).unwrap();
+        let decision = check(&counting, v("0.1.0"), &main_only(&[&key.public()]), NOW).unwrap();
         assert!(matches!(
             decision,
             Decision::Available { manifest, .. } if manifest.version == v("0.8.0")
@@ -292,5 +331,120 @@ mod tests {
         let manifests = counting.requested(MANIFEST_NAME);
         assert_eq!(manifests.len(), 5, "{manifests:?}");
         assert!(!manifests.iter().any(|u| u.contains("v0.2.0") || u.contains("v0.3.0")));
+    }
+
+    // ---- Schlüsselwechsel im Notfall. Installiert ist v0.4.0 (Nummer 0), v0.5.0 bringt den neuen Schlüssel.
+
+    struct Emergency {
+        old: Key,
+        new: Key,
+        recovery: Key,
+        fetch: FakeFetch,
+    }
+
+    impl Emergency {
+        fn new() -> Self {
+            Self { old: Key::new(), new: Key::new(), recovery: Key::new(), fetch: FakeFetch::default() }
+        }
+
+        fn check_from(&self, installed: &str, main: &Key, serial: u32, now: u64) -> Decision {
+            let (main, recovery) = (main.public(), self.recovery.public());
+            let keys = KeySet { main: &[&main], serial, recovery: &[&recovery] };
+            check(&self.fetch, v(installed), &keys, now).unwrap()
+        }
+
+        /// Release mit neuem Schlüssel samt beiliegendem Wechsel.
+        fn publish_changed(&mut self, tag: &str) -> serde_json::Value {
+            let mut entry = publish(&mut self.fetch, &self.new, tag);
+            attach_key_change(&mut self.fetch, &mut entry, tag, &self.recovery, &KeyChange::new(1, self.new.public()));
+            entry
+        }
+    }
+
+    fn offers(decision: &Decision, version: &str) -> bool {
+        matches!(decision, Decision::Available { manifest, .. } if manifest.version == v(version))
+    }
+
+    #[test]
+    fn lost_key_old_version_accepts_update_with_new_key() {
+        let mut e = Emergency::new();
+        let entries = vec![e.publish_changed("v0.5.0"), publish(&mut e.fetch, &e.old, "v0.4.0")];
+        set_releases(&mut e.fetch, entries);
+        assert!(offers(&e.check_from("0.4.0", &e.old, 0, NOW), "0.5.0"));
+        // Nach dem Update: neuer Schlüssel eingebaut, alles aktuell.
+        assert_eq!(e.check_from("0.5.0", &e.new, 1, NOW), Decision::UpToDate);
+    }
+
+    #[test]
+    fn late_user_reaches_a_much_later_release_directly() {
+        // Der Wechsel selbst ist alt, das Manifest von v0.7.0 frisch: Es zählt nur Letzteres.
+        let mut e = Emergency::new();
+        let entries = ["v0.7.0", "v0.6.0", "v0.5.0"].map(|tag| e.publish_changed(tag)).to_vec();
+        set_releases(&mut e.fetch, entries);
+        assert!(offers(&e.check_from("0.4.0", &e.old, 0, NOW), "0.7.0"));
+    }
+
+    #[test]
+    fn stolen_key_is_rejected_as_soon_as_the_change_is_visible() {
+        // Der Dieb veröffentlicht v0.9.0 mit dem gestohlenen Schlüssel, ohne den Wechsel beizulegen.
+        let mut e = Emergency::new();
+        let evil = publish(&mut e.fetch, &e.old, "v0.9.0");
+        set_releases(&mut e.fetch, vec![evil.clone()]);
+        assert!(offers(&e.check_from("0.4.0", &e.old, 0, NOW), "0.9.0"), "ohne Wechsel wirkt der Diebstahl");
+
+        let entries = vec![evil, e.publish_changed("v0.5.0")];
+        set_releases(&mut e.fetch, entries);
+        assert!(offers(&e.check_from("0.4.0", &e.old, 0, NOW), "0.5.0"));
+        // Wer schon aktualisiert hat, sieht das Release des Diebs als Manipulation.
+        assert!(matches!(
+            e.check_from("0.5.0", &e.new, 1, NOW),
+            Decision::Rejected { version, .. } if version == v("0.9.0")
+        ));
+    }
+
+    #[test]
+    fn thief_cannot_sign_a_key_change_or_replay_an_old_one() {
+        let mut e = Emergency::new();
+        let thief = Key::new();
+        // Mit dem gestohlenen Hauptschlüssel signierter Wechsel auf den Schlüssel des Diebs.
+        let mut entry = publish(&mut e.fetch, &thief, "v0.9.0");
+        attach_key_change(&mut e.fetch, &mut entry, "v0.9.0", &e.old, &KeyChange::new(1, thief.public()));
+        set_releases(&mut e.fetch, vec![entry]);
+        assert!(matches!(e.check_from("0.4.0", &e.old, 0, NOW), Decision::Rejected { .. }));
+
+        // Der Schlüssel Nummer 1 wurde später gestohlen und durch Nummer 2 ersetzt. Der alte, echt
+        // signierte Wechsel auf Nummer 1 hilft dem Dieb nicht mehr.
+        let entry = e.publish_changed("v0.9.0");
+        set_releases(&mut e.fetch, vec![entry]);
+        assert!(matches!(e.check_from("0.6.0", &thief, 2, NOW), Decision::Rejected { .. }));
+    }
+
+    #[test]
+    fn recovery_key_cannot_sign_manifests() {
+        let mut e = Emergency::new();
+        let entry = publish(&mut e.fetch, &e.recovery, "v0.5.0");
+        set_releases(&mut e.fetch, vec![entry]);
+        assert!(matches!(e.check_from("0.4.0", &e.old, 0, NOW), Decision::Rejected { .. }));
+    }
+
+    #[test]
+    fn invalid_key_change_does_not_block_normal_updates() {
+        let mut e = Emergency::new();
+        let mut entry = publish(&mut e.fetch, &e.old, "v0.5.0");
+        attach_key_change(&mut e.fetch, &mut entry, "v0.5.0", &Key::new(), &KeyChange::new(1, e.new.public()));
+        set_releases(&mut e.fetch, vec![entry]);
+        assert!(offers(&e.check_from("0.4.0", &e.old, 0, NOW), "0.5.0"));
+    }
+
+    #[test]
+    fn unreachable_key_change_aborts_the_check() {
+        // Sonst gälte bei einem Netzfehler wieder der gesperrte Schlüssel.
+        let mut e = Emergency::new();
+        let entry = e.publish_changed("v0.5.0");
+        e.fetch.files.remove(&asset_url("v0.5.0", KEY_CHANGE_NAME));
+        set_releases(&mut e.fetch, vec![entry]);
+        let (main, recovery) = (e.old.public(), e.recovery.public());
+        let keys = KeySet { main: &[&main], serial: 0, recovery: &[&recovery] };
+        assert!(matches!(check(&e.fetch, v("0.4.0"), &keys, NOW), Err(UpdateError::Network(_))));
     }
 }

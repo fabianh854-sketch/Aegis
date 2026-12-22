@@ -7,6 +7,9 @@
     Ruft `aegis-sign keygen` auf. Das Werkzeug fragt das Passwort selbst ab (zweimal, mindestens 12 Zeichen);
     das Skript sieht, speichert und zeigt das Passwort nie. Der verschlüsselte private Schlüssel landet in
     %USERPROFILE%\.aegis-signing\aegis.key, der öffentliche in aegis.pub. Bestehende Schlüssel werden nie überschrieben.
+
+    Nur für die Ersteinrichtung. Ist der Hauptschlüssel verloren oder gestohlen, stattdessen
+    scripts\change-main-key.ps1 verwenden (docs/notfall-schluesselwechsel.md).
 #>
 [CmdletBinding()]
 param()
