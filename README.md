@@ -112,15 +112,26 @@ Die Ausgabe muss „Signature and comment signature verified“ enthalten und un
 - Beim Start brauchst du dein Master-Passwort. Nach dem Sperren reicht die 6-stellige PIN, höchstens 8 Stunden lang.
 - Nach je 5 falschen Eingaben wartest du, bei PIN und Master-Passwort getrennt gezählt: 60 Sekunden, 3, 10 und 30 Minuten, 2 und 8 Stunden, 1 Tag. Danach hilft statt der PIN nur noch das Master-Passwort; beim Master-Passwort bleibt es bei 1 Tag. Der Zähler des Master-Passworts übersteht einen Neustart.
 - Nach dem Entsperren zeigt Aegis, wie viele falsche Eingaben es vorher gab.
+- **PIN vergessen?** Entsperre mit dem Master-Passwort und setze unter Einstellungen → „PIN ändern“ mit dem Master-Passwort eine neue. Lege danach eine neue Kopie des Tresors an: Ältere Backups verlangen auf einem neuen PC weiter die alte PIN.
 - Leicht erratbare PINs (Datumsangaben, Zahlenfolgen, Wiederholungen, Tastenmuster) sind verboten.
 - **Tresor löschen (standardmäßig aus):** In den Einstellungen kannst du festlegen, dass Aegis Tresor und Backup nach 5 falschen Master-Passwörtern unwiderruflich löscht. Bewahre dann eine Kopie an einem anderen Ort auf.
 
 Wartezeiten und Löschen bremsen nur Raten in Aegis selbst. Wer die Tresordatei kopiert, umgeht beides; davor schützt ein starkes Master-Passwort.
+
+## Ältere Tresordateien und Backups
+
+- Jedes Speichern gibt dem Tresor eine höhere Nummer; sie steht verschlüsselt in der Datei. Dein PC merkt sich die letzte Nummer getrennt davon, geschützt durch dein Windows-Konto. Eine ältere Tresordatei nimmt Aegis dann nicht an, auch nicht mit dem richtigen Master-Passwort oder der PIN.
+- **Backup wiederherstellen** (Link im Sperrbildschirm, beim ersten Start „Vorhandenen Tresor importieren“): Du wählst die Datei, gibst Master-Passwort und PIN ein, siehst den Stand und bestätigst. Es gilt die PIN aus dem Backup oder deine aktuelle. Backups aus der Zeit vor den PINs haben keine. Falsche Eingaben führen zu denselben Wartezeiten wie beim Entsperren.
+- Die ersetzte Datei bleibt als `vault.aegis.old` liegen, bis du das Master-Passwort änderst oder wieder ein Backup zurückholst.
+- **Kein gemerkter Stand** (neuer PC, Neuinstallation von Windows): Aegis zeigt Datum und Zahl der Einträge und öffnet den Tresor erst nach Bestätigung mit der PIN. Beim ersten Start nach dem Update von v0.3.6 oder älter reicht ein Klick, damit eine vergessene PIN niemanden aussperrt.
+
+**Grenzen:** Auf einem fremden PC fehlt der gemerkte Stand; dort schützt eine kopierte Datei nur das Master-Passwort. Wer in deinem Windows-Konto Dateien löschen kann, kann den Stand entfernen: Dann fragt Aegis nach, statt abzulehnen. Setzt jemand Tresor und gemerkten Stand zusammen zurück (z. B. über ein Abbild der ganzen Festplatte), fällt das nicht auf.
 
 ## Datenspeicherung
 
 Der Vault liegt unter `%APPDATA%\Aegis\vault.aegis`.
 Vor jedem Speichern wird die bisherige Datei als `vault.aegis.bak` gesichert.
 Nach einem Wechsel des Master-Passworts wird auch das Backup ersetzt, damit keine Kopie mit dem alten Passwort bleibt.
-Falsche Master-Passwörter zählt `vault.aegis.tries`; nach dem Entsperren wird die Datei gelöscht.
+Den letzten Stand des Tresors merkt sich `%LOCALAPPDATA%\Aegis\vault-state.dat`. Beim Deinstallieren bleibt die Datei, solange auch der Tresor bleibt.
+Falsche Master-Passwörter zählt `vault.aegis.tries`, falsche Eingaben beim Wiederherstellen `vault.aegis.restore.tries`; nach dem Entsperren bzw. Wiederherstellen wird die Datei gelöscht.
 Die Einstellungen zu Updates und zum Löschen des Tresors stehen in `%APPDATA%\Aegis\settings.json`, das Ergebnis der letzten Update-Prüfung in `%APPDATA%\Aegis\update.json`.

@@ -6,7 +6,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use aegis_core::{Entry, KdfParams, Session, Vault, ZeroizingAlloc};
+use aegis_core::{Entry, KdfParams, Opened, Session, Vault, VaultFiles, ZeroizingAlloc};
 
 /// Kommt in jedem geheimen Text des Tests vor.
 const MARKER: &[u8] = b"GEHEIM-MARKER";
@@ -55,9 +55,10 @@ fn freed_memory_never_contains_vault_plaintext() {
     assert_eq!(found, 1, "der Zähler muss Reste erkennen");
 
     let path = std::env::temp_dir().join(format!("aegis_heap_residue_{}.aegis", std::process::id()));
+    let files = VaultFiles { vault: path.clone(), state: path.with_extension("state") };
     let _ = std::fs::remove_file(&path);
     let fast = KdfParams { m_cost: 8, t_cost: 1, p_cost: 1 };
-    let mut session = Session::create(&path, b"master", &fast).unwrap();
+    let mut session = Session::create(&files, b"master", &fast).unwrap();
 
     // Viele Einträge, damit der Puffer beim Speichern wächst; Anführungszeichen und Zeilenumbrüche,
     // damit serde_json die Texte beim Laden in einem eigenen Puffer zusammensetzt.
@@ -73,11 +74,12 @@ fn freed_memory_never_contains_vault_plaintext() {
 
     let (saving, ()) = leaks_during(|| session.commit(vault).unwrap());
     let (closing, ()) = leaks_during(|| drop(session));
-    let (loading, opened) = leaks_during(|| Session::open(&path, b"master").unwrap());
+    let (loading, opened) = leaks_during(|| Session::open(&files, b"master").unwrap());
+    let Opened::Ready(opened) = opened else { panic!("Stand unbekannt") };
     assert_eq!(opened.vault().entries.len(), 50);
     assert_eq!(opened.vault().entries[7].password, "GEHEIM-MARKER \"pw\\7\"");
     drop(opened);
-    for name in [path.clone(), path.with_extension("aegis.bak")] {
+    for name in [path.clone(), path.with_extension("aegis.bak"), files.state] {
         let _ = std::fs::remove_file(name);
     }
     assert_eq!((saving, closing, loading), (0, 0, 0), "Reste beim (Speichern, Schließen, Laden)");

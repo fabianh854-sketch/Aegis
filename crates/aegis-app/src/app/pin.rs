@@ -2,19 +2,23 @@
 
 use std::time::{Instant, SystemTime};
 
+use aegis_core::{AegisError, Opened};
 use aegis_ui::theme;
 use eframe::egui::{self, Align, Layout, Rect, RichText, UiBuilder};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
+    restore::attempts_key,
     secret_fields::{
-        forget_text_edits, keep_digits, pin_input, CURRENT_PIN_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, UNLOCK_PIN_ID,
+        forget_text_edits, keep_digits, pin_input, CURRENT_PIN_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, PIN_MASTER_ID,
+        UNLOCK_PIN_ID,
     },
-    unlock::{wait_notice, UnlockKind},
+    unlock::{wait_notice, UnlockKind, Unlocked},
     widgets::unlock_button,
     AegisApp,
 };
 use crate::{
+    attempts::countdown,
     pin_rules::{self, PIN_LEN},
     task::Task,
 };
@@ -24,7 +28,7 @@ impl AegisApp {
         let busy = self.pending.is_some();
         let waiting = self.pin_guard.waiting(now);
         let enabled = !busy && waiting.is_none();
-        let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, 330.0));
+        let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, 360.0));
         let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Min)));
         ui.spacing_mut().item_spacing.y = 8.0;
 
@@ -68,6 +72,10 @@ impl AegisApp {
                     forget_text_edits(ui.ctx(), &[UNLOCK_PIN_ID]);
                     self.status.clear();
                 }
+                let restore = theme::link_button("Backup wiederherstellen", theme::MUTED, 13.0);
+                if ui.add(restore).clicked() {
+                    self.open_restore(ui.ctx());
+                }
             });
         }
 
@@ -91,7 +99,10 @@ impl AegisApp {
         }
         let pin = self.pin.clone();
         self.status.clear();
-        let task = Task::spawn(move || Ok(lock.unlock(pin.as_bytes())), move || ctx.request_repaint());
+        let task = Task::spawn(
+            move || Ok(lock.unlock(pin.as_bytes()).map(|s| Unlocked::Vault(Opened::Ready(s)))),
+            move || ctx.request_repaint(),
+        );
         self.pending = Some((task, UnlockKind::Pin));
     }
 
@@ -177,25 +188,29 @@ impl AegisApp {
         let response = unlock_button(&mut ui, "PIN speichern", false);
         if response.clicked() || enter {
             let ctx = ui.ctx().clone();
-            self.save_pin(&ctx, false);
+            self.save_pin(&ctx, PinProof::FirstSetup, Instant::now());
         }
     }
 
-    /// Speichert eine neue PIN im Tresor. `check_current`: die bisherige PIN muss stimmen
-    /// (Ändern in den Einstellungen); bei der Ersteinrichtung gibt es noch keine.
-    pub(super) fn save_pin(&mut self, ctx: &egui::Context, check_current: bool) {
+    /// Speichert eine neue PIN im Tresor, wenn `proof` stimmt.
+    pub(super) fn save_pin(&mut self, ctx: &egui::Context, proof: PinProof, now: Instant) {
         let Some(session) = self.session.as_ref() else { return };
         let current_ok = session.vault().pin.as_deref() == Some(self.current_pin.as_str());
         self.current_pin.zeroize();
         forget_text_edits(ctx, &[CURRENT_PIN_ID]);
-        if check_current && !current_ok {
+        if proof == PinProof::CurrentPin && !current_ok {
             self.set_status("Aktuelle PIN ist falsch", true);
             return;
         }
+        // Vor dem Master-Passwort prüfen: Ein Tippfehler in der neuen PIN soll keinen Versuch kosten.
         if let Err(msg) = validate_new_pin(&self.new_pin, &self.new_pin_confirm) {
             self.set_status(msg, true);
             return;
         }
+        if proof == PinProof::Master && !self.pin_master_ok(ctx, now) {
+            return;
+        }
+        let Some(session) = self.session.as_ref() else { return };
         let mut candidate = session.vault().clone();
         candidate.pin = Some(self.new_pin.to_string());
         self.new_pin.zeroize();
@@ -203,10 +218,53 @@ impl AegisApp {
         forget_text_edits(ctx, &[NEW_PIN_ID, NEW_PIN_CONFIRM_ID]);
         if self.commit(candidate) {
             self.show_pin_form = false;
+            self.pin_forgotten = false;
             self.start_pin_wrap(ctx);
-            self.set_status(if check_current { "PIN geändert" } else { "PIN festgelegt" }, false);
+            self.set_saved_status(if proof == PinProof::FirstSetup { "PIN festgelegt" } else { "PIN geändert" });
         }
     }
+
+    /// „PIN vergessen?“: Prüft das Master-Passwort und zählt Fehlversuche mit denselben Wartezeiten wie
+    /// beim Wiederherstellen, damit sich das Master-Passwort hier nicht schneller raten lässt.
+    fn pin_master_ok(&mut self, ctx: &egui::Context, now: Instant) -> bool {
+        let (Ok(files), Some(session)) = (&self.files, &self.session) else { return false };
+        let (key, clock) = (attempts_key(files), SystemTime::now());
+        self.restore_attempts.refresh(&key, now, clock);
+        if let Some(left) = self.restore_attempts.waiting(now) {
+            self.set_status(format!("Nächster Versuch in {}", countdown(left)), true);
+            return false;
+        }
+        if self.pin_master.is_empty() {
+            self.set_status("Bitte das Master-Passwort eingeben", true);
+            return false;
+        }
+        self.restore_attempts.begin(&key, now, clock);
+        let result = session.check_master(self.pin_master.as_bytes());
+        self.pin_master.zeroize();
+        forget_text_edits(ctx, &[PIN_MASTER_ID]);
+        match result {
+            Ok(()) => {
+                self.restore_attempts.clear(&key);
+                return true;
+            }
+            Err(AegisError::WrongPassword) => self.set_restore_failure("Falsches Master-Passwort"),
+            Err(e) => {
+                self.restore_attempts.cancel(&key);
+                self.set_status(e.to_string(), true);
+            }
+        }
+        false
+    }
+}
+
+/// Womit der Nutzer zeigt, dass er die PIN festlegen darf.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum PinProof {
+    /// Noch keine (oder nur eine verbotene) PIN vorhanden, direkt nach dem Master-Passwort.
+    FirstSetup,
+    CurrentPin,
+    /// Bisherige PIN vergessen.
+    Master,
 }
 
 /// Prüft eine neue PIN und ihre Wiederholung.

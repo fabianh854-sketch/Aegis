@@ -297,7 +297,7 @@ impl AegisApp {
         }
         if self.commit(candidate) {
             self.editor = None;
-            self.set_status("Gespeichert", false);
+            self.set_saved_status("Gespeichert");
         }
     }
 
@@ -308,7 +308,7 @@ impl AegisApp {
         candidate.entries.remove(index);
         if self.commit(candidate) {
             self.editor = None;
-            self.set_status("Eintrag gelöscht", false);
+            self.set_saved_status("Eintrag gelöscht");
         }
     }
 }

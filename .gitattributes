@@ -1,2 +1,3 @@
-# Signierte Dateien bytegenau lassen (keine Zeilenenden umwandeln).
+# Signierte Dateien und Testtresore bytegenau lassen (keine Zeilenenden umwandeln).
 crates/aegis-update/keys/* -text
+crates/aegis-core/tests/fixtures/* -text

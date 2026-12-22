@@ -13,6 +13,8 @@ pub(super) const NEW_MASTER_ID: &str = "new_master";
 pub(super) const NEW_MASTER_CONFIRM_ID: &str = "new_master_confirm";
 pub(super) const UNLOCK_PIN_ID: &str = "unlock_pin";
 pub(super) const CURRENT_PIN_ID: &str = "current_pin";
+/// Master-Passwort statt der vergessenen PIN beim Ändern der PIN.
+pub(super) const PIN_MASTER_ID: &str = "pin_master";
 pub(super) const NEW_PIN_ID: &str = "new_pin";
 pub(super) const NEW_PIN_CONFIRM_ID: &str = "new_pin_confirm";
 
