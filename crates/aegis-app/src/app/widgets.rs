@@ -1,7 +1,7 @@
 //! Kleine Bausteine der Oberfläche: Symbole, Knöpfe, Schalter und Regler.
 
 use aegis_ui::theme;
-use eframe::egui::{self, Align, Align2, FontId, Layout, Pos2, Rect, RichText, Rounding, Sense, Stroke};
+use eframe::egui::{self, Align, Align2, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke};
 
 use crate::generator;
 
@@ -99,11 +99,11 @@ pub(super) fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egu
             painter.circle_stroke(c, 1.9, stroke);
         }
         Icon::Door => {
-            // Tür mit Knauf auf einer Bodenlinie, die links und rechts übersteht.
-            let door = Rect::from_min_max(p(-3.75, -6.0), p(3.75, 5.5));
-            painter.rect_stroke(door, Rounding { nw: 1.5, ne: 1.5, sw: 0.0, se: 0.0 }, stroke);
-            painter.line_segment([p(-6.0, 5.5), p(6.0, 5.5)], stroke);
-            painter.circle_filled(p(1.6, 0.0), 0.95, color);
+            // Geschlossene Tür mit Knauf, oben leicht abgeschrägt. Auf halben Pixeln, damit sie scharf ist.
+            let outline =
+                [p(-2.5, -5.5), p(2.5, -5.5), p(3.5, -4.5), p(3.5, 5.5), p(-3.5, 5.5), p(-3.5, -4.5)].to_vec();
+            painter.add(egui::Shape::closed_line(outline, stroke));
+            painter.circle_filled(p(1.0, 0.5), 0.95, color);
         }
         Icon::Plus => {
             painter.line_segment([p(-5.5, 0.0), p(5.5, 0.0)], stroke);
