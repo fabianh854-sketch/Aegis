@@ -3,7 +3,7 @@
 use std::time::{Instant, SystemTime};
 
 use aegis_core::{AegisError, Opened};
-use aegis_ui::theme;
+use aegis_ui::{motion, theme};
 use eframe::egui::{self, Align, Layout, Rect, RichText, UiBuilder};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -38,7 +38,9 @@ impl AegisApp {
         ui.add_space(16.0);
 
         ui.label(theme::muted("PIN", 13.0));
-        let field = ui.add_enabled(enabled, pin_input(&mut self.pin, UNLOCK_PIN_ID));
+        let shake = self.error_shake(ui.ctx());
+        let field =
+            motion::shifted(&mut ui, 1.0, shake, |ui| ui.add_enabled(enabled, pin_input(&mut self.pin, UNLOCK_PIN_ID)));
         if self.focus_pin && enabled {
             field.request_focus();
             self.focus_pin = false;
@@ -81,8 +83,7 @@ impl AegisApp {
 
         if !self.status.is_empty() {
             ui.add_space(4.0);
-            let color = if self.status_error { theme::DANGER } else { theme::MUTED };
-            ui.label(RichText::new(&self.status).size(13.0).color(color));
+            self.lock_message(&mut ui, &self.status, self.status_error);
         }
     }
 

@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use aegis_core::{AegisError, MasterChange};
-use aegis_ui::theme;
+use aegis_ui::{motion, theme};
 use eframe::egui::{self, Margin, RichText};
 use zeroize::Zeroize;
 
@@ -56,10 +56,10 @@ impl AegisApp {
                     self.save_persisted();
                 }
             }
-            if self.confirm_delete_vault {
+            motion::reveal(ui, "delete_vault_warning", self.confirm_delete_vault, |ui| {
                 self.delete_vault_warning(ui);
                 ui.add_space(8.0);
-            }
+            });
 
             let has_updater = self.updater.is_some();
             let update_height = if has_updater { BUTTON_ROW_HEIGHT } else { 0.0 };
@@ -88,7 +88,7 @@ impl AegisApp {
                 self.new_master_confirm.zeroize();
                 forget_text_edits(ui.ctx(), &[CURRENT_MASTER_ID, NEW_MASTER_ID, NEW_MASTER_CONFIRM_ID]);
             }
-            if self.show_master_form {
+            motion::reveal(ui, "master_form", self.show_master_form, |ui| {
                 theme::card().show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     ui.add(
@@ -108,7 +108,7 @@ impl AegisApp {
                     }
                 });
                 ui.add_space(8.0);
-            }
+            });
 
             let label = if self.show_pin_form { "Abbrechen" } else { "PIN ändern" };
             let hint = Some("Entsperrt Aegis nach dem Sperren");
@@ -121,7 +121,7 @@ impl AegisApp {
                 self.new_pin_confirm.zeroize();
                 forget_text_edits(ui.ctx(), &[CURRENT_PIN_ID, PIN_MASTER_ID, NEW_PIN_ID, NEW_PIN_CONFIRM_ID]);
             }
-            if self.show_pin_form {
+            motion::reveal(ui, "pin_form", self.show_pin_form, |ui| {
                 theme::card().show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     if self.pin_forgotten {
@@ -164,7 +164,7 @@ impl AegisApp {
                     });
                 });
                 ui.add_space(8.0);
-            }
+            });
 
             let shown = match &self.files {
                 Ok(files) => files.vault.display().to_string(),

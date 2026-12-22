@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Color32, Rect, Sense, Stroke, ViewportCommand};
 
-use crate::theme;
+use crate::{motion, theme};
 
 /// Platz für beide Knöpfe rechts in der Titelleiste.
 pub const WIDTH: f32 = 64.0;
@@ -22,15 +22,12 @@ pub fn show(ui: &mut egui::Ui, bar: Rect, closable: bool) {
     let minimize = Rect::from_min_max(egui::pos2(bar.right() - WIDTH, bar.top()), egui::pos2(split, bar.bottom()));
     let y = bar.center().y;
 
-    let idle = (Color32::TRANSPARENT, theme::MUTED);
     let button = |id: &str, area: Rect, x: f32, enabled: bool, name: &str, hover: (Color32, Color32)| {
         let response = ui.interact(area, egui::Id::new(id), if enabled { Sense::click() } else { Sense::hover() });
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
-        let (fill, color) = match (enabled, response.hovered()) {
-            (false, _) => (Color32::TRANSPARENT, theme::BORDER),
-            (true, true) => hover,
-            (true, false) => idle,
-        };
+        let over = motion::hover(ui.ctx(), response.id, enabled && response.hovered());
+        let fill = motion::mix(Color32::TRANSPARENT, hover.0, over);
+        let color = if enabled { motion::mix(theme::MUTED, hover.1, over) } else { theme::BORDER };
         let center = egui::pos2(x, y);
         ui.painter().rect_filled(Rect::from_center_size(center, egui::Vec2::splat(SPOT)), 6.0, fill);
         (response.clicked(), center, Stroke::new(STROKE, color))

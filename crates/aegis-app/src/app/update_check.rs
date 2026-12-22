@@ -87,6 +87,16 @@ impl AegisApp {
         }
     }
 
+    /// Fertig geprüft und Update gefunden: Version und ob es ein Sicherheitsupdate ist.
+    pub(super) fn offered_update(&self) -> Option<(String, bool)> {
+        match &self.update_status {
+            Some(UpdateStatus::Available { version, security, .. }) if self.update_poll.is_none() => {
+                Some((version.to_string(), *security))
+            }
+            _ => None,
+        }
+    }
+
     /// Startbildschirm: Schild, Name, Version und Stand der Update-Prüfung.
     /// Ist ein Update da, wird es hier angeboten; sonst geht es von allein zum Entsperren.
     pub(super) fn splash_view(&mut self, ui: &mut egui::Ui) -> Option<BannerAction> {
@@ -96,12 +106,7 @@ impl AegisApp {
                 ui.ctx().load_texture("aegis-logo", splash_logo_image(), egui::TextureOptions::LINEAR)
             })
             .id();
-        let offer = match &self.update_status {
-            Some(UpdateStatus::Available { version, security, .. }) if self.update_poll.is_none() => {
-                Some((version.to_string(), *security))
-            }
-            _ => None,
-        };
+        let offer = self.offered_update();
 
         let height = if offer.is_some() { 420.0 } else { 300.0 };
         let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, height));

@@ -20,9 +20,9 @@ use std::{
 };
 
 use aegis_core::{KdfParams, PinLock, Session, Vault, VaultFiles};
-use aegis_ui::{theme, window_buttons};
+use aegis_ui::{motion, theme, window_buttons};
 use aegis_update::UpdateStatus;
-use eframe::egui::{self, Align, Layout, Rect, Rounding, Stroke, UiBuilder};
+use eframe::egui::{self, lerp, Align, Id, Layout, Rect, Rounding, Stroke, UiBuilder, Vec2};
 use zeroize::{Zeroize, Zeroizing};
 
 use self::{
@@ -58,6 +58,34 @@ enum Nav {
     Favorites,
     Generator,
     Settings,
+}
+
+/// Was unter der Titelleiste steht. Jeder Wechsel blendet die neue Seite ein.
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Splash,
+    /// Startbildschirm mit gefundenem Update.
+    UpdateOffer,
+    Unlock,
+    PinUnlock,
+    PinSetup,
+    RestoreForm,
+    RestoreConfirm,
+    Overview(Nav),
+    Entry,
+}
+
+impl Page {
+    /// Von wo die Seite hereinkommt: Einträge von rechts und zurück von links, in der Seitenleiste je
+    /// nach Richtung von unten oder oben, alles andere leicht von unten.
+    fn entry_offset(self, previous: Option<Page>) -> Vec2 {
+        match (previous, self) {
+            (_, Page::Entry) => egui::vec2(28.0, 0.0),
+            (Some(Page::Entry), Page::Overview(_)) => egui::vec2(-28.0, 0.0),
+            (Some(Page::Overview(from)), Page::Overview(to)) if (to as u8) < (from as u8) => egui::vec2(0.0, -16.0),
+            _ => egui::vec2(0.0, 16.0),
+        }
+    }
 }
 
 struct Settings {
@@ -103,6 +131,10 @@ pub struct AegisApp {
     // Sitzung
     session: Option<Session>,
     nav: Nav,
+    /// Zuletzt gezeichnete Seite, seit wann (egui-Zeit) und aus welcher Richtung sie kam.
+    page: Option<Page>,
+    page_since: f64,
+    page_offset: Vec2,
     sidebar_open: bool,
     /// Mini-Schild für die Titelleiste, wird beim ersten Frame hochgeladen.
     mark: Option<egui::TextureHandle>,
@@ -120,11 +152,15 @@ pub struct AegisApp {
     status: String,
     status_error: bool,
     status_at: Instant,
+    /// Letzte Fehlermeldung: Im Sperrbildschirm wackelt dann das Eingabefeld.
+    error_at: Option<Instant>,
     last_activity: Instant,
     clipboard: ClipboardGuard<Box<dyn Backend>>,
     // Passwortgenerator
     gen_opts: generator::Options,
     gen_password: Zeroizing<String>,
+    /// Zählt „Neu erzeugen“, damit sich das neue Passwort einblendet.
+    gen_count: u32,
     // Einstellungen
     settings: Settings,
     /// Dauerhafte Einstellungen (`settings.json`).
@@ -190,6 +226,9 @@ impl Default for AegisApp {
             focus_pin: false,
             session: None,
             nav: Nav::Entries,
+            page: None,
+            page_since: 0.0,
+            page_offset: Vec2::ZERO,
             sidebar_open: false, // Standard: eingeklappt, nur Symbole
             mark: None,
             logo: None,
@@ -202,10 +241,12 @@ impl Default for AegisApp {
             status: String::new(),
             status_error: false,
             status_at: Instant::now(),
+            error_at: None,
             last_activity: Instant::now(),
             clipboard: ClipboardGuard::new(Box::new(SystemClipboard)),
             gen_opts,
             gen_password,
+            gen_count: 0,
             settings: Settings { auto_lock: true, clear_clipboard: true },
             persisted: settings::Persisted::default(),
             settings_path: None,
@@ -290,7 +331,9 @@ impl AegisApp {
             if shown >= STATUS_VISIBLE_FOR {
                 self.status.clear();
             } else {
-                ctx.request_repaint_after(STATUS_VISIBLE_FOR - shown);
+                // Rechtzeitig wecken, damit der Hinweis ausblendet, statt zu verschwinden.
+                let fade = Duration::from_secs_f32(motion::duration(ctx, motion::APPEAR));
+                ctx.request_repaint_after((STATUS_VISIBLE_FOR - shown).saturating_sub(fade));
             }
         }
 
@@ -342,22 +385,22 @@ impl AegisApp {
                 egui::pos2(title_rect.right() - window_buttons::WIDTH - 10.0, title_rect.bottom()),
             );
             let detail = updates::banner_text(&banner);
-            let mut banner_action = title_notices(ui, notices, &badge, detail.as_deref(), status, self.status_error);
+            let opacity = self.status_opacity(ctx, now);
+            let mut banner_action =
+                title_notices(ui, notices, &badge, detail.as_deref(), status, self.status_error, opacity);
 
             let content = Rect::from_min_max(egui::pos2(app_rect.left(), title_rect.bottom()), app_rect.max);
             let mut content_ui = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
-            if self.splash.is_some() && !unlocked {
-                banner_action = banner_action.or(self.splash_view(&mut content_ui));
-            } else if needs_pin {
-                self.pin_setup_view(&mut content_ui);
-            } else if unlocked {
-                self.main_view(&mut content_ui);
-            } else if self.gate.is_some() {
-                self.gate_view(&mut content_ui, now);
-            } else if self.pin_lock.is_some() && !self.use_master {
-                self.pin_unlock_view(&mut content_ui, now);
-            } else {
-                self.unlock_view(&mut content_ui, now);
+            let ui = &mut content_ui;
+            match self.current_page() {
+                Page::Splash | Page::UpdateOffer => {
+                    banner_action = banner_action.or(self.enter_page(ui, |app, ui| app.splash_view(ui)));
+                }
+                Page::PinSetup => self.enter_page(ui, |app, ui| app.pin_setup_view(ui)),
+                Page::Overview(_) | Page::Entry => self.main_view(ui),
+                Page::RestoreForm | Page::RestoreConfirm => self.enter_page(ui, |app, ui| app.gate_view(ui, now)),
+                Page::PinUnlock => self.enter_page(ui, |app, ui| app.pin_unlock_view(ui, now)),
+                Page::Unlock => self.enter_page(ui, |app, ui| app.unlock_view(ui, now)),
             }
 
             match banner_action {
@@ -380,21 +423,80 @@ impl AegisApp {
         self.editor_was_open = self.editor.is_some();
     }
 
+    fn current_page(&self) -> Page {
+        if self.session.is_some() {
+            return match (self.needs_pin(), &self.editor) {
+                (true, _) => Page::PinSetup,
+                (false, Some(_)) => Page::Entry,
+                (false, None) => Page::Overview(self.nav),
+            };
+        }
+        match &self.gate {
+            _ if self.splash.is_some() => match self.offered_update() {
+                Some(_) => Page::UpdateOffer,
+                None => Page::Splash,
+            },
+            Some(Gate::Form(_)) => Page::RestoreForm,
+            Some(Gate::Backup { .. } | Gate::Unconfirmed { .. }) => Page::RestoreConfirm,
+            None if self.pin_lock.is_some() && !self.use_master => Page::PinUnlock,
+            None => Page::Unlock,
+        }
+    }
+
+    /// Zeichnet die aktuelle Seite. Eine neue blendet sich mit einer kleinen Bewegung ein. Die vorige ist
+    /// dabei sofort weg und wird nie mitgezeichnet, sonst wären beim Sperren noch Einträge zu sehen.
+    fn enter_page<R>(&mut self, ui: &mut egui::Ui, draw: impl FnOnce(&mut Self, &mut egui::Ui) -> R) -> R {
+        let page = self.current_page();
+        if self.page != Some(page) {
+            self.page_offset = page.entry_offset(self.page);
+            self.page_since = ui.input(|i| i.time);
+            self.page = Some(page);
+        }
+        let t = motion::progress(ui.ctx(), self.page_since, motion::APPEAR);
+        motion::shifted(ui, t, self.page_offset * (1.0 - t), |ui| draw(self, ui))
+    }
+
+    /// Wird die aktuelle Seite in diesem Durchlauf zum ersten Mal gezeichnet?
+    fn page_is_new(&self, ctx: &egui::Context) -> bool {
+        ctx.input(|i| i.time) == self.page_since
+    }
+
+    /// Deckkraft der Meldung in der Titelleiste: blendet sich ein und, außer bei Fehlern, wieder aus.
+    fn status_opacity(&self, ctx: &egui::Context, now: Instant) -> f32 {
+        let fade = motion::duration(ctx, motion::APPEAR);
+        if self.status.is_empty() || fade <= 0.0 {
+            return 1.0;
+        }
+        let shown = now.duration_since(self.status_at);
+        let left = if self.status_error { Duration::MAX } else { STATUS_VISIBLE_FOR.saturating_sub(shown) };
+        let opacity = shown.min(left).as_secs_f32() / fade;
+        if opacity < 1.0 {
+            ctx.request_repaint();
+        }
+        opacity.min(1.0)
+    }
+
     fn main_view(&mut self, ui: &mut egui::Ui) {
         let rect = ui.max_rect();
-        // Der Eintrag hat keine Seitenleiste, die Übersichten schon.
-        let sidebar_width = match (self.editor.is_some(), self.sidebar_open) {
-            (true, _) => 0.0,
-            (false, true) => SIDEBAR_OPEN_WIDTH,
-            (false, false) => SIDEBAR_CLOSED_WIDTH,
-        };
-        if sidebar_width > 0.0 {
-            let side = Rect::from_min_size(rect.min, egui::vec2(sidebar_width, rect.height()));
-            let mut side_ui = ui.new_child(UiBuilder::new().max_rect(side).layout(Layout::top_down(Align::Min)));
-            self.sidebar(&mut side_ui);
+        // Der Eintrag hat keine Seitenleiste, die Übersichten schon. Sie gleitet hinaus und wieder herein.
+        let editing = self.editor.is_some();
+        let open = motion::switch(ui.ctx(), Id::new("sidebar_open"), self.sidebar_open);
+        let shown = motion::switch(ui.ctx(), Id::new("sidebar_shown"), !editing);
+        let sidebar_width = lerp(SIDEBAR_CLOSED_WIDTH..=SIDEBAR_OPEN_WIDTH, open);
+        let side = Rect::from_min_size(rect.min, egui::vec2(sidebar_width, rect.height()));
+        let mut builder = UiBuilder::new().max_rect(side).layout(Layout::top_down(Align::Min));
+        if editing {
+            builder = builder.disabled();
+        }
+        // Immer anlegen, sonst ändern sich die Ids der Felder im Eintrag, sobald die Leiste weg ist.
+        let mut side_ui = ui.new_child(builder);
+        if shown > 0.0 {
+            let offset = egui::vec2(-SIDEBAR_CLOSED_WIDTH * (1.0 - shown), 0.0);
+            motion::shifted(&mut side_ui, shown, offset, |ui| self.sidebar(ui, open));
         }
 
-        let main = Rect::from_min_max(egui::pos2(rect.left() + sidebar_width, rect.top()), rect.max);
+        let left = if editing { 0.0 } else { sidebar_width };
+        let main = Rect::from_min_max(egui::pos2(rect.left() + left, rect.top()), rect.max);
         let padding = if self.editor.is_none() && self.nav == Nav::Generator {
             egui::vec2(32.0, 22.0)
         } else {
@@ -405,30 +507,43 @@ impl AegisApp {
         if self.session.is_none() {
             return;
         }
-        if self.editor.is_some() {
-            self.editor_view(&mut main_ui);
-        } else {
-            match self.nav {
-                Nav::Entries | Nav::Favorites => self.entries_view(&mut main_ui),
-                Nav::Generator => self.generator_view(&mut main_ui),
-                Nav::Settings => self.settings_view(&mut main_ui),
+        self.enter_page(&mut main_ui, |app, ui| {
+            if app.editor.is_some() {
+                app.editor_view(ui);
+            } else {
+                match app.nav {
+                    Nav::Entries | Nav::Favorites => app.entries_view(ui),
+                    Nav::Generator => app.generator_view(ui),
+                    Nav::Settings => app.settings_view(ui),
+                }
             }
-        }
+        });
     }
 
-    /// Seitenleiste, aufgeklappt oder eingeklappt.
-    fn sidebar(&mut self, ui: &mut egui::Ui) {
-        let open = self.sidebar_open;
+    /// Seitenleiste. `open` geht von 0 (eingeklappt, nur Symbole) bis 1 (aufgeklappt mit Text).
+    fn sidebar(&mut self, ui: &mut egui::Ui, open: f32) {
         let outer = ui.max_rect();
-        let inner = if open { outer.shrink2(egui::vec2(14.0, 20.0)) } else { outer.shrink2(egui::vec2(10.0, 20.0)) };
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
+        let left = outer.left() + lerp(10.0..=14.0, open);
+        let width = outer.right() - lerp(10.0..=14.0, open) - left;
+        let row = |y: f32| Rect::from_min_size(egui::pos2(left, y), egui::vec2(width, 36.0));
 
-        // Auf-/Zuklappen sitzt in der Titelleiste; die Navigation beginnt direkt oben.
-        ui.spacing_mut().item_spacing.y = if open { 2.0 } else { 10.0 };
-        if !open && nav_button(&mut ui, false, Icon::Search, "Suchen", open) {
-            self.nav = Nav::Entries;
-            self.open_search();
+        // Auf-/Zuklappen sitzt in der Titelleiste; die Navigation beginnt direkt oben. Die Lupe gibt es nur
+        // eingeklappt, beim Aufklappen rücken die übrigen Einträge an ihre Stelle.
+        let top = outer.top() + 20.0;
+        let pitch = lerp(46.0..=38.0, open);
+        let first = top + lerp(pitch..=0.0, open);
+        if open < 0.5 {
+            let search = ui.scope(|ui| {
+                ui.multiply_opacity(1.0 - 2.0 * open);
+                nav_button(ui, row(top), false, Icon::Search, "Suchen", 0.0)
+            });
+            if search.inner && !self.sidebar_open {
+                self.nav = Nav::Entries;
+                self.open_search();
+            }
         }
+        let selected = motion::glide(ui.ctx(), Id::new("nav_selected"), f32::from(self.nav as u8));
+        ui.painter().rect_filled(row(first + pitch * selected), 8.0, theme::SURFACE_HI);
         let items = [
             (Nav::Entries, Icon::List, "Alle Einträge"),
             (Nav::Favorites, Icon::Star, "Favoriten"),
@@ -436,17 +551,14 @@ impl AegisApp {
             (Nav::Settings, Icon::Gear, "Einstellungen"),
         ];
         for (nav, icon, label) in items {
-            if nav_button(&mut ui, self.nav == nav, icon, label, open) {
+            let rect = row(first + pitch * f32::from(nav as u8));
+            if nav_button(ui, rect, self.nav == nav, icon, label, open) {
                 self.nav = nav;
             }
         }
 
-        let lock_width = if open { inner.width() } else { 36.0 };
-        let lock_rect =
-            Rect::from_min_size(egui::pos2(inner.left(), inner.bottom() - 36.0), egui::vec2(lock_width, 36.0));
-        let mut lock_ui = ui.new_child(UiBuilder::new().max_rect(lock_rect));
-        if nav_button(&mut lock_ui, false, Icon::Exit, "Sperren", open) {
-            self.lock(lock_ui.ctx());
+        if nav_button(ui, row(outer.bottom() - 56.0), false, Icon::Exit, "Sperren", open) {
+            self.lock(ui.ctx());
         }
     }
 
@@ -471,6 +583,7 @@ impl AegisApp {
         self.new_pin_confirm.zeroize();
         // Der Undo-Verlauf aller Felder enthält Klartext: Master-Passwort, Einträge, Notizen.
         forget_all_text_edits(ctx);
+        motion::forget_all(ctx);
         // Das zuletzt gezeigte Passwort kann inzwischen in Gebrauch sein.
         self.regenerate();
         // Ist die PIN-Sperre noch nicht fertig, gilt diesmal das Master-Passwort. Sonst würde der
@@ -499,6 +612,21 @@ impl AegisApp {
         self.status = text.into();
         self.status_error = error;
         self.status_at = Instant::now();
+        if error {
+            self.error_at = Some(self.status_at);
+        }
+    }
+
+    /// Meldung oder Hinweis unter dem Formular eines Sperrbildschirms, neu eingeblendet mit jeder Meldung.
+    fn lock_message(&self, ui: &mut egui::Ui, text: impl Into<String>, error: bool) {
+        let opacity = motion::appear(ui.ctx(), Id::new("lock_message"), self.status_at);
+        let color = if error { theme::DANGER } else { theme::MUTED };
+        ui.label(egui::RichText::new(text).size(13.0).color(color.gamma_multiply(opacity)));
+    }
+
+    /// Versatz für das Eingabefeld der Sperrbildschirme, das nach jeder Fehlermeldung kurz wackelt.
+    fn error_shake(&self, ctx: &egui::Context) -> Vec2 {
+        egui::vec2(motion::shake(ctx, Id::new("lock_shake"), self.error_at), 0.0)
     }
 
     /// Speichert `candidate` auf die Platte und macht es nur bei Erfolg zum aktuellen Vault.

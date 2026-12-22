@@ -651,10 +651,7 @@ impl Wizard {
                 } else {
                     ("Deinstallieren", theme::ACCENT)
                 };
-                let button = egui::Button::new(theme::medium(label, 14.0).color(theme::ACCENT_TEXT))
-                    .fill(fill)
-                    .stroke(Stroke::NONE)
-                    .min_size(size);
+                let button = theme::Button::filled(label, 14.0, fill).min_size(size);
                 if ui.add_enabled(self.places.is_ok(), button).clicked() {
                     self.start_uninstall(&ctx);
                 }

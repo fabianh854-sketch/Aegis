@@ -1,6 +1,6 @@
 //! Eigene Titelleiste: Logo, Seitenleisten-Knopf, Meldungen und Fensterknöpfe.
 
-use aegis_ui::{theme, window_buttons};
+use aegis_ui::{motion, theme, window_buttons};
 use aegis_update::UpdateStatus;
 use eframe::egui::{
     self, Align, Align2, FontId, Layout, Pos2, Rect, RichText, Rounding, Sense, Stroke, UiBuilder, ViewportCommand,
@@ -12,7 +12,7 @@ use crate::updates::{self, Banner};
 pub(super) const TITLE_BAR_HEIGHT: f32 = 40.0;
 
 /// Was rechts in der Titelleiste über Updates steht.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Hash, PartialEq)]
 pub(super) enum UpdateBadge {
     None,
     Checking,
@@ -70,12 +70,11 @@ pub(super) fn title_bar(
         left_end = spot.right();
         let label = if open { "Seitenleiste einklappen" } else { "Seitenleiste ausklappen" };
         let response = ui.interact(spot, egui::Id::new("sidebar_toggle"), Sense::click()).on_hover_text(label);
+        let over = motion::hover_of(ui, &response);
+        let open = motion::switch(ui.ctx(), response.id, open);
         let painter = ui.painter();
-        if response.hovered() {
-            painter.rect_filled(spot, 6.0, theme::SURFACE_HI);
-        }
-        let color = if response.hovered() { theme::TEXT } else { theme::MUTED };
-        draw_sidebar_icon(painter, spot.center(), open, color);
+        painter.rect_filled(spot, 6.0, theme::SURFACE_HI.gamma_multiply(over));
+        draw_sidebar_icon(painter, spot.center(), open, motion::mix(theme::MUTED, theme::TEXT, over));
         toggled = response.clicked();
     }
 
@@ -121,7 +120,7 @@ pub(super) fn repeats_badge(status: &str, badge: &UpdateBadge) -> bool {
 
 /// Rechter Teil der Titelleiste (zwischen Logo/Version und den Fensterknöpfen): ganz rechts der
 /// Update-Hinweis, links daneben die aktuelle Meldung (z. B. „Gespeichert“).
-/// `detail` ist der ausführliche Text für den Tooltip.
+/// `detail` ist der ausführliche Text für den Tooltip, `status_opacity` die Deckkraft der Meldung.
 pub(super) fn title_notices(
     ui: &mut egui::Ui,
     area: Rect,
@@ -129,6 +128,7 @@ pub(super) fn title_notices(
     detail: Option<&str>,
     status: &str,
     status_error: bool,
+    status_opacity: f32,
 ) -> Option<BannerAction> {
     let mut action = None;
     let mut ui = ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::right_to_left(Align::Center)));
@@ -139,14 +139,12 @@ pub(super) fn title_notices(
         None => r,
     };
     // Kleine Pille in der Titelleiste, 24 px hoch.
-    let pill = |text: &str, fill, color| {
-        egui::Button::new(theme::medium(text, 12.0).color(color))
-            .fill(fill)
-            .stroke(Stroke::NONE)
-            .rounding(Rounding::same(12.0))
-            .min_size(egui::vec2(0.0, 24.0))
-    };
+    let pill =
+        |text: &str, fill| theme::Button::filled(text, 12.0, fill).rounding(12.0).min_size(egui::vec2(0.0, 24.0));
 
+    // Ein neuer Hinweis blendet sich ein, statt aufzublitzen.
+    let opacity = motion::appear(ui.ctx(), egui::Id::new("update_badge"), badge);
+    ui.set_opacity(opacity);
     match badge {
         UpdateBadge::None => {}
         UpdateBadge::Checking => {
@@ -159,9 +157,7 @@ pub(super) fn title_notices(
             ui.painter().circle_filled(dot.center(), 3.0, theme::ACCENT);
         }
         UpdateBadge::Update { version, dismissed: false } => {
-            let clicked =
-                with_detail(ui.add(pill(&format!("Update auf v{version}"), theme::ACCENT, theme::ACCENT_TEXT)))
-                    .clicked();
+            let clicked = with_detail(ui.add(pill(&format!("Update auf v{version}"), theme::ACCENT))).clicked();
             if clicked {
                 action = Some(BannerAction::Install);
             }
@@ -176,7 +172,7 @@ pub(super) fn title_notices(
             }
         }
         UpdateBadge::Security { version } => {
-            let button = pill(&format!("Sicherheitsupdate v{version}"), theme::DANGER, theme::ACCENT_TEXT);
+            let button = pill(&format!("Sicherheitsupdate v{version}"), theme::DANGER);
             if with_detail(ui.add(button)).clicked() {
                 action = Some(BannerAction::Install);
             }
@@ -195,6 +191,7 @@ pub(super) fn title_notices(
         }
     }
 
+    ui.set_opacity(status_opacity);
     if !status.is_empty() {
         if *badge != UpdateBadge::None {
             ui.label(small("·", theme::BORDER));
@@ -213,13 +210,13 @@ pub(super) fn title_mark_image() -> egui::ColorImage {
     egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba)
 }
 
-/// Seitenleisten-Symbol: Fensterrahmen mit linker Spalte, die gefüllt ist, wenn die Leiste offen ist.
-fn draw_sidebar_icon(painter: &egui::Painter, c: Pos2, open: bool, color: egui::Color32) {
+/// Seitenleisten-Symbol: Fensterrahmen mit linker Spalte, die sich füllt, wenn die Leiste aufgeht.
+fn draw_sidebar_icon(painter: &egui::Painter, c: Pos2, open: f32, color: egui::Color32) {
     let frame = Rect::from_center_size(c, egui::vec2(14.0, 11.0));
     let divider = frame.left() + 4.5;
-    if open {
+    if open > 0.0 {
         let column = Rect::from_min_max(frame.left_top(), egui::pos2(divider, frame.bottom()));
-        painter.rect_filled(column, Rounding { nw: 2.5, sw: 2.5, ..Rounding::ZERO }, color.gamma_multiply(0.6));
+        painter.rect_filled(column, Rounding { nw: 2.5, sw: 2.5, ..Rounding::ZERO }, color.gamma_multiply(0.6 * open));
     }
     let stroke = Stroke::new(ICON_STROKE, color);
     painter.rect_stroke(frame, 2.5, stroke);

@@ -264,8 +264,7 @@ impl AegisApp {
         };
         let shown = if self.status.is_empty() { warning } else { Some(self.status.clone()) };
         if let Some(text) = shown.filter(|_| self.session.is_none()) {
-            let color = if self.status_error || self.status.is_empty() { theme::DANGER } else { theme::MUTED };
-            ui.label(RichText::new(text).size(13.0).color(color));
+            self.lock_message(&mut ui, text, self.status_error || self.status.is_empty());
         }
     }
 
