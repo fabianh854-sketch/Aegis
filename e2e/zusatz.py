@@ -3,6 +3,7 @@ import ctypes, ctypes.wintypes as W, hashlib, re, shutil, struct, subprocess, sy
 from pathlib import Path
 KEYF=Path(__import__("os").environ["LOCALAPPDATA"])/"Aegis"/"vault-key.dat"
 ALPH="0123456789ABCDEFGHJKMNPQRSTVWXYZ"; CODES=[]
+GB=re.compile(rb"(?:[%s]{4}[ \n]){7}[%s]{4}"%(ALPH.encode(),ALPH.encode()))
 G=re.compile(r"(?:[%s]{4}[ \n]){7}[%s]{4}"%(ALPH,ALPH))
 def number(code):
     n=0
@@ -22,6 +23,16 @@ def opens(k):
     except Exception: return False
 # ---- Arbeitsspeicher von aegis.exe durchsuchen
 class MBI(ctypes.Structure): _fields_=[("Base",ctypes.c_void_p),("AllocBase",ctypes.c_void_p),("AllocProt",W.DWORD),("Part",W.WORD),("Size",ctypes.c_size_t),("State",W.DWORD),("Protect",W.DWORD),("Type",W.DWORD)]
+def regions():
+    k=ctypes.WinDLL("kernel32"); k.OpenProcess.restype=ctypes.c_void_p; k.VirtualQueryEx.restype=ctypes.c_size_t
+    h=ctypes.c_void_p(k.OpenProcess(0x410,False,procs("aegis.exe")[0].pid)); a=0; m=MBI()
+    while k.VirtualQueryEx(h,ctypes.c_void_p(a),ctypes.byref(m),ctypes.sizeof(m)):
+        if m.State==0x1000 and not m.Protect&0x101:
+            b=ctypes.create_string_buffer(m.Size); got=ctypes.c_size_t()
+            if k.ReadProcessMemory(h,ctypes.c_void_p(a),b,ctypes.c_size_t(m.Size),ctypes.byref(got)): yield b.raw
+        a=(m.Base or 0)+m.Size
+        if a>=0x7fffffff0000: break
+    k.CloseHandle(h)
 def scan(needles):
     k=ctypes.WinDLL("kernel32"); k.OpenProcess.restype=ctypes.c_void_p; k.VirtualQueryEx.restype=ctypes.c_size_t
     h=ctypes.c_void_p(k.OpenProcess(0x410,False,procs("aegis.exe")[0].pid)); a=0; m=MBI(); hits={}; tot=0; lost=0
@@ -56,12 +67,11 @@ def panel(button):
 def visible(name):
     e=find(A,name,5,exact=True,ctype="Button"); r=win(A).rectangle(); b=e.rectangle(); ok(f"„{name}“ ist ohne Rollen zu sehen", b.top>=r.top+110 and b.bottom<=r.bottom, (b.top-r.top,b.bottom-r.top))
 def shown():
-    for _ in range(40):
-        for t in texts(A):
-            m=G.search(t)
-            if m: return re.sub(r"\s","",m.group())
-        time.sleep(.4)
-    dump(A); shot("kein-code"); raise RuntimeError("kein Notfallcode zu sehen")
+    """Andere Programme bekommen den Code nicht mehr zu sehen, auch dieser Test nicht: Er holt ihn aus dem Arbeitsspeicher."""
+    if not has(A,"nicht vorgelesen",20): dump(A); shot("kein-code"); raise RuntimeError("kein Notfallcode zu sehen")
+    c={re.sub(rb"\s",b"",x).decode() for d in regions() for x in GB.findall(d)}; ok("genau ein Code wird angezeigt", len(c)==1, len(c)); code=c.pop()
+    for _ in range(5): t=alltext()
+    ok("mitlesende Programme bekommen den Code nicht", not any(code[i:i+4] in t for i in range(4,32,4))); return code
 def locked(): nav("lock"); return has(A,"6-stellige PIN",8)
 def unlock(): put(A,0,PIN); return has(A,"Testkonto",20)
 def turn(plan_button=None, last="Einschalten"):
@@ -72,7 +82,7 @@ def turn(plan_button=None, last="Einschalten"):
     click(A,"Ich habe ihn",ctype="Button"); time.sleep(1); ok("Feld zum Abtippen ist da, Aegis läuft", len(procs("aegis.exe"))==1 and len(edits(A))==1); before=(DATA/"vault.aegis").read_bytes(); v=lambda: edits(A)[0].iface_value.CurrentValue or ""
     keyboard.send_keys("^v"); time.sleep(.5); ok("Einfügen geht beim Abtippen nicht", v()=="", v())
     keyboard.send_keys(code[:31]+("0" if code[31]!="0" else "1"),pause=.03); time.sleep(.6); click(A,last,exact=True,ctype="Button"); ok("Vertipper wird gemeldet, nichts geändert", has(A,"Vertipper",8) and (DATA/"vault.aegis").read_bytes()==before, alltext()[-200:]); shot("vertipper")
-    click_el(edits(A)[0]); keyboard.send_keys("^{END}{BACKSPACE}"+code[31]); time.sleep(.5); ok("abgetippter Code steht in Gruppen da", re.sub(r"\s","",v())==code, v()); keyboard.send_keys("^a^c"); time.sleep(.4); ok("aus dem Feld lässt sich nichts kopieren", clip()=="vorher", clip())
+    click_el(edits(A)[0]); keyboard.send_keys("^{END}{BACKSPACE}"+code[31]); time.sleep(.5); ok("mitlesende Programme bekommen beim Abtippen nur Punkte", re.sub(r"\s","",v())=="•"*32, v()); keyboard.send_keys("^a^c"); time.sleep(.4); ok("aus dem Feld lässt sich nichts kopieren", clip()=="vorher", clip())
     click(A,last,exact=True,ctype="Button"); return code
 def clip_set(t):
     import win32clipboard as c
@@ -96,14 +106,14 @@ def z3_neustart():
     schliessen(); start_app(); skip_splash(); find(A,"Tresor entsperren",15); ok("Start fragt nur nach dem Master-Passwort", len(edits(A))==1 and "Notfallcode" not in alltext(), alltext()); ok("Master-Passwort öffnet", not oeffnen(MASTER) and has(A,"Testkonto",20), alltext())
     click(A,"Details",ctype="Button"); put(A,1,"nach-zusatz"); click(A,"Speichern",ctype="Button"); ok("Speichern geht", has(A,"nach-zusatz",8) and fmt()==2)
 def z4_anzeigen_und_auto_sperre():
-    code=CODES[-1]; nav("set"); time.sleep(.6); click(A,"Nach 1 Minute sperren",exact=True); click(A,"Übernehmen",ctype="Button"); panel("Verwalten"); shot("verwalten"); click(A,"Notfallcode anzeigen",exact=True,ctype="Button"); time.sleep(1.2); visible("Anzeigen"); shot("anzeigen")
-    put(A,0,MASTER); put(A,1,"840217"); click(A,"Anzeigen",exact=True,ctype="Button"); ok("falsche PIN zeigt nichts", has(A,"Falsche PIN",15) and not G.search(alltext()), alltext()[-200:])
-    put(A,0,"falsches-wort-1"); put(A,1,PIN); click(A,"Anzeigen",exact=True,ctype="Button"); ok("falsches Master-Passwort zeigt nichts", has(A,"Falsches Master-Passwort",15) and not G.search(alltext()), alltext()[-200:])
+    code=CODES[-1]; nav("set"); time.sleep(.6); r=win(A).rectangle(); mouse.scroll(coords=(r.left+450,r.top+350), wheel_dist=20); time.sleep(1.5); click(A,"Nach 1 Minute sperren",exact=True); click(A,"Übernehmen",ctype="Button"); panel("Verwalten"); shot("verwalten"); click(A,"Notfallcode anzeigen",exact=True,ctype="Button"); time.sleep(1.2); visible("Anzeigen"); shot("anzeigen")
+    put(A,0,MASTER); put(A,1,"840217"); click(A,"Anzeigen",exact=True,ctype="Button"); ok("falsche PIN zeigt nichts", has(A,"Falsche PIN",15) and "Dein Notfallcode" not in alltext(), alltext()[-200:])
+    put(A,0,"falsches-wort-1"); put(A,1,PIN); click(A,"Anzeigen",exact=True,ctype="Button"); ok("falsches Master-Passwort zeigt nichts", has(A,"Falsches Master-Passwort",15) and "Dein Notfallcode" not in alltext(), alltext()[-200:])
     put(A,0,MASTER); put(A,1,PIN); click(A,"Anzeigen",exact=True,ctype="Button"); ok("derselbe Code wird wieder gezeigt", shown()==code); shot("code"); t=time.time()
-    nav("list"); time.sleep(1.5); h,i=scan(needles(code)); ok("Einstellungen verlassen: Code ist weg", not h, (i,h)); nav("set"); time.sleep(1); ok("und steht nicht mehr da", not G.search(alltext()))
+    nav("list"); time.sleep(1.5); h,i=scan(needles(code)); ok("Einstellungen verlassen: Code ist weg", not h, (i,h)); nav("set"); time.sleep(1); ok("und steht nicht mehr da", "Dein Notfallcode" not in alltext())
     panel("Verwalten"); click(A,"Notfallcode anzeigen",exact=True,ctype="Button"); time.sleep(1); put(A,0,MASTER); put(A,1,PIN); click(A,"Anzeigen",exact=True,ctype="Button"); shown(); t=time.time()
     ok("sperrt auch mit angezeigtem Code nach 1 Minute", wait(lambda: "6-stellige PIN" in alltext(),75), f"{time.time()-t:.0f} s"); clean("automatisch gesperrt, während der Code zu sehen war",code,key(MASTER,code)); unlock()
-    nav("set"); time.sleep(.6); click(A,"Nach 5 Minuten sperren",exact=True); click(A,"Übernehmen",ctype="Button")
+    nav("set"); time.sleep(.6); r=win(A).rectangle(); mouse.scroll(coords=(r.left+450,r.top+350), wheel_dist=20); time.sleep(1.5); click(A,"Nach 5 Minuten sperren",exact=True); click(A,"Übernehmen",ctype="Button")
 def z5_altes_aegis():
     schliessen(); before=(sha(DATA/"vault.aegis"),sha(KEYF)); subprocess.Popen([r"C:\old\aegis.exe"]); win(A,40); skip_splash(); click(A,"Später",6,ctype="Button") if find(A,"Später",6,ctype="Button") else None
     put(A,0,MASTER); keyboard.send_keys("{ENTER}"); ok("v0.4.0 öffnet den Tresor nicht und sagt warum", has(A,"Format-Version",20), alltext()); shot("altes-aegis"); schliessen(); ok("v0.4.0 ändert nichts", before==(sha(DATA/"vault.aegis"),sha(KEYF)))
@@ -136,7 +146,7 @@ def typecode(i,code): click_el(edits(A)[i]); keyboard.send_keys("^a{BACKSPACE}")
 def n1_nummer_fehlt():
     code=CODES[-1]; schliessen(); KEYF.unlink(); start_app(); skip_splash(); find(A,"Tresor entsperren",15); shot("nummer-fehlt"); ok("ohne vault-key.dat fragt Aegis nach dem Notfallcode", f"Notfallcode (beginnt mit {code[:4]})" in alltext() and len(edits(A))==2, alltext())
     put(A,0,MASTER); keyboard.send_keys("{ENTER}"); ok("ohne Code geht es nicht", has(A,"Bitte auch den Notfallcode",10)); typecode(1,code[:31]+("0" if code[31]!="0" else "1")); keyboard.send_keys("{ENTER}"); ok("Vertipper zählt nicht als Fehlversuch", has(A,"Vertipper",10) and not list(DATA.glob("*.tries")), [p.name for p in DATA.iterdir()])
-    typecode(1,code); keyboard.send_keys("{ENTER}"); ok("Master-Passwort und Code öffnen", has(A,"Testkonto",30), alltext()); ok("Nummer ist wieder gespeichert", KEYF.is_file()); locked(); clean("mit dem Code entsperrt, dann gesperrt",code,key(MASTER,code)); unlock()
+    typecode(1,code); w=[e.iface_value.CurrentValue or "" for e in edits(A)][1]; ok("Sperrbildschirm gibt nur Punkte heraus", re.sub(r"\s","",w)=="•"*32, w); keyboard.send_keys("{ENTER}"); ok("Master-Passwort und Code öffnen", has(A,"Testkonto",30), alltext()); ok("Nummer ist wieder gespeichert", KEYF.is_file()); time.sleep(1); locked(); clean("mit dem Code entsperrt, dann gesperrt",code,key(MASTER,code)); unlock()
 def n2_neuer_pc():
     code=CODES[-1]; schliessen(); shutil.copy(DATA/"vault.aegis", r"C:\t\usb.aegis"); shutil.rmtree(DATA); shutil.rmtree(KEYF.parent); start_app(); skip_splash(); click(A,"Vorhandenen Tresor importieren"); time.sleep(1)
     click(A,"Andere Datei wählen",ctype="Button"); time.sleep(3); keyboard.send_keys(r"C:\t\usb.aegis{ENTER}"); time.sleep(2); shot("import"); ok("Import fragt nach dem Notfallcode", f"beginnt mit {code[:4]}" in alltext() and len(edits(A))==3, alltext())
