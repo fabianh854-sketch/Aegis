@@ -7,7 +7,7 @@ use eframe::egui::{
     self, Align, Align2, Color32, FontId, Galley, Layout, Pos2, Rect, RichText, Sense, Stroke, UiBuilder,
 };
 
-use crate::generator;
+use crate::{generator, settings::LockAfter};
 
 /// Stärke der Linien in allen gezeichneten Symbolen.
 pub(super) const ICON_STROKE: f32 = 1.25;
@@ -513,4 +513,47 @@ pub(super) fn length_slider(ui: &mut egui::Ui, value: &mut usize, min: usize, ma
         theme::ACCENT_TEXT,
     );
     changed
+}
+
+/// Auswahl der Zeit bis zum automatischen Sperren: alle Stufen nebeneinander, dahinter „Min.“. Die Fläche
+/// hinter der gewählten gleitet zur nächsten. Ohne `enabled` ist die Auswahl blass und reagiert nicht.
+pub(super) fn lock_time_choice(ui: &mut egui::Ui, chosen: &mut LockAfter, enabled: bool) {
+    const CELL: egui::Vec2 = egui::vec2(36.0, 28.0);
+    const EDGE: f32 = 4.0;
+    let id = egui::Id::new("lock_time");
+    let on = motion::switch(ui.ctx(), id.with("enabled"), enabled);
+    ui.scope(|ui| {
+        ui.multiply_opacity(egui::lerp(0.4..=1.0, on));
+        ui.label(theme::muted("Min.", 13.0));
+        let count = LockAfter::CHOICES.len() as f32;
+        let size = egui::vec2(CELL.x * count, CELL.y) + egui::Vec2::splat(2.0 * EDGE);
+        let (track, _) = ui.allocate_exact_size(size, Sense::hover());
+        let cell = |k: f32| Rect::from_min_size(track.min + egui::vec2(EDGE + CELL.x * k, EDGE), CELL);
+        let current = LockAfter::CHOICES.iter().position(|c| c == chosen).unwrap_or_default();
+        let selected = motion::glide(ui.ctx(), id.with("selected"), current as f32);
+        ui.painter().rect_filled(track, 8.0, theme::SURFACE);
+        ui.painter().rect_filled(cell(selected), 6.0, theme::ACCENT);
+        for (k, choice) in LockAfter::CHOICES.into_iter().enumerate() {
+            let rect = cell(k as f32);
+            let sense = if enabled { Sense::click() } else { Sense::hover() };
+            let response = ui.interact(rect, id.with(k), sense);
+            let label = format!("Nach {} sperren", choice.text());
+            let is_chosen = choice == *chosen;
+            response
+                .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, is_chosen, &label));
+            if enabled {
+                let over =
+                    motion::hover(ui.ctx(), response.id, (response.hovered() || response.has_focus()) && !is_chosen);
+                ui.painter().rect_filled(rect, 6.0, theme::BORDER.gamma_multiply(over));
+            }
+            // Die Farbe folgt der gleitenden Fläche, damit die Zahl darauf immer lesbar ist.
+            let covered = (1.0 - (selected - k as f32).abs()).max(0.0);
+            let color = motion::mix(theme::TEXT, theme::ACCENT_TEXT, covered);
+            let font = FontId::new(14.0, theme::sans_medium());
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, choice.minutes(), font, color);
+            if response.clicked() {
+                *chosen = choice;
+            }
+        }
+    });
 }

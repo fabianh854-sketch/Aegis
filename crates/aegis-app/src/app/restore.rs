@@ -19,9 +19,9 @@ use super::{
         field_label, lock_card, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
         LOCK_MESSAGE_GAP, LOCK_TOP,
     },
-    AegisApp, AUTO_LOCK_AFTER,
+    AegisApp,
 };
-use crate::{attempts::MasterFailure, local_time, task::Task};
+use crate::{attempts::MasterFailure, local_time, settings::LockAfter, task::Task};
 
 /// Steht an der Stelle des Sperrbildschirms, bis der Nutzer zurückgeht oder bestätigt.
 pub(super) enum Gate {
@@ -80,16 +80,20 @@ impl AegisApp {
         forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID, super::secret_fields::UNLOCK_CONFIRM_ID, UNLOCK_PIN_ID]);
     }
 
-    /// Ein entschlüsselter, aber nicht bestätigter Tresor bleibt nicht länger im Speicher als ein offener.
+    /// Ein entschlüsselter, aber nicht bestätigter Tresor bleibt nicht länger im Speicher als ein offener
+    /// und nie länger als die 5 Minuten des Standards.
     pub(super) fn expire_gate(&mut self, ctx: &egui::Context, idle: Duration) {
         if !matches!(self.gate, Some(Gate::Backup { .. } | Gate::Unconfirmed { .. })) {
             return;
         }
-        if idle >= AUTO_LOCK_AFTER {
+        let (chosen, standard) = (self.persisted.lock_after, LockAfter::default());
+        let limit = if chosen.minutes() < standard.minutes() { chosen } else { standard };
+        let left = limit.duration().saturating_sub(idle);
+        if left.is_zero() {
             self.close_gate(ctx);
-            self.set_status("Nach 5 Minuten ohne Bestätigung abgebrochen", false);
+            self.set_status(format!("Nach {} ohne Bestätigung abgebrochen", limit.text()), false);
         } else {
-            ctx.request_repaint_after(Duration::from_secs(10));
+            ctx.request_repaint_after(left.min(Duration::from_secs(10)));
         }
     }
 

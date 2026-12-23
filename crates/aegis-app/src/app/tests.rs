@@ -6,6 +6,8 @@ use eframe::egui::Pos2;
 
 use super::{entries::COPIED_FOR, pin::PinProof, update_check::UpdatePoll, *};
 
+/// Standard, solange nichts anderes gewählt ist.
+const AUTO_LOCK_AFTER: Duration = Duration::from_secs(5 * 60);
 const MASTER: &str = "Test-Master-2026!";
 
 fn app(name: &str) -> (AegisApp, egui::Context) {
@@ -483,6 +485,122 @@ fn auto_lock_can_be_switched_off() {
     assert!(app.session.is_some());
 }
 
+/// Klickt in den Einstellungen auf eine Zeit bis zum automatischen Sperren, ohne sie zu übernehmen.
+fn pick_lock_time(app: &mut AegisApp, ctx: &egui::Context, minutes: &str) {
+    app.nav = Nav::Settings;
+    let choice = place(&drawn(app, ctx), minutes).center();
+    click(app, ctx, choice);
+}
+
+fn choose_lock_time(app: &mut AegisApp, ctx: &egui::Context, minutes: &str) {
+    pick_lock_time(app, ctx, minutes);
+    let apply = place(&drawn(app, ctx), "Übernehmen").center();
+    click(app, ctx, apply);
+}
+
+#[test]
+fn lock_time_counts_only_after_apply() {
+    let (mut app, ctx) = ready_to_draw("autolock-apply");
+    app.settings_path = Some(vault_path(&app).with_file_name("settings.json"));
+    let offered = |app: &mut AegisApp| drawn_texts(app, &ctx).iter().any(|t| t == "Übernehmen");
+    app.nav = Nav::Settings;
+    assert!(!offered(&mut app), "ohne Änderung gibt es nichts zu übernehmen");
+
+    // Auch mit offener Seitenleiste ist neben dem Hinweis Platz für den Knopf.
+    app.sidebar_open = true;
+    pick_lock_time(&mut app, &ctx, "10");
+    let shapes = drawn(&mut app, &ctx);
+    let hint = place(&shapes, "Nach 5 Minuten Inaktivität");
+    assert!(hint.right() + 20.0 < place(&shapes, "Übernehmen").left(), "der Hinweis nennt weiter die geltende Zeit");
+    assert_eq!(app.persisted.lock_after.minutes(), 5);
+    assert!(!app.settings_path.as_ref().unwrap().exists(), "noch nichts gespeichert");
+
+    // Zurück auf die geltende Zeit, andere Seite, Sperren und Ausschalten verwerfen die Wahl.
+    pick_lock_time(&mut app, &ctx, "5");
+    assert!(!offered(&mut app));
+    let discards: [fn(&mut AegisApp, &egui::Context); 3] = [
+        |app, ctx| {
+            app.nav = Nav::Generator;
+            drawn(app, ctx);
+        },
+        |app, ctx| {
+            app.lock(ctx);
+            pin(app, ctx, "482915");
+        },
+        |app, ctx| {
+            app.settings.auto_lock = false;
+            drawn(app, ctx);
+            app.settings.auto_lock = true;
+        },
+    ];
+    for (k, discard) in discards.into_iter().enumerate() {
+        pick_lock_time(&mut app, &ctx, "10");
+        assert!(offered(&mut app), "{k}");
+        discard(&mut app, &ctx);
+        app.nav = Nav::Settings;
+        assert!(!offered(&mut app), "{k}: verworfene Wahl steht noch da");
+    }
+
+    choose_lock_time(&mut app, &ctx, "10");
+    assert_eq!(app.persisted.lock_after.minutes(), 10);
+    assert_eq!(app.status, "Sperrt jetzt nach 10 Minuten");
+    assert!(!offered(&mut app));
+}
+
+#[test]
+fn lock_time_that_cannot_be_saved_is_reported() {
+    let (mut app, ctx) = ready_to_draw("autolock-unsaved");
+    choose_lock_time(&mut app, &ctx, "1");
+    assert_eq!(app.status_short, "Einstellung nicht gespeichert");
+}
+
+#[test]
+fn vault_locks_after_the_chosen_time() {
+    let (mut app, ctx) = ready_to_draw("autolock-time");
+    app.settings_path = Some(vault_path(&app).with_file_name("settings.json"));
+    for minutes in [1, 3, 5, 7, 10] {
+        choose_lock_time(&mut app, &ctx, &minutes.to_string());
+        let unit = if minutes == 1 { "Minute" } else { "Minuten" };
+        place(&drawn(&mut app, &ctx), &format!("Nach {minutes} {unit} Inaktivität"));
+
+        let due = app.last_activity + Duration::from_secs(60 * minutes);
+        frame(&mut app, &ctx, due - Duration::from_secs(1), vec![]);
+        assert!(app.session.is_some(), "{minutes}: zu früh gesperrt");
+        // Auch hier zählt eine Eingabe nicht mehr, die erst nach Ablauf kommt.
+        frame(&mut app, &ctx, due, vec![egui::Event::PointerMoved(egui::pos2(9.0, 9.0))]);
+        assert!(app.session.is_none(), "{minutes}: nicht gesperrt");
+
+        // Die Wahl gilt auch nach einem Neustart.
+        app.persisted = settings::Persisted::default();
+        app.reload_persisted();
+        assert_eq!(app.persisted.lock_after.duration(), Duration::from_secs(60 * minutes));
+        pin(&mut app, &ctx, "482915");
+    }
+}
+
+/// Ein minimiertes Fenster bekommt keine Eingaben: Aegis muss sich rechtzeitig selbst wecken.
+#[test]
+fn next_frame_is_never_later_than_the_lock() {
+    let (mut app, ctx) = ready_to_draw("autolock-wake");
+    choose_lock_time(&mut app, &ctx, "1");
+    app.status.clear();
+    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+    let now = app.last_activity + Duration::from_secs(57);
+    let out = ctx.run(egui::RawInput { screen_rect, ..Default::default() }, |ctx| app.frame(ctx, now));
+    let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert!(app.session.is_some());
+    assert!(delay <= Duration::from_secs(3), "nächstes Bild erst nach {delay:?}");
+}
+
+#[test]
+fn lock_time_cannot_be_chosen_while_auto_lock_is_off() {
+    let (mut app, ctx) = ready_to_draw("autolock-time-off");
+    app.settings.auto_lock = false;
+    pick_lock_time(&mut app, &ctx, "10");
+    assert_eq!(app.persisted.lock_after.minutes(), 5);
+    assert!(!drawn_texts(&mut app, &ctx).iter().any(|t| t == "Übernehmen"));
+}
+
 fn text_edit_states(ctx: &egui::Context) -> usize {
     ctx.data(|d| d.count::<egui::widgets::text_edit::TextEditState>())
 }
@@ -810,6 +928,11 @@ fn icon_buttons_have_a_name_for_screen_readers() {
     let editor = names(&mut app);
     for name in ["Zurück", "Anzeigen", "Benutzername kopieren", "Passwort kopieren"] {
         assert!(editor.iter().any(|n| n == name), "{name} fehlt in {editor:?}");
+    }
+    (app.editor, app.nav) = (None, Nav::Settings);
+    let settings = names(&mut app);
+    for name in ["Nach 1 Minute sperren", "Nach 10 Minuten sperren"] {
+        assert!(settings.iter().any(|n| n == name), "{name} fehlt in {settings:?}");
     }
 }
 
@@ -1262,6 +1385,25 @@ fn unconfirmed_vault_is_dropped_after_five_minutes_and_on_lock() {
     check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
     app.lock(&ctx);
     assert!(app.gate.is_none());
+}
+
+/// Eine kürzere Zeit gilt auch hier, eine längere nicht: Zum Bestätigen reichen fünf Minuten.
+#[test]
+fn unconfirmed_vault_follows_only_a_shorter_lock_time() {
+    let (mut app, ctx, copy) = with_copy("gate-lock-time");
+    let now = Instant::now();
+    for (choice, minutes) in [(0, 1), (4, 5)] {
+        app.persisted.lock_after = settings::LockAfter::CHOICES[choice];
+        check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
+        app.last_activity = now;
+        let due = now + Duration::from_secs(60 * minutes);
+        frame(&mut app, &ctx, due - Duration::from_secs(1), vec![]);
+        assert!(app.gate.is_some());
+        frame(&mut app, &ctx, due, vec![]);
+        assert!(app.gate.is_none());
+        let unit = if minutes == 1 { "Minute" } else { "Minuten" };
+        assert_eq!(app.status, format!("Nach {minutes} {unit} ohne Bestätigung abgebrochen"));
+    }
 }
 
 #[test]
