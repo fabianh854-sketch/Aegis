@@ -27,6 +27,7 @@ nur auf dem PC des Nutzers und auf seinem Zettel stehen.
    Die ersten vier Zeichen sind die Kennung: So sagt Aegis, welcher Zettel zu einer Datei gehört.
 4. **Ablage:** `%LOCALAPPDATA%\Aegis\vault-key.dat`, mit DPAPI für das Windows-Konto geschützt und an einen
    eigenen Zweck gebunden. Getrennt vom Tresor, damit eine Kopie des Tresorordners die Nummer nicht enthält.
+   DPAPI schützt dabei einen frischen Zufallsschlüssel; mit ihm ist die Nummer verschlüsselt (XChaCha20-Poly1305).
 
 ## Umstellen
 
@@ -58,6 +59,9 @@ Nummer auf „Wechsel läuft“, bis der Tresor ohne sie geschrieben ist.
 - **Arbeitsspeicher:** Nummer und Schlüssel liegen auf dem Heap und werden vor der Freigabe überschrieben. Argon2
   und die Prüfsumme rechnen auf einem eigenen Stack, den Windows danach freigibt. Die offene Sitzung hält die Nummer
   nicht; gebraucht wird sie nur kurz. Beim Sperren und beim Verlassen der Einstellungen ist der Code weg.
+- **DPAPI bekommt die Nummer nie zu sehen.** Im Durchlauf auf echtem Windows lag nach dem Speichern einmal eine halbe
+  Nummer im Arbeitsspeicher, außerhalb der Blöcke, die Aegis überschreibt. Bleibt jetzt etwas liegen, ist es der
+  Zufallsschlüssel. Er nützt nur zusammen mit `vault-key.dat`, und die kann im selben Windows-Konto ohnehin jeder öffnen.
 - **Neuer Tresor** nach einem gelöschten beginnt ohne Zusatznummer; eine übrig gebliebene wird gelöscht.
 
 ## Grenzen
