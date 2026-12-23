@@ -14,9 +14,9 @@ const SWITCH: f32 = 0.2;
 const MORPH: f32 = 0.3;
 /// Erscheinen eines neuen Inhalts.
 pub const APPEAR: f32 = 0.22;
-/// Wie straff eine Liste dem Mausrad folgt, je Sekunde. Kleiner heißt weicher.
+/// Wie straff ein Scrollbereich dem Mausrad folgt, je Sekunde. Kleiner heißt weicher.
 const FOLLOW: f32 = 15.0;
-/// Wie straff sie danach auf ein ganzes Feld gleitet. Viel weicher, man soll es kaum merken.
+/// Wie straff eine Liste danach auf ein ganzes Feld gleitet. Viel weicher, man soll es kaum merken.
 const SETTLE: f32 = 8.0;
 /// So lange nach dem letzten Scrollen beginnt das Einrasten. Gilt auch ohne Bewegungen, sonst würde die
 /// Liste schon zwischen zwei Schritten zurückspringen.
@@ -77,9 +77,9 @@ pub fn glide(ctx: &egui::Context, id: Id, target: f32) -> f32 {
     value(glide)
 }
 
-/// Bewegung einer Liste: Stand, Ziel und Geschwindigkeit im letzten Durchlauf (egui-Zeit `at`).
+/// Bewegung eines Scrollbereichs: Stand, Ziel und Geschwindigkeit im letzten Durchlauf (egui-Zeit `at`).
 #[derive(Clone, Copy)]
-struct Settle {
+struct Roll {
     offset: f32,
     target: f32,
     speed: f32,
@@ -89,16 +89,24 @@ struct Settle {
     stiffness: f32,
 }
 
-/// Rollt eine Liste gleich hoher Felder. Das Mausrad verschiebt das Ziel um `wheel`; liegt es danach oder
-/// nach dem Ziehen zwischen zwei Feldern, rückt es auf das nächste ganze Feld. Die Liste folgt wie an
-/// einer Feder ohne Nachschwingen: Sie läuft sanft an und aus, und ein neues Ziel gibt keinen Ruck.
-/// Bekommt den Stand `offset` und gibt den neuen zurück. Verschiebt etwas anderes die Liste oder gilt
-/// `held` (Maustaste gedrückt), bricht die Bewegung ab.
-pub(crate) fn settle(ctx: &egui::Context, id: Id, offset: f32, max: f32, pitch: f32, wheel: f32, held: bool) -> f32 {
-    let id = id.with("settle");
+/// Rollt einen Scrollbereich. Das Mausrad verschiebt das Ziel um `wheel`. Bei einer Liste gleich hoher
+/// Felder im Abstand `pitch` rückt es auf das nächste ganze Feld, wenn es danach oder nach dem Ziehen
+/// zwischen zwei Feldern liegt. Der Inhalt folgt wie an einer Feder ohne Nachschwingen: Er läuft sanft an
+/// und aus, und ein neues Ziel gibt keinen Ruck. Bekommt den Stand `offset` und gibt den neuen zurück.
+/// Verschiebt etwas anderes den Inhalt oder gilt `held` (Maustaste gedrückt), bricht die Bewegung ab.
+pub(crate) fn roll(
+    ctx: &egui::Context,
+    id: Id,
+    offset: f32,
+    max: f32,
+    pitch: Option<f32>,
+    wheel: f32,
+    held: bool,
+) -> f32 {
+    let id = id.with("roll");
     let now = ctx.input(|i| i.time);
-    let rest = Settle { offset, target: offset, speed: 0.0, at: now, scrolled: now, stiffness: SETTLE };
-    let seen = ctx.data(|d| d.get_temp::<Settle>(id)).filter(|s| s.offset == offset && !held);
+    let rest = Roll { offset, target: offset, speed: 0.0, at: now, scrolled: now, stiffness: SETTLE };
+    let seen = ctx.data(|d| d.get_temp::<Roll>(id)).filter(|s| s.offset == offset && !held);
     let mut state = seen.unwrap_or(rest);
     if state.offset == state.target {
         state.at = now; // stand still, die Zeit seit dem letzten Bild zählt nicht
@@ -110,7 +118,7 @@ pub(crate) fn settle(ctx: &egui::Context, id: Id, offset: f32, max: f32, pitch: 
         (state.scrolled, state.stiffness) = (now, FOLLOW);
     }
     state.target = state.target.clamp(0.0, max);
-    let nearest = ((state.target / pitch).round() * pitch).clamp(0.0, max);
+    let nearest = pitch.map_or(state.target, |p| ((state.target / p).round() * p).clamp(0.0, max));
     if (state.target - nearest).abs() > 0.05 && !held {
         let left = SETTLE_PAUSE - (now - state.scrolled);
         if left > 0.0 {
@@ -169,7 +177,7 @@ pub fn forget_all(ctx: &egui::Context) {
     ctx.data_mut(|data| {
         data.remove_by_type::<Glide>();
         data.remove_by_type::<Known>();
-        data.remove_by_type::<Settle>();
+        data.remove_by_type::<Roll>();
     });
 }
 

@@ -1819,6 +1819,89 @@ fn mouse_wheel_rolls_softly_from_entry_to_entry() {
     assert!(way.windows(2).all(|w| w[1] >= w[0] - 0.01 && w[1] - w[0] < 8.0), "gleitet ohne Sprung: {way:?}");
 }
 
+/// Dreht das Mausrad an `at` einmal um `notches` Rasten nach unten und gibt die Lage von `text` in jedem
+/// Bild der nächsten Sekunde zurück.
+fn wheel_way(app: &mut AegisApp, ctx: &egui::Context, at: Pos2, notches: f32, text: &str) -> Vec<f32> {
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, -notches),
+        modifiers: egui::Modifiers::NONE,
+    };
+    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+    let mut events = vec![egui::Event::PointerMoved(at), wheel];
+    (0..60)
+        .map(|_| {
+            let input = egui::RawInput { screen_rect, events: std::mem::take(&mut events), ..Default::default() };
+            place(&ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes, text).top()
+        })
+        .collect()
+}
+
+/// Rollt ohne Sprung um `distance` nach oben: läuft sanft an, wird nie ruckartig und läuft sanft aus.
+fn assert_glides(way: &[f32], distance: f32) {
+    let steps: Vec<f32> = way.windows(2).map(|w| w[0] - w[1]).collect();
+    let fastest = steps.iter().copied().fold(0.0, f32::max);
+    assert!((way[0] - way[way.len() - 1] - distance).abs() < 0.1, "{way:?}");
+    assert!(steps.iter().all(|s| *s >= -0.01) && fastest < distance / 8.0, "ohne Sprung: {steps:?}");
+    assert!(steps[0] < fastest / 2.0, "läuft sanft an: {steps:?}");
+}
+
+const PAGE_MIDDLE: Pos2 = egui::pos2(400.0, 300.0);
+
+#[test]
+fn settings_roll_as_softly_as_the_entries() {
+    let (mut app, ctx) = ready_to_animate("wheel-settings");
+    app.nav = Nav::Settings;
+    play(&mut app, &ctx, 1.0);
+    let way = wheel_way(&mut app, &ctx, PAGE_MIDDLE, 1.0, "Updates");
+    assert_glides(&way, 68.0);
+    // Die Zeilen sind verschieden hoch, deshalb rastet hier nichts ein.
+    let part = wheel_way(&mut app, &ctx, PAGE_MIDDLE, 0.25, "Updates");
+    assert_glides(&part, 17.0);
+}
+
+#[test]
+fn favorites_roll_softly_and_keep_their_own_place() {
+    let (mut app, ctx) = ready_to_animate("wheel-favorites");
+    for n in 1..=12 {
+        save_entry(&mut app, &format!("Eintrag {n}"));
+    }
+    let mut vault = app.session.as_ref().unwrap().vault().clone();
+    vault.entries.iter_mut().for_each(|e| e.favorite = true);
+    assert!(app.commit(vault));
+    play(&mut app, &ctx, 1.0);
+    let top = place(&drawn(&mut app, &ctx), "Eintrag 5").top();
+    wheel_down(&mut app, &ctx, 3);
+
+    app.nav = Nav::Favorites;
+    play(&mut app, &ctx, 1.0);
+    let favorites = place(&drawn(&mut app, &ctx), "Eintrag 5").top();
+    assert!((favorites - top).abs() < 0.1, "Favoriten beginnen oben, nicht dort, wo „Einträge“ steht");
+    assert_glides(&wheel_way(&mut app, &ctx, PAGE_MIDDLE, 1.0, "Eintrag 5"), 68.0);
+
+    app.nav = Nav::Entries;
+    play(&mut app, &ctx, 1.0);
+    let entries = place(&drawn(&mut app, &ctx), "Eintrag 5").top();
+    assert!((top - entries - 3.0 * 68.0).abs() < 0.1, "„Einträge“ steht noch, wo es war");
+}
+
+#[test]
+fn messages_roll_softly_and_the_page_behind_them_stays() {
+    let (mut app, ctx) = ready_to_animate("wheel-messages");
+    for n in 1..=9 {
+        save_entry(&mut app, &format!("Eintrag {n}"));
+    }
+    for n in 1..=12 {
+        app.warn("Kurz", format!("Meldung {n}"));
+    }
+    click(&mut app, &ctx, egui::pos2(798.0, 20.0)); // Ausrufezeichen in der Titelleiste
+    play(&mut app, &ctx, 1.0);
+    let entry = place(&drawn(&mut app, &ctx), "Eintrag 5").top();
+    let over_messages = egui::pos2(700.0, 300.0);
+    assert_glides(&wheel_way(&mut app, &ctx, over_messages, 1.0, "Meldung 9"), 68.0);
+    assert_eq!(place(&drawn(&mut app, &ctx), "Eintrag 5").top(), entry);
+}
+
 #[test]
 fn list_glides_softly_onto_whole_entries() {
     let (mut app, ctx) = ready_to_animate("settle");

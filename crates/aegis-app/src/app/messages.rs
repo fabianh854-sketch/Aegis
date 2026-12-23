@@ -51,8 +51,6 @@ pub(super) struct Messages {
     clearing: bool,
     /// Wann zuletzt eine Meldung im Symbol angekommen ist.
     arrived: Option<Instant>,
-    /// Stand die Maus zuletzt über der Liste? Dann rollt das Mausrad sie und nicht die Seite.
-    pub(super) hovered: bool,
 }
 
 impl Messages {
@@ -167,7 +165,6 @@ impl AegisApp {
             if std::mem::take(&mut self.messages.clearing) {
                 self.messages.list.clear();
             }
-            self.messages.hovered = false;
             return;
         }
         let center = mark_center(title);
@@ -189,7 +186,6 @@ impl AegisApp {
             self.messages.open = false;
         }
         let pointer = ctx.input(|i| i.pointer.interact_pos());
-        self.messages.hovered = pointer.is_some_and(|p| rect.contains(p));
         let mark = Rect::from_center_size(center, egui::Vec2::splat(28.0));
         let outside = pointer.is_some_and(|p| !rect.contains(p) && !mark.contains(p));
         if outside && ctx.input(|i| i.pointer.any_pressed()) {

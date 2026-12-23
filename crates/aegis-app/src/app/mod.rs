@@ -59,8 +59,6 @@ const SIDEBAR_OPEN_WIDTH: f32 = 220.0;
 const SIDEBAR_CLOSED_WIDTH: f32 = 56.0;
 /// Abstand der Ansichten zur Titelleiste und zum unteren Fensterrand.
 const PAGE_MARGIN: f32 = 28.0;
-/// So weit rollt eine Raste des Mausrads auf Seiten ohne Liste (Vorgabe von egui).
-const LINE_SCROLL: f32 = 40.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Nav {
@@ -565,13 +563,12 @@ impl AegisApp {
             // Die letzte Zeile bringt unten schon Abstand mit; so passt alles ohne Scrollen.
             area.max.y += 12.0;
         }
-        let mut main_ui = ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::top_down(Align::Min)));
+        // Eigene Id je Seite, damit sich jede merkt, wie weit sie gerollt ist.
+        let page = UiBuilder::new().id_salt(("page", self.nav as u8));
+        let mut main_ui = ui.new_child(page.max_rect(area).layout(Layout::top_down(Align::Min)));
         if self.session.is_none() {
             return;
         }
-        // Die Liste der Einträge rollt selbst, siehe theme::snapping_scroll_area.
-        let list = !editing && matches!(self.nav, Nav::Entries | Nav::Favorites);
-        ui.ctx().options_mut(|o| o.line_scroll_speed = if list && !self.messages.hovered { 0.0 } else { LINE_SCROLL });
         self.enter_page(&mut main_ui, |app, ui| {
             if app.editor.is_some() {
                 app.editor_view(ui);
