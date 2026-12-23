@@ -76,6 +76,9 @@ pub fn check_notice(status: &UpdateStatus) -> Option<(String, bool)> {
     }
 }
 
+/// Kurze Fassung für die Titelleiste, wenn eine ausdrückliche Suche scheitert.
+pub const CHECK_FAILED: &str = "Update-Prüfung fehlgeschlagen";
+
 /// Rückmeldung, wenn eine manuelle Prüfung in der Wartezeit kein Ergebnis liefert.
 pub const CHECK_TIMEOUT_NOTICE: &str = "Update-Prüfung fehlgeschlagen: keine Antwort vom Updater";
 

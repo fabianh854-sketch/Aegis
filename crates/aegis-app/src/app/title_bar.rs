@@ -24,6 +24,17 @@ pub(super) enum UpdateBadge {
     InstallFailed,
 }
 
+/// Die letzte Meldung in ihrer kurzen Fassung.
+pub(super) struct StatusLine<'a> {
+    pub(super) text: &'a str,
+    pub(super) error: bool,
+    /// Beim Erscheinen 0 bis 1.
+    pub(super) opacity: f32,
+    /// 0, solange sie steht, bis 1, wenn sie im Symbol bei `goal` angekommen ist.
+    pub(super) leaving: f32,
+    pub(super) goal: Pos2,
+}
+
 /// Titelleiste wie im Entwurf: Logo, „Aegis“ und Version links, Minimieren und Schließen rechts.
 /// `sidebar_toggle: Some(offen)` zeigt rechts neben der Version den Seitenleisten-Knopf.
 /// Gibt zurück, ob er geklickt wurde, und wo links der freie Bereich beginnt.
@@ -120,15 +131,13 @@ pub(super) fn repeats_badge(status: &str, badge: &UpdateBadge) -> bool {
 
 /// Rechter Teil der Titelleiste (zwischen Logo/Version und den Fensterknöpfen): ganz rechts der
 /// Update-Hinweis, links daneben die aktuelle Meldung (z. B. „Gespeichert“).
-/// `detail` ist der ausführliche Text für den Tooltip, `status_opacity` die Deckkraft der Meldung.
+/// `detail` ist der ausführliche Text für den Tooltip.
 pub(super) fn title_notices(
     ui: &mut egui::Ui,
     area: Rect,
     badge: &UpdateBadge,
     detail: Option<&str>,
-    status: &str,
-    status_error: bool,
-    status_opacity: f32,
+    status: StatusLine,
 ) -> Option<BannerAction> {
     let mut action = None;
     let mut ui = ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::right_to_left(Align::Center)));
@@ -191,13 +200,17 @@ pub(super) fn title_notices(
         }
     }
 
-    ui.set_opacity(status_opacity);
-    if !status.is_empty() {
-        if *badge != UpdateBadge::None {
-            ui.label(small("·", theme::BORDER));
-        }
-        let color = if status_error { theme::DANGER } else { theme::MUTED };
-        ui.add(egui::Label::new(small(status, color)).truncate());
+    ui.set_opacity(1.0);
+    if !status.text.is_empty() {
+        // Zieht sich in das Symbol zusammen und verblasst erst auf dem letzten Stück.
+        let opacity = status.opacity * ((1.0 - status.leaving) / 0.5).min(1.0);
+        motion::toward(&mut ui, opacity, 1.0 - status.leaving, status.goal, |ui| {
+            if *badge != UpdateBadge::None {
+                ui.label(small("·", theme::BORDER));
+            }
+            let color = if status.error { theme::DANGER } else { theme::MUTED };
+            ui.add(egui::Label::new(small(status.text, color)).truncate());
+        });
     }
     action
 }

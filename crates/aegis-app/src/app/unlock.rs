@@ -19,7 +19,7 @@ use super::{
     AegisApp, Nav, NOT_REMEMBERED,
 };
 use crate::{
-    attempts::{countdown, duration_text, unlock_notice, MasterEntered, MasterFailure, PinFailure},
+    attempts::{countdown, duration_text, wrong_inputs, MasterEntered, MasterFailure, PinFailure},
     task::Task,
 };
 
@@ -221,7 +221,7 @@ impl AegisApp {
                 }
                 Some(Err(e)) => {
                     self.pin_wrap = None;
-                    self.set_status(format!("PIN-Entsperren nicht verfügbar: {e}"), true);
+                    self.warn("PIN-Entsperren nicht verfügbar", format!("PIN-Entsperren nicht verfügbar: {e}"));
                 }
                 None => ctx.request_repaint_after(Duration::from_millis(100)),
             }
@@ -292,7 +292,7 @@ impl AegisApp {
         now: Instant,
     ) {
         let wrong_masters = self.master_attempts.count().saturating_sub(current);
-        let notice = unlock_notice(self.pin_guard.failures(), wrong_masters);
+        let wrong = wrong_inputs(self.pin_guard.failures(), wrong_masters);
         self.master_attempts.clear(session.path());
         self.pin_guard.reset();
         let remembered = session.is_remembered();
@@ -305,10 +305,12 @@ impl AegisApp {
         self.nav = Nav::Entries;
         self.last_activity = now;
         self.status.clear();
-        // Rot, damit die Hinweise stehen bleiben.
-        let hints: Vec<String> = notice.into_iter().chain((!remembered).then(|| NOT_REMEMBERED.into())).collect();
-        if !hints.is_empty() {
-            self.set_status(hints.join(". "), true);
+        if !remembered {
+            self.warn("Stand nicht gemerkt", NOT_REMEMBERED);
+        }
+        if let Some(wrong) = wrong {
+            let text = format!("Vor dem Entsperren: {wrong}");
+            self.warn(wrong, text);
         }
         self.use_master = false;
         // Nach dem PIN-Entsperren passt die vorhandene Sperre weiter (gleicher Schlüssel,
@@ -355,8 +357,8 @@ impl AegisApp {
         self.pin_lock = None;
         self.gate = None;
         match result {
-            Ok(()) => self.set_status("Der Tresor wurde nach 5 falschen Master-Passwörtern gelöscht", true),
-            Err(e) => self.set_status(format!("Der Tresor konnte nicht vollständig gelöscht werden ({e}). Bitte lösche im Ordner Aegis die Dateien vault.aegis, vault.aegis.bak und vault.aegis.old von Hand"), true),
+            Ok(()) => self.warn("Tresor gelöscht", "Der Tresor wurde nach 5 falschen Master-Passwörtern gelöscht"),
+            Err(e) => self.warn("Tresor nicht vollständig gelöscht", format!("Der Tresor konnte nicht vollständig gelöscht werden ({e}). Bitte lösche im Ordner Aegis die Dateien vault.aegis, vault.aegis.bak und vault.aegis.old von Hand")),
         }
     }
 }

@@ -69,7 +69,7 @@ impl AegisApp {
                     if ui.add_enabled(!busy, theme::secondary_button("Jetzt nach Updates suchen")).clicked() {
                         match self.start_update_check(true) {
                             Ok(()) => self.set_status(updates::CHECKING_NOTICE, false),
-                            Err(e) => self.set_status(format!("Updater konnte nicht gestartet werden: {e}"), true),
+                            Err(e) => self.updater_not_started(&e.to_string()),
                         }
                     }
                 } else {
@@ -234,7 +234,7 @@ impl AegisApp {
             None => Err("APPDATA nicht gesetzt".to_string()),
         };
         if let Err(e) = result {
-            self.set_status(format!("Einstellung konnte nicht gespeichert werden: {e}"), true);
+            self.warn("Einstellung nicht gespeichert", format!("Einstellung konnte nicht gespeichert werden: {e}"));
         }
     }
 
@@ -261,18 +261,18 @@ impl AegisApp {
                 self.start_pin_wrap(ctx);
                 match outcome {
                     MasterChange::Complete => self.set_saved_status("Master-Passwort geändert"),
-                    // Rot, damit der Hinweis stehen bleibt: das neue Passwort gilt trotzdem.
-                    MasterChange::BackupNotRemoved(path) => self.set_status(
+                    // Das neue Passwort gilt trotzdem.
+                    MasterChange::BackupNotRemoved(path) => self.warn(
+                        "Altes Backup nicht gelöscht",
                         format!(
                             "Master-Passwort geändert, aber altes Backup {} konnte nicht entfernt werden – bitte manuell löschen",
                             path.display()
                         ),
-                        true,
                     ),
                 }
             }
             Err(AegisError::WrongPassword) => self.set_status(AegisError::WrongPassword.to_string(), true),
-            Err(e) => self.set_status(format!("Speichern fehlgeschlagen: {e}"), true),
+            Err(e) => self.warn("Speichern fehlgeschlagen", format!("Speichern fehlgeschlagen: {e}")),
         }
     }
 }
