@@ -64,7 +64,7 @@ impl AegisApp {
         ui.add_space(LOCK_BUTTON_GAP);
 
         if !busy {
-            let forgot = theme::link_button("PIN vergessen? Mit Master-Passwort entsperren", theme::ACCENT, 13.0);
+            let forgot = theme::link_button("PIN vergessen?", theme::ACCENT, 13.0);
             if ui.add(forgot).clicked() {
                 self.use_master = true;
                 self.pin.zeroize();
