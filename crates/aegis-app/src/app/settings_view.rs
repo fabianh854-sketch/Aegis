@@ -14,7 +14,7 @@ use super::{
         NEW_MASTER_CONFIRM_ID, NEW_MASTER_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, PIN_MASTER_ID,
     },
     unlock::validate_new_master,
-    widgets::{setting_row, text_button, toggle_row, BUTTON_ROW_HEIGHT},
+    widgets::{lock_time_choice, setting_row, text_button, toggle, toggle_row, BUTTON_ROW_HEIGHT},
     AegisApp,
 };
 use crate::{settings, updates};
@@ -28,13 +28,7 @@ impl AegisApp {
 
         theme::scroll_area(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            toggle_row(
-                ui,
-                "Automatisch sperren",
-                Some("Nach 5 Minuten Inaktivität"),
-                &mut self.settings.auto_lock,
-                72.0,
-            );
+            self.auto_lock_row(ui);
             toggle_row(ui, "Zwischenablage nach 30 Sekunden leeren", None, &mut self.settings.clear_clipboard, 52.0);
             if toggle_row(ui, "Beim Start nach Updates suchen", None, &mut self.persisted.check_updates_on_start, 52.0)
             {
@@ -197,6 +191,21 @@ impl AegisApp {
             let ctx = ui.ctx().clone();
             let proof = if self.pin_forgotten { PinProof::Master } else { PinProof::CurrentPin };
             self.save_pin(&ctx, proof, Instant::now());
+        }
+    }
+
+    /// „Automatisch sperren“: Schalter und links daneben die Zeit. Ausgeschaltet ist sie blass und fest.
+    fn auto_lock_row(&mut self, ui: &mut egui::Ui) {
+        let mut chosen = self.persisted.lock_after;
+        let hint = format!("Nach {} Inaktivität", chosen.text());
+        setting_row(ui, "Automatisch sperren", Some(&hint), 72.0, |ui| {
+            toggle(ui, &mut self.settings.auto_lock);
+            ui.add_space(16.0);
+            lock_time_choice(ui, &mut chosen, self.settings.auto_lock);
+        });
+        if chosen != self.persisted.lock_after {
+            self.persisted.lock_after = chosen;
+            self.save_persisted();
         }
     }
 

@@ -47,7 +47,6 @@ use crate::{
     updates,
 };
 
-const AUTO_LOCK_AFTER: Duration = Duration::from_secs(5 * 60);
 const CLIPBOARD_CLEAR_AFTER: Duration = Duration::from_secs(30);
 /// So lange steht eine Meldung in der Titelleiste, bevor sie in das Symbol daneben gleitet.
 const STATUS_VISIBLE_FOR: Duration = Duration::from_secs(4);
@@ -338,11 +337,15 @@ impl AegisApp {
         }
 
         if self.session.is_some() {
-            if self.settings.auto_lock && idle >= AUTO_LOCK_AFTER {
+            let left = self.persisted.lock_after.duration().saturating_sub(idle);
+            if !self.settings.auto_lock {
+                ctx.request_repaint_after(Duration::from_secs(10));
+            } else if left.is_zero() {
                 self.lock(ctx);
                 self.set_status("Automatisch gesperrt", false);
             } else {
-                ctx.request_repaint_after(Duration::from_secs(10));
+                // Auch minimiert und ohne Eingaben pünktlich sperren.
+                ctx.request_repaint_after(left.min(Duration::from_secs(10)));
             }
         }
 
