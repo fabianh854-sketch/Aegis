@@ -86,6 +86,9 @@ pub fn apply(ctx: &egui::Context) {
     widget(&mut v.widgets.open, SURFACE);
     ctx.set_visuals(v);
 
+    // Das Mausrad wertet `scroll_area_with` selbst aus, sonst würde egui zusätzlich rollen.
+    ctx.options_mut(|o| o.line_scroll_speed = 0.0);
+
     ctx.style_mut(|s| {
         s.animation_time = motion::ANIMATION_TIME;
         s.spacing.item_spacing = egui::vec2(10.0, 8.0);
@@ -251,16 +254,21 @@ const SCROLL_BAR_GAP: f32 = 12.0;
 /// endet dadurch an derselben Stelle wie auf Seiten ohne Scrollen.
 const SCROLL_LANE: f32 = SCROLL_BAR_WIDTH + SCROLL_BAR_GAP;
 
+/// So weit rollt eine Raste des Mausrads, wo es keine gleich hohen Felder gibt. So viel wie in der Liste
+/// der Einträge, damit sich das Scrollen überall gleich anfühlt.
+const WHEEL_STEP: f32 = 68.0;
+
 /// Senkrechter Scrollbereich im Stil des Entwurfs: ein 4 px schmaler, runder Griff in einer
 /// eigenen Spur rechts neben dem Inhalt (überdeckt nie Schalter oder Buttons), ohne sichtbare
 /// Schiene; beim Überfahren und Ziehen wird er heller. Braucht rechts 16 px freien Rand.
+/// Das Mausrad rollt weich; der Inhalt bleibt stehen, wo er ausläuft.
 pub fn scroll_area<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
     scroll_area_with(ui, None, add_contents)
 }
 
 /// Wie [`scroll_area`] für eine Liste gleich hoher Felder. Eine Raste des Mausrads rollt weich genau ein
 /// Feld weiter, und die Liste bleibt immer auf einem ganzen Feld stehen. `pitch` ist der Abstand von
-/// einem Feld zum nächsten. Erwartet, dass `Options::line_scroll_speed` 0 ist, sonst rollt egui mit.
+/// einem Feld zum nächsten.
 pub fn snapping_scroll_area<R>(ui: &mut egui::Ui, pitch: f32, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
     scroll_area_with(ui, Some(pitch), add_contents)
 }
@@ -297,16 +305,15 @@ fn scroll_area_with<R>(ui: &mut egui::Ui, pitch: Option<f32>, add_contents: impl
         ui.set_max_width(rect.width());
         add_contents(ui)
     });
-    if let Some(pitch) = pitch {
-        let max = (output.content_size.y - output.inner_rect.height()).max(0.0);
-        let held = ui.input(|i| i.pointer.any_down());
-        let wheel = if ui.rect_contains_pointer(lane) { -pitch * ui.input(wheel_lines) } else { 0.0 };
-        let mut state = output.state;
-        let offset = motion::settle(ui.ctx(), output.id, state.offset.y, max, pitch, wheel, held);
-        if offset != state.offset.y {
-            state.offset.y = offset;
-            state.store(ui.ctx(), output.id);
-        }
+    let max = (output.content_size.y - output.inner_rect.height()).max(0.0);
+    let held = ui.input(|i| i.pointer.any_down());
+    let step = pitch.unwrap_or(WHEEL_STEP);
+    let wheel = if ui.rect_contains_pointer(lane) { -step * ui.input(wheel_lines) } else { 0.0 };
+    let mut state = output.state;
+    let offset = motion::roll(ui.ctx(), output.id, state.offset.y, max, pitch, wheel, held);
+    if offset != state.offset.y {
+        state.offset.y = offset;
+        state.store(ui.ctx(), output.id);
     }
     ui.advance_cursor_after_rect(outer.min_rect().intersect(rect));
     output.inner
