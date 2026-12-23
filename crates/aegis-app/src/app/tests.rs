@@ -446,7 +446,13 @@ fn frame(app: &mut AegisApp, ctx: &egui::Context, now: Instant, events: Vec<egui
         events,
         ..Default::default()
     };
-    ctx.run(input, |ctx| app.frame(ctx, now)).platform_output
+    ctx.enable_accesskit();
+    let output = ctx.run(input, |ctx| app.frame(ctx, now)).platform_output;
+    // Zeigt der Fokus auf ein Feld, das es in diesem Bild nicht gibt, stürzt die App ab, sobald ein
+    // Vorleseprogramm mitliest.
+    let update = output.accesskit_update.as_ref().unwrap();
+    assert!(update.nodes.iter().any(|(id, _)| *id == update.focus), "Fokus auf einem Feld, das nicht da ist");
+    output
 }
 
 /// Offener Tresor mit Schriften, bereit zum Zeichnen. Ohne Bewegungen: Jeder Durchlauf zeigt gleich
@@ -2439,6 +2445,30 @@ fn code_is_forgotten_when_leaving_or_locking() {
     app.lock(&ctx);
     settle(&mut app, &ctx);
     assert!(app.extra_key.task.is_none() && matches!(app.extra_key.panel, Panel::Closed));
+}
+
+/// Mit Vorleseprogramm vom Aufschreiben zum Abtippen: Das Feld bekommt den Fokus erst, wenn es da ist.
+#[test]
+fn code_field_gets_the_focus_once_it_is_shown() {
+    let (mut app, ctx) = ready_to_draw("extra-focus");
+    app.nav = Nav::Settings;
+    prepare(&mut app, &ctx, Plan::TurnOn, MASTER, "");
+    let press = |app: &mut AegisApp, name: &str| {
+        frame(app, &ctx, Instant::now(), vec![]);
+        let update = frame(app, &ctx, Instant::now(), vec![]).accesskit_update.unwrap();
+        let target = update.nodes.iter().find(|(_, node)| node.name() == Some(name)).unwrap().0;
+        let action = egui::accesskit::Action::Default;
+        let request = egui::accesskit::ActionRequest { action, target, data: None };
+        frame(app, &ctx, Instant::now(), vec![egui::Event::AccessKitActionRequest(request)]);
+        frame(app, &ctx, Instant::now(), vec![]);
+    };
+    let focused = || ctx.memory(|m| m.has_focus(egui::Id::new("extra_key_code")));
+    press(&mut app, "Ich habe ihn aufgeschrieben");
+    assert!(matches!(app.extra_key.panel, Panel::TypeBack(..)) && focused());
+    press(&mut app, "Code noch einmal zeigen");
+    assert!(matches!(app.extra_key.panel, Panel::WriteDown(..)) && !focused());
+    press(&mut app, "Ich habe ihn aufgeschrieben");
+    assert!(focused());
 }
 
 /// Fehlt die Nummer, darf das nie als falsches Master-Passwort zählen, auch nicht mit eingeschaltetem Löschen.

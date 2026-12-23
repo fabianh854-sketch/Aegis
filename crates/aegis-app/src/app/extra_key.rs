@@ -71,6 +71,9 @@ pub(super) struct ExtraKeyForm {
     pub(super) pin: Zeroizing<String>,
     pub(super) typed: Zeroizing<String>,
     pub(super) task: Option<(Task<PreparedResult>, Plan)>,
+    /// Das Feld zum Abtippen soll den Fokus bekommen, sobald es gezeichnet wird. Vorher darf ihn niemand
+    /// setzen: Mit einem Vorleseprogramm stürzt die App sonst ab.
+    focus_code: bool,
     /// Zuletzt gezeigte Karte: Nur beim Wechsel rollt die Ansicht mit.
     shown: Option<Discriminant<Panel>>,
 }
@@ -201,6 +204,9 @@ impl AegisApp {
             Panel::TypeBack(plan, _) => {
                 let button = if *plan == Plan::Renew { "Code wechseln" } else { "Einschalten" };
                 title(ui, "Tippe den Notfallcode von deinem Zettel ab", theme::TEXT);
+                if std::mem::take(&mut form.focus_code) {
+                    ui.memory_mut(|m| m.request_focus(egui::Id::new(EXTRA_KEY_CODE_ID)));
+                }
                 let enter = code_field(ui, true, &mut form.typed, EXTRA_KEY_CODE_ID, false);
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
@@ -247,7 +253,7 @@ impl AegisApp {
                 return self.prepare_extra_key(ctx, plan, now);
             }
             (Action::WrittenDown, Panel::WriteDown(plan, switch)) => {
-                ctx.memory_mut(|m| m.request_focus(egui::Id::new(EXTRA_KEY_CODE_ID)));
+                self.extra_key.focus_code = true;
                 Panel::TypeBack(plan, switch)
             }
             (Action::ShowAgain, Panel::TypeBack(plan, switch)) => {
