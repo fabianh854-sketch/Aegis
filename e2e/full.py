@@ -7,7 +7,7 @@ def section(f):
     print("\n=== "+f.__name__)
     try: f()
     except Exception as e:
-        traceback.print_exc(); shot("err-"+f.__name__); ok(f.__name__+" ohne Abbruch", False, repr(e)); finish()
+        traceback.print_exc(); print("Prozesse:", len(procs("aegis.exe"))); print(subprocess.run(["powershell","-NoProfile","-Command","Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error','Windows Error Reporting'} -MaxEvents 4 -ErrorAction SilentlyContinue | Format-List TimeCreated,Message"],capture_output=True,text=True,errors="replace").stdout); shot("err-"+f.__name__); ok(f.__name__+" ohne Abbruch", False, repr(e)); finish()
 def close_all():
     for n in ("aegis.exe",):
         for p in procs(n):
@@ -144,7 +144,7 @@ def s5d_stand_fehlt():
     put(A,0,PIN); click(A,"Ja, öffnen",ctype="Button"); ok("mit PIN geöffnet", has(A,"Testkonto",20)); ok("Stand wieder gemerkt", STATE.is_file())
 def s5e_pin_vergessen():
     global PIN
-    n="917305"; nav("set"); scroll(); click(A,"PIN ändern",ctype="Button"); scroll(); ok("auch hier nur „PIN vergessen?“", find(A,"PIN vergessen?",5,exact=True) is not None); click(A,"PIN vergessen?",exact=True); shot("pin-vergessen")
+    n="917305"; nav("set"); scroll(); click(A,"PIN ändern",ctype="Button"); time.sleep(1.5); ok("auch hier nur „PIN vergessen?“", find(A,"PIN vergessen?",5,exact=True) is not None); click(A,"PIN vergessen?",exact=True); shot("pin-vergessen")
     put(A,0,"falsch"); put(A,1,n); put(A,2,n); click(A,"Speichern",ctype="Button"); ok("falsches Master-Passwort setzt keine PIN", has(A,"Falsches Master-Passwort",15), alltext()[:300])
     put(A,0,MASTER); click(A,"Speichern",ctype="Button"); ok("neue PIN gesetzt", has(A,"PIN geändert",15), alltext()[:300]); time.sleep(4)
     nav("lock"); has(A,"6-stellige PIN",5); put(A,0,PIN); ok("vergessene PIN gilt nicht mehr", has(A,"Falsche PIN",15)); put(A,0,n); ok("neue PIN entsperrt", wait(lambda: "6-stellige PIN" not in alltext(),15)); PIN=n; nav("list")

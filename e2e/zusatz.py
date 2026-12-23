@@ -68,8 +68,8 @@ def turn(plan_button=None, last="Einschalten"):
     """Vom Master-Passwort bis zum Notfallcode und wieder abtippen."""
     put(A,0,MASTER); click(A,"Weiter",exact=True,ctype="Button"); code=shown(); shot("aufschreiben"); visible("Ich habe ihn aufgeschrieben")
     h,i=scan(needles(code)); ok("Gegenprobe: angezeigter Code wird im Arbeitsspeicher gefunden", h, i)
-    clip_set("vorher"); r=win(A).rectangle(); e=find(A,"Ich habe ihn",5).rectangle(); mouse.press(coords=(r.left+300,e.top-140)); mouse.move(coords=(r.left+620,e.top-100)); mouse.release(coords=(r.left+620,e.top-100)); keyboard.send_keys("^a^c"); time.sleep(.5); ok("angezeigter Code lässt sich nicht kopieren", clip()=="vorher", clip())
-    click(A,"Ich habe ihn",ctype="Button"); time.sleep(1); before=(DATA/"vault.aegis").read_bytes(); v=lambda: edits(A)[0].iface_value.CurrentValue or ""
+    clip_set("vorher"); r=win(A).rectangle(); e=find(A,"Ich habe ihn",5).rectangle(); mouse.press(coords=(r.left+300,e.top-140)); mouse.move(coords=(r.left+620,e.top-140)); mouse.release(coords=(r.left+620,e.top-140)); keyboard.send_keys("^a^c"); time.sleep(.5); ok("angezeigter Code lässt sich nicht kopieren", clip()=="vorher", clip())
+    click(A,"Ich habe ihn",ctype="Button"); time.sleep(1); ok("Feld zum Abtippen ist da, Aegis läuft", len(procs("aegis.exe"))==1 and len(edits(A))==1); before=(DATA/"vault.aegis").read_bytes(); v=lambda: edits(A)[0].iface_value.CurrentValue or ""
     keyboard.send_keys("^v"); time.sleep(.5); ok("Einfügen geht beim Abtippen nicht", v()=="", v())
     keyboard.send_keys(code[:31]+("0" if code[31]!="0" else "1"),pause=.03); time.sleep(.6); click(A,last,exact=True,ctype="Button"); ok("Vertipper wird gemeldet, nichts geändert", has(A,"Vertipper",8) and (DATA/"vault.aegis").read_bytes()==before, alltext()[-200:]); shot("vertipper")
     click_el(edits(A)[0]); keyboard.send_keys("^{END}{BACKSPACE}"+code[31]); time.sleep(.5); ok("abgetippter Code steht in Gruppen da", re.sub(r"\s","",v())==code, v()); keyboard.send_keys("^a^c"); time.sleep(.4); ok("aus dem Feld lässt sich nichts kopieren", clip()=="vorher", clip())
