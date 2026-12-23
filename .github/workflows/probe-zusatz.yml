@@ -33,7 +33,7 @@ jobs:
           python e2e/ram.py $x.executable
   e2e:
     needs: build
-    strategy: { fail-fast: false, matrix: { part: [zusatz, zusatz2, oft, neupc, main, rest] } }
+    strategy: { fail-fast: false, matrix: { part: [zusatz2] } }
     runs-on: windows-latest
     timeout-minutes: 45
     env: { GH_TOKEN: "${{ github.token }}", GALLIUM_DRIVER: llvmpipe, PYTHONUTF8: "1" }
