@@ -9,13 +9,16 @@ use std::{
 
 use aegis_core::{AegisError, Backup, Unconfirmed, VaultFiles, VaultInfo};
 use aegis_ui::theme;
-use eframe::egui::{self, RichText};
+use eframe::egui;
 use zeroize::Zeroize;
 
 use super::{
     secret_fields::{forget_text_edits, keep_digits, password_input, pin_input, UNLOCK_PASSWORD_ID, UNLOCK_PIN_ID},
     unlock::{retry_text, wait_notice, UnlockKind, Unlocked},
-    widgets::{lock_column, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP, LOCK_MESSAGE_GAP, LOCK_TOP},
+    widgets::{
+        field_label, lock_card, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
+        LOCK_MESSAGE_GAP, LOCK_TOP,
+    },
     AegisApp, AUTO_LOCK_AFTER,
 };
 use crate::{attempts::MasterFailure, local_time, task::Task};
@@ -264,7 +267,7 @@ impl AegisApp {
         let shown = if self.status.is_empty() { warning } else { Some(self.status.clone()) };
         if let Some(text) = shown.filter(|_| self.session.is_none()) {
             ui.add_space(LOCK_MESSAGE_GAP);
-            self.lock_message(&mut ui, text, self.status_error || self.status.is_empty());
+            self.lock_message(&mut ui, &text, self.status_error || self.status.is_empty());
         }
     }
 
@@ -279,19 +282,19 @@ impl AegisApp {
         };
 
         let intro = "Du brauchst Master-Passwort und PIN des Backups. Vor dem Ersetzen siehst du den Stand.";
-        ui.label(theme::muted(intro, 14.0));
+        lock_text(ui, intro, 14.0, theme::MUTED);
         ui.add_space(LOCK_FORM_GAP);
 
-        ui.label(RichText::new(chosen).size(14.0));
+        lock_text(ui, &chosen, 14.0, theme::TEXT);
         if ui.add_enabled(!busy, theme::secondary_button("Andere Datei wählen…")).clicked() {
             self.browse = true;
         }
         ui.add_space(LOCK_FIELD_GAP);
 
-        ui.label(theme::muted("Master-Passwort", 13.0));
+        field_label(ui, "Master-Passwort");
         let first = ui.add_enabled(enabled, password_input(&mut self.password, UNLOCK_PASSWORD_ID));
         ui.add_space(LOCK_FIELD_GAP);
-        ui.label(theme::muted("PIN", 13.0));
+        field_label(ui, "PIN");
         let second = ui.add_enabled(enabled, pin_input(&mut self.pin, UNLOCK_PIN_ID));
         if second.changed() {
             keep_digits(&mut self.pin);
@@ -316,14 +319,13 @@ impl AegisApp {
     fn backup_view(&mut self, ui: &mut egui::Ui, now: Instant) {
         let Some(Gate::Backup { stand, .. }) = &self.gate else { return };
         let replaces = self.files.as_ref().is_ok_and(|f| f.vault.exists());
-        ui.label(theme::medium(stand.as_str(), 15.0));
         let text = if replaces {
             "Dein jetziger Tresor wird ersetzt. Alles, was du nach diesem Stand gespeichert hast, fehlt danach. \
              Es gelten wieder Master-Passwort und PIN aus dem Backup."
         } else {
             "Der Tresor wird auf diesem PC eingerichtet. Es gelten Master-Passwort und PIN aus dem Backup."
         };
-        ui.label(theme::muted(text, 14.0));
+        lock_card(ui, Some(stand), text, 14.0, theme::MUTED);
         ui.add_space(LOCK_FORM_GAP);
         if unlock_button(ui, "Wiederherstellen", false).clicked() {
             self.restore_backup(ui.ctx(), now);
@@ -336,7 +338,6 @@ impl AegisApp {
         let Some(Gate::Unconfirmed { vault, stand }) = &self.gate else { return };
         let (needs_pin, numbered) = (vault.needs_pin(), vault.info().saved_at.is_some());
         let waiting = self.restore_attempts.waiting(now).filter(|_| needs_pin);
-        ui.label(theme::medium(stand.as_str(), 15.0));
         let text = if numbered {
             "Auf diesem PC ist für diesen Tresor kein Stand gemerkt. Nach einem PC-Wechsel oder einer \
              Neuinstallation ist das normal. Sonst könnte jemand eine ältere Datei eingespielt haben: Prüfe das Datum."
@@ -344,12 +345,12 @@ impl AegisApp {
             "Neu: Aegis merkt sich ab jetzt den letzten Stand und lehnt ältere Dateien ab. Bestätige dafür einmal \
              diese Datei. Erscheint diese Frage später noch einmal, könnte jemand eine ältere Datei eingespielt haben."
         };
-        ui.label(RichText::new(text).size(14.0).color(if numbered { theme::DANGER } else { theme::MUTED }));
+        lock_card(ui, Some(stand), text, 14.0, if numbered { theme::DANGER } else { theme::MUTED });
         ui.add_space(LOCK_FORM_GAP);
 
         let mut enter = false;
         if needs_pin {
-            ui.label(theme::muted("PIN", 13.0));
+            field_label(ui, "PIN");
             let field = ui.add_enabled(waiting.is_none(), pin_input(&mut self.pin, UNLOCK_PIN_ID));
             if field.changed() {
                 keep_digits(&mut self.pin);
@@ -368,11 +369,9 @@ impl AegisApp {
 
     fn back_link(&mut self, ui: &mut egui::Ui, label: &str) {
         ui.add_space(LOCK_BUTTON_GAP);
-        ui.vertical_centered(|ui| {
-            if ui.add(theme::link_button(label, theme::ACCENT, 13.0)).clicked() {
-                self.close_gate(ui.ctx());
-            }
-        });
+        if ui.add(theme::link_button(label, theme::ACCENT, 13.0)).clicked() {
+            self.close_gate(ui.ctx());
+        }
     }
 }
 

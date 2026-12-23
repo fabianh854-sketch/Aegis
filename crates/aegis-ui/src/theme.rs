@@ -238,6 +238,11 @@ pub fn card() -> egui::Frame {
         .inner_margin(Margin::same(CARD_PADDING))
 }
 
+/// Rötliche Karte für Warnungen und Fehler, die mehr als eine kurze Zeile brauchen.
+pub fn danger_card() -> egui::Frame {
+    card().fill(DANGER.gamma_multiply(0.12)).stroke(Stroke::new(1.0_f32, DANGER.gamma_multiply(0.5)))
+}
+
 /// Breite des Scrollbalkens.
 const SCROLL_BAR_WIDTH: f32 = 4.0;
 /// Abstand zwischen Inhalt und Scrollbalken.

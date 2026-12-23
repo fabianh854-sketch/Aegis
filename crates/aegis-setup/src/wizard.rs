@@ -767,15 +767,10 @@ fn step_line(ui: &mut egui::Ui, text: &str, state: StepState) {
 }
 
 fn error_card(ui: &mut egui::Ui, text: &str) {
-    egui::Frame::none()
-        .fill(theme::DANGER.gamma_multiply(0.12))
-        .stroke(Stroke::new(1.0_f32, theme::DANGER.gamma_multiply(0.5)))
-        .rounding(Rounding::same(12.0))
-        .inner_margin(Margin::same(theme::CARD_PADDING))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(text).size(14.0).color(theme::DANGER));
-        });
+    theme::danger_card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(text).size(14.0).color(theme::DANGER));
+    });
 }
 
 /// Überschrift jeder Seite, darunter optional ein erklärender Satz; danach immer derselbe Abstand.

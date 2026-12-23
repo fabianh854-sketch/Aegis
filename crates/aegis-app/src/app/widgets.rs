@@ -1,7 +1,11 @@
 //! Kleine Bausteine der Oberfläche: Symbole, Knöpfe, Schalter und Regler.
 
+use std::sync::Arc;
+
 use aegis_ui::{motion, theme};
-use eframe::egui::{self, Align, Align2, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, UiBuilder};
+use eframe::egui::{
+    self, Align, Align2, Color32, FontId, Galley, Layout, Pos2, Rect, RichText, Sense, Stroke, UiBuilder,
+};
 
 use crate::generator;
 
@@ -24,11 +28,13 @@ pub(super) const LOCK_BUTTON_GAP: f32 = 8.0;
 pub(super) const LOCK_MESSAGE_GAP: f32 = 4.0;
 
 /// Spalte eines Sperrbildschirms, 320 px breit und waagerecht mittig, mit ihrer Überschrift.
+/// Auch alles darunter steht mittig; links beginnen nur Feldnamen ([`field_label`]) und längere Texte,
+/// die dafür in einer Karte stehen ([`lock_text`]).
 pub(super) fn lock_column(ui: &mut egui::Ui, top: f32, title: &str) -> egui::Ui {
     let area = ui.max_rect();
     let min = egui::pos2(area.center().x - 160.0, area.top() + top);
     let column = Rect::from_min_max(min, egui::pos2(min.x + 320.0, area.bottom()));
-    let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Min)));
+    let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Center)));
     ui.spacing_mut().item_spacing.y = 8.0;
     // Eigener, breiterer Bereich: „Master-Passwort festlegen“ ist etwas breiter als die Spalte.
     let (line, _) = ui.allocate_exact_size(egui::vec2(320.0, HEADER_HEIGHT), Sense::hover());
@@ -36,6 +42,73 @@ pub(super) fn lock_column(ui: &mut egui::Ui, top: f32, title: &str) -> egui::Ui 
     ui.new_child(wide).label(theme::page_title(title));
     ui.add_space(4.0);
     ui
+}
+
+/// Name eines Eingabefelds auf einem Sperrbildschirm, linksbündig über seinem Feld.
+pub(super) fn field_label(ui: &mut egui::Ui, text: &str) {
+    ui.with_layout(Layout::top_down(Align::Min), |ui| ui.label(theme::muted(text, 13.0)));
+}
+
+/// So viele Zeilen dürfen auf einem Sperrbildschirm höchstens mittig stehen.
+const CENTERED_ROWS: usize = 2;
+
+/// Hinweis oder Meldung auf einem Sperrbildschirm. Bis zu zwei Zeilen stehen mittig und werden etwa gleich
+/// lang umbrochen, damit kein einzelnes Wort übrig bleibt. Mittiger Text mit mehr Zeilen liest sich
+/// unruhig: Er steht deshalb linksbündig in einer Karte, so breit wie die Felder.
+pub(super) fn lock_text(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
+    // Wie die Überschrift darf der Text etwas breiter sein als die Spalte.
+    let (width, galley) = balanced(ui, text, size, 400.0);
+    if galley.rows.len() > CENTERED_ROWS {
+        return lock_card(ui, None, text, size, color);
+    }
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(320.0, galley.size().y), Sense::hover());
+    let line = Rect::from_center_size(rect.center(), egui::vec2(width, rect.height()));
+    let wide = UiBuilder::new().max_rect(line).layout(Layout::top_down(Align::Center));
+    ui.new_child(wide).label(RichText::new(text).size(size).color(color));
+}
+
+/// Karte mit längerem Text auf einem Sperrbildschirm, bei Warnungen rötlich.
+pub(super) fn lock_card(ui: &mut egui::Ui, title: Option<&str>, text: &str, size: f32, color: Color32) {
+    let card = if color == theme::DANGER { theme::danger_card() } else { theme::card() };
+    card.show(ui, |ui| {
+        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 4.0;
+            if let Some(title) = title {
+                ui.label(theme::medium(title, 14.0));
+            }
+            ui.label(RichText::new(text).size(size).color(color));
+        });
+    });
+}
+
+/// Breite bis `max`, bei der sich `text` gut umbricht, und der Text dazu. Zwei Zeilen trennen sich möglichst
+/// nach einem Satzzeichen; sonst gilt die kleinste Breite, die keine weitere Zeile kostet.
+fn balanced(ui: &egui::Ui, text: &str, size: f32, max: f32) -> (f32, Arc<Galley>) {
+    let font = FontId::proportional(size);
+    let layout = |width: f32| ui.painter().layout(text.to_owned(), font.clone(), theme::TEXT, width);
+    let widest = layout(max);
+    if widest.rows.len() == 2 {
+        for (end, _) in text.match_indices(' ').filter(|(i, _)| text[..*i].ends_with(['.', ',', ':', '–'])) {
+            // egui zählt das Leerzeichen am Ende der Zeile zur Breite.
+            let first = ui.painter().layout_no_wrap(text[..=end].to_owned(), font.clone(), theme::TEXT);
+            let width = first.size().x.ceil();
+            let galley = layout(width);
+            if width <= max && galley.rows.len() == 2 && galley.rows[0].text().trim_end() == &text[..end] {
+                return (width, galley);
+            }
+        }
+    }
+    let (mut low, mut high) = (0.0, max);
+    while high - low > 1.0 {
+        let middle = ((low + high) / 2.0_f32).round();
+        if layout(middle).rows.len() > widest.rows.len() {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    (high, layout(high))
 }
 
 #[derive(Clone, Copy)]

@@ -14,7 +14,10 @@ use super::{
         UNLOCK_PIN_ID,
     },
     unlock::{wait_notice, UnlockKind, Unlocked},
-    widgets::{lock_column, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP, LOCK_MESSAGE_GAP, LOCK_TOP},
+    widgets::{
+        field_label, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
+        LOCK_MESSAGE_GAP, LOCK_TOP,
+    },
     AegisApp,
 };
 use crate::{
@@ -29,10 +32,10 @@ impl AegisApp {
         let waiting = self.pin_guard.waiting(now);
         let enabled = !busy && waiting.is_none();
         let mut ui = lock_column(ui, LOCK_TOP, "Tresor entsperren");
-        ui.label(theme::muted("Gib deine 6-stellige PIN ein.", 14.0));
+        lock_text(&mut ui, "Gib deine 6-stellige PIN ein.", 14.0, theme::MUTED);
         ui.add_space(LOCK_FORM_GAP);
 
-        ui.label(theme::muted("PIN", 13.0));
+        field_label(&mut ui, "PIN");
         let shake = self.error_shake(ui.ctx());
         let field =
             motion::shifted(&mut ui, 1.0, shake, |ui| ui.add_enabled(enabled, pin_input(&mut self.pin, UNLOCK_PIN_ID)));
@@ -61,19 +64,17 @@ impl AegisApp {
         ui.add_space(LOCK_BUTTON_GAP);
 
         if !busy {
-            ui.vertical_centered(|ui| {
-                let forgot = theme::link_button("PIN vergessen? Mit Master-Passwort entsperren", theme::ACCENT, 13.0);
-                if ui.add(forgot).clicked() {
-                    self.use_master = true;
-                    self.pin.zeroize();
-                    forget_text_edits(ui.ctx(), &[UNLOCK_PIN_ID]);
-                    self.status.clear();
-                }
-                let restore = theme::link_button("Backup wiederherstellen", theme::MUTED, 13.0);
-                if ui.add(restore).clicked() {
-                    self.open_restore(ui.ctx());
-                }
-            });
+            let forgot = theme::link_button("PIN vergessen? Mit Master-Passwort entsperren", theme::ACCENT, 13.0);
+            if ui.add(forgot).clicked() {
+                self.use_master = true;
+                self.pin.zeroize();
+                forget_text_edits(ui.ctx(), &[UNLOCK_PIN_ID]);
+                self.status.clear();
+            }
+            let restore = theme::link_button("Backup wiederherstellen", theme::MUTED, 13.0);
+            if ui.add(restore).clicked() {
+                self.open_restore(ui.ctx());
+            }
         }
 
         if !self.status.is_empty() {
@@ -155,20 +156,20 @@ impl AegisApp {
                 "Deine bisherige PIN ist zu leicht zu erraten ({reason}) und nicht mehr erlaubt. \
                  Bitte lege eine neue fest."
             ),
-            None => "Mit dieser 6-stelligen PIN entsperrst du Aegis, nachdem es gesperrt wurde. Beim Start \
-                     der App und nach 8 Stunden brauchst du dein Master-Passwort."
+            None => "Damit entsperrst du Aegis nach dem Sperren. Beim Start und nach 8 Stunden brauchst du dein \
+                     Master-Passwort."
                 .to_string(),
         };
-        ui.label(theme::muted(intro, 14.0));
+        lock_text(&mut ui, &intro, 14.0, theme::MUTED);
         ui.add_space(LOCK_FORM_GAP);
 
-        ui.label(theme::muted("PIN (6 Ziffern)", 13.0));
+        field_label(&mut ui, "PIN (6 Ziffern)");
         let first = ui.add(pin_input(&mut self.new_pin, NEW_PIN_ID));
         if first.changed() {
             keep_digits(&mut self.new_pin);
         }
         ui.add_space(LOCK_FIELD_GAP);
-        ui.label(theme::muted("PIN bestätigen", 13.0));
+        field_label(&mut ui, "PIN bestätigen");
         let second = ui.add(pin_input(&mut self.new_pin_confirm, NEW_PIN_CONFIRM_ID));
         if second.changed() {
             keep_digits(&mut self.new_pin_confirm);
