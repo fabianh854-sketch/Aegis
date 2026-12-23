@@ -4,7 +4,7 @@ use std::fs;
 
 use eframe::egui::Pos2;
 
-use super::{pin::PinProof, update_check::UpdatePoll, *};
+use super::{entries::COPIED_FOR, pin::PinProof, update_check::UpdatePoll, *};
 
 const MASTER: &str = "Test-Master-2026!";
 
@@ -808,7 +808,7 @@ fn icon_buttons_have_a_name_for_screen_readers() {
     }
     app.open_editor(Some(0));
     let editor = names(&mut app);
-    for name in ["Zurück", "Anzeigen"] {
+    for name in ["Zurück", "Anzeigen", "Benutzername kopieren", "Passwort kopieren"] {
         assert!(editor.iter().any(|n| n == name), "{name} fehlt in {editor:?}");
     }
 }
@@ -827,16 +827,14 @@ fn text_buttons_light_up_under_the_mouse() {
         let count = shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == fill)).count();
         (count, visible_text(&shapes, text)[0].0)
     };
-    let mut edge = Pos2::ZERO;
-    for (text, color) in [("Kopieren", theme::ACCENT), ("Löschen", theme::DANGER)] {
-        areas(&mut app, text, color, vec![]);
-        let (count, label) = areas(&mut app, text, color, vec![]);
-        assert_eq!(count, 0, "{text}: ohne Maus nur Text");
-        // Auch der Rand der Fläche neben dem Text zählt schon.
-        edge = label.right_center() + egui::vec2(6.0, 0.0);
-        areas(&mut app, text, color, vec![egui::Event::PointerMoved(edge)]);
-        assert_eq!(areas(&mut app, text, color, vec![]).0, 1, "{text}");
-    }
+    let (text, color) = ("Löschen", theme::DANGER);
+    areas(&mut app, text, color, vec![]);
+    let (count, label) = areas(&mut app, text, color, vec![]);
+    assert_eq!(count, 0, "ohne Maus nur Text");
+    // Auch der Rand der Fläche neben dem Text zählt schon.
+    let edge = label.right_center() + egui::vec2(6.0, 0.0);
+    areas(&mut app, text, color, vec![egui::Event::PointerMoved(edge)]);
+    assert_eq!(areas(&mut app, text, color, vec![]).0, 1);
 
     click(&mut app, &ctx, edge);
     assert!(app.editor.is_some(), "der erste Klick auf „Löschen“ fragt nur nach");
@@ -850,10 +848,91 @@ fn eye_shows_and_hides_the_password() {
     app.open_editor(None);
     app.editor.as_mut().unwrap().entry.password = "Sehr-Geheim-7".into();
     // Rechts im Passwortfeld.
-    let eye = egui::pos2(825.0, 268.0);
+    let eye = egui::pos2(773.0, 268.0);
     for shown in [true, false] {
         click(&mut app, &ctx, eye);
         assert_eq!(app.editor.as_ref().unwrap().reveal, shown);
+    }
+}
+
+/// Die Knöpfe neben Benutzername und Passwort: so groß, wie die Felder hoch sind, und rechts bündig.
+fn copy_buttons(app: &mut AegisApp, ctx: &egui::Context) -> [Rect; 2] {
+    let mut buttons: Vec<Rect> = Vec::new();
+    for s in drawn(app, ctx) {
+        if let egui::Shape::Rect(r) = &s.shape {
+            if (r.rect.size() - egui::Vec2::splat(theme::FIELD_HEIGHT)).length() < 1.0 {
+                buttons.push(r.rect);
+            }
+        }
+    }
+    buttons.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    let [username, password] = buttons[..] else { panic!("{buttons:?}") };
+    assert!((username.right() - password.right()).abs() < 1.0, "{username:?} {password:?}");
+    [username, password]
+}
+
+/// Nach dem Kopieren wird das Symbol weich zu einem grünen Haken und von selbst wieder zurück.
+#[test]
+fn copy_icon_turns_into_a_green_check_and_back() {
+    let (mut app, ctx) = ready_to_animate("copy-check");
+    app.clipboard = ClipboardGuard::new(Box::new(MemoryClipboard::default()));
+    app.open_editor(None);
+    let entry = &mut app.editor.as_mut().unwrap().entry;
+    (entry.username, entry.password) = ("max.muster".into(), "Sehr-Geheim-7".into());
+    play(&mut app, &ctx, 0.5);
+    let [username, password] = copy_buttons(&mut app, &ctx);
+    // Farben der Linien im Knopf.
+    let lines = |app: &mut AegisApp, button: Rect| -> Vec<egui::Color32> {
+        let shapes = drawn(app, &ctx);
+        let colors = shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Path(p) if button.contains_rect(s.shape.visual_bounding_rect()) => match p.stroke.color {
+                egui::epaint::ColorMode::Solid(color) => Some(color),
+                egui::epaint::ColorMode::UV(_) => None,
+            },
+            _ => None,
+        });
+        colors.collect()
+    };
+    assert_eq!(lines(&mut app, password), [theme::TEXT]);
+
+    click(&mut app, &ctx, username.center());
+    let start = lines(&mut app, username);
+    assert!(!start.contains(&theme::ACCENT), "nicht schlagartig grün: {start:?}");
+    play(&mut app, &ctx, 0.5);
+    assert_eq!(lines(&mut app, username), [theme::ACCENT]);
+    assert_eq!(lines(&mut app, password), [theme::TEXT], "nur der gedrückte Knopf");
+
+    // Jetzt liegt das Passwort in der Zwischenablage, also gilt nur noch dessen Haken.
+    click(&mut app, &ctx, password.center());
+    play(&mut app, &ctx, 0.5);
+    assert_eq!(lines(&mut app, username), [theme::TEXT]);
+    assert_eq!(lines(&mut app, password), [theme::ACCENT]);
+    play(&mut app, &ctx, COPIED_FOR);
+    assert_eq!(lines(&mut app, password), [theme::TEXT], "von selbst zurück");
+}
+
+#[test]
+fn copy_buttons_beside_the_fields_use_the_protected_clipboard() {
+    let (mut app, ctx) = ready_to_draw("copy-buttons");
+    let clipboard = MemoryClipboard::default();
+    app.clipboard = ClipboardGuard::new(Box::new(clipboard.clone()));
+    app.open_editor(None);
+    let [username, password] = copy_buttons(&mut app, &ctx);
+
+    // Ein leeres Feld lässt die Zwischenablage in Ruhe.
+    *clipboard.content.borrow_mut() = Some("vorher".into());
+    for button in [username, password] {
+        click(&mut app, &ctx, button.center());
+        assert_eq!(clipboard.content.borrow().as_deref(), Some("vorher"));
+    }
+
+    let entry = &mut app.editor.as_mut().unwrap().entry;
+    (entry.username, entry.password) = ("max.muster".into(), "Sehr-Geheim-7".into());
+    for (button, text) in [(username, "max.muster"), (password, "Sehr-Geheim-7")] {
+        click(&mut app, &ctx, button.center());
+        assert_eq!(clipboard.content.borrow().as_deref(), Some(text));
+        frame(&mut app, &ctx, Instant::now() + CLIPBOARD_CLEAR_AFTER, vec![]);
+        assert_eq!(*clipboard.content.borrow(), None, "{text} nach 30 Sekunden wieder weg");
     }
 }
 
