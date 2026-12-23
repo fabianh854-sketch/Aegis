@@ -148,11 +148,7 @@ impl AegisApp {
                         if ui.add(theme::accent_button("Speichern")).clicked() {
                             change_pin = true;
                         }
-                        let label = if self.pin_forgotten {
-                            "Doch mit aktueller PIN"
-                        } else {
-                            "PIN vergessen? Mit Master-Passwort"
-                        };
+                        let label = if self.pin_forgotten { "Doch mit aktueller PIN" } else { "PIN vergessen?" };
                         if ui.add(theme::link_button(label, theme::ACCENT, 13.0)).clicked() {
                             self.pin_forgotten = !self.pin_forgotten;
                             self.current_pin.zeroize();
