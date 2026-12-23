@@ -6,7 +6,10 @@ use eframe::egui::{self, lerp, Align, FontId, Id, Layout, Margin, Rect, Rounding
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
-    widgets::{avatar, draw_icon, eye_button, icon_button, star_button, strength_bars, text_button, Icon},
+    widgets::{
+        avatar, draw_icon, eye_button, icon_button, star_button, strength_bars, text_button, Icon, HEADER_GAP,
+        HEADER_HEIGHT,
+    },
     AegisApp, Nav,
 };
 
@@ -68,14 +71,15 @@ impl AegisApp {
         let mut toggle_index = None;
         let mut new_entry = false;
         ui.horizontal(|ui| {
-            ui.set_min_height(36.0);
-            ui.label(theme::heading(if only_favorites { "Favoriten" } else { "Einträge" }, 28.0));
+            ui.set_min_height(HEADER_HEIGHT);
+            ui.label(theme::page_title(if only_favorites { "Favoriten" } else { "Einträge" }));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 new_entry = icon_button(ui, Icon::Plus, "Neuer Eintrag", 36.0, true);
                 self.search_field(ui);
             });
         });
-        ui.add_space(12.0);
+        ui.add_space(HEADER_GAP);
 
         let opacity = motion::appear(ui.ctx(), Id::new("list_empty"), rows.is_empty());
         if rows.is_empty() {
@@ -176,8 +180,8 @@ impl AegisApp {
                 .id(id)
                 .frame(false)
                 .margin(Margin::ZERO)
-                .hint_text(theme::muted("Suchen", 13.0))
-                .font(FontId::proportional(13.0))
+                .hint_text(theme::muted("Suchen", 14.0))
+                .font(FontId::proportional(14.0))
                 .vertical_align(Align::Center);
             let field = ui.put(text, field);
             close |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
@@ -222,7 +226,7 @@ impl AegisApp {
         let mut copy = false;
 
         ui.horizontal(|ui| {
-            ui.set_min_height(36.0);
+            ui.set_min_height(HEADER_HEIGHT);
             ui.spacing_mut().item_spacing.x = 14.0;
             back = icon_button(ui, Icon::Back, "Zurück", 36.0, false);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -239,11 +243,11 @@ impl AegisApp {
                 }
                 // Zuletzt, damit ein langer Titel vor den Knöpfen endet statt darunter.
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(egui::Label::new(theme::heading(heading, 28.0)).truncate());
+                    ui.add(egui::Label::new(theme::page_title(heading)).truncate());
                 });
             });
         });
-        ui.add_space(14.0);
+        ui.add_space(HEADER_GAP);
 
         let Some(editor) = self.editor.as_mut() else { return };
 
@@ -302,15 +306,15 @@ impl AegisApp {
                     });
                 });
             });
-        ui.add_space(4.0);
-        strength_bars(ui, &editor.entry.password, 44.0);
+        strength_bars(ui, &editor.entry.password);
         ui.add_space(14.0);
 
         ui.label(theme::muted("Notizen", 13.0));
-        let notes_height = (ui.available_height() - if is_new { 8.0 } else { 40.0 }).max(80.0);
+        // Bis zum unteren Rand, bei vorhandenen Einträgen abzüglich „Löschen“ (18 px) und 20 px Abstand.
+        let notes_height = (ui.available_height() - if is_new { 0.0 } else { 38.0 }).max(80.0);
         ui.add(
             egui::TextEdit::multiline(&mut editor.entry.notes)
-                .font(FontId::proportional(14.0))
+                .font(FontId::proportional(15.0))
                 .margin(Margin::symmetric(14.0, 12.0))
                 .desired_width(f32::INFINITY)
                 .min_size(egui::vec2(0.0, notes_height)),

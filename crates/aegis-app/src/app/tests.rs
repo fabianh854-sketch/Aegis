@@ -1448,3 +1448,111 @@ fn closing_form_takes_no_more_input() {
     type_text(&mut app, &ctx, "cd");
     assert!(app.current_master.is_empty());
 }
+
+/// Alles, was nach dem Einschwingen im Fenster gezeichnet ist.
+fn drawn(app: &mut AegisApp, ctx: &egui::Context) -> Vec<egui::epaint::ClippedShape> {
+    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+    let mut shapes = Vec::new();
+    for _ in 0..2 {
+        let input = egui::RawInput { screen_rect, ..Default::default() };
+        shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
+    }
+    shapes
+}
+
+/// Zeile eines Textes, der genau einmal und unbeschnitten zu sehen sein muss. Anders als bei
+/// [`visible_text`] zählt die ganze Zeilenhöhe, damit Texte mit und ohne Unterlängen vergleichbar sind.
+fn place(shapes: &[egui::epaint::ClippedShape], text: &str) -> Rect {
+    let found = shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == text => {
+            assert!(s.clip_rect.contains_rect(t.visual_bounding_rect()), "„{text}“ ist abgeschnitten");
+            Some(t.galley.rect.translate(t.pos.to_vec2()))
+        }
+        _ => None,
+    });
+    let found: Vec<Rect> = found.collect();
+    let [line] = found[..] else { panic!("„{text}“ {} mal gezeichnet", found.len()) };
+    line
+}
+
+/// Findet die Prüfung genau beim Klick auf „Überspringen“ ein Update, darf es nicht starten.
+#[test]
+fn a_late_click_on_skip_never_starts_the_update() {
+    for security in [false, true] {
+        let (mut app, ctx) = ready_to_draw(&format!("splash-{security}"));
+        app.lock(&ctx);
+        app.splash = Some(Splash { shown_at: Instant::now() });
+        app.update_poll = Some(UpdatePoll::start(aegis_update::now(), false));
+        let searching = drawn(&mut app, &ctx);
+        let skip = place(&searching, "Überspringen");
+        let mouse = |app: &mut AegisApp, pressed| {
+            let (pos, button, modifiers) = (skip.center(), egui::PointerButton::Primary, egui::Modifiers::NONE);
+            let events =
+                vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton { pos, button, pressed, modifiers }];
+            frame(app, &ctx, Instant::now(), events);
+        };
+        mouse(&mut app, true); // gedrückt, solange noch gesucht wird
+
+        app.update_poll = None;
+        app.update_status =
+            Some(UpdateStatus::Available { checked_at: 1, version: "9.9.9".parse().unwrap(), security });
+        let offer = drawn(&mut app, &ctx);
+        let later = place(&offer, "Später").center();
+        assert!(later.distance(skip.center()) < 1.0, "„Später“ bei {later:?}, „Überspringen“ bei {skip:?}");
+        let install = place(&offer, "Jetzt aktualisieren").expand2(egui::vec2(100.0, 12.0));
+        assert!(!install.intersects(skip), "„Jetzt aktualisieren“ {install:?} liegt auf „Überspringen“ {skip:?}");
+        // Version unter dem Schild (die in der Titelleiste steht in jeder Ansicht).
+        let version = |shapes| visible_text(shapes, "v0.").iter().map(|(r, _)| r.center().y).fold(0.0, f32::max);
+        assert_eq!(version(&searching), version(&offer), "Schild und Name bleiben stehen");
+
+        mouse(&mut app, false);
+        frame(&mut app, &ctx, Instant::now(), vec![]);
+        // Ohne Updater endet jeder Versuch zu aktualisieren mit einer Fehlermeldung.
+        assert_eq!(app.status, "", "Loslassen hat das Update gestartet");
+        if app.splash.is_some() {
+            click(&mut app, &ctx, skip.center());
+        }
+        assert!(app.splash.is_none() && app.status.is_empty());
+    }
+}
+
+#[test]
+fn headings_stay_in_place_when_the_page_changes() {
+    let (mut app, ctx, copy) = with_copy("headings");
+    let mut lock_screens = Vec::new();
+    let mut note = |app: &mut AegisApp, title: &str| lock_screens.push(place(&drawn(app, &ctx), title).center());
+    note(&mut app, "Tresor entsperren"); // PIN
+    app.use_master = true;
+    note(&mut app, "Tresor entsperren");
+    let now = Instant::now();
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
+    note(&mut app, "Dieses Backup nehmen?");
+    app.close_gate(&ctx);
+    pin(&mut app, &ctx, "482915");
+    assert!(lock_screens.iter().all(|c| c.distance(lock_screens[0]) < 1.0), "{lock_screens:?}");
+
+    let mut pages = Vec::new();
+    for (nav, title) in [
+        (Nav::Entries, "Einträge"),
+        (Nav::Favorites, "Favoriten"),
+        (Nav::Generator, "Passwortgenerator"),
+        (Nav::Settings, "Einstellungen"),
+    ] {
+        app.nav = nav;
+        pages.push(place(&drawn(&mut app, &ctx), title));
+    }
+    app.open_editor(None);
+    pages.push(place(&drawn(&mut app, &ctx), "Neuer Eintrag"));
+    assert!(pages.iter().all(|r| r.center().y == pages[0].center().y), "{pages:?}");
+}
+
+/// Das längste Formular samt der längsten Meldung passt ins Fenster.
+#[test]
+fn restore_form_leaves_room_for_the_message() {
+    let (mut app, ctx, _) = with_copy("restore-room");
+    app.open_restore(&ctx);
+    let text = "Falsches Master-Passwort oder beschädigte Datei – noch 4 Versuche, dann 60 Sekunden Wartezeit";
+    app.set_status(text, true);
+    let message = place(&drawn(&mut app, &ctx), text);
+    assert!(message.bottom() <= 552.0, "{message:?}");
+}

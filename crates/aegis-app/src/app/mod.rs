@@ -34,7 +34,7 @@ use self::{
     },
     unlock::{UnlockKind, UnlockResult},
     update_check::{BannerAction, Splash, UpdatePoll},
-    widgets::{nav_button, Icon},
+    widgets::{nav_button, Icon, HEADER_HEIGHT},
 };
 use crate::{
     attempts::{MasterAttempts, MasterEntered, PinGuard},
@@ -51,6 +51,8 @@ const STATUS_VISIBLE_FOR: Duration = Duration::from_secs(4);
 const NOT_REMEMBERED: &str = "Der Stand konnte nicht gemerkt werden, ältere Dateien fallen gerade nicht auf";
 const SIDEBAR_OPEN_WIDTH: f32 = 220.0;
 const SIDEBAR_CLOSED_WIDTH: f32 = 56.0;
+/// Abstand der Ansichten zur Titelleiste und zum unteren Fensterrand.
+const PAGE_MARGIN: f32 = 28.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Nav {
@@ -63,9 +65,8 @@ enum Nav {
 /// Was unter der Titelleiste steht. Jeder Wechsel blendet die neue Seite ein.
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
+    /// Startbildschirm, auch mit gefundenem Update: Schild und Name bleiben dabei stehen.
     Splash,
-    /// Startbildschirm mit gefundenem Update.
-    UpdateOffer,
     Unlock,
     PinUnlock,
     PinSetup,
@@ -393,7 +394,7 @@ impl AegisApp {
             let mut content_ui = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
             let ui = &mut content_ui;
             match self.current_page() {
-                Page::Splash | Page::UpdateOffer => {
+                Page::Splash => {
                     banner_action = banner_action.or(self.enter_page(ui, |app, ui| app.splash_view(ui)));
                 }
                 Page::PinSetup => self.enter_page(ui, |app, ui| app.pin_setup_view(ui)),
@@ -432,10 +433,7 @@ impl AegisApp {
             };
         }
         match &self.gate {
-            _ if self.splash.is_some() => match self.offered_update() {
-                Some(_) => Page::UpdateOffer,
-                None => Page::Splash,
-            },
+            _ if self.splash.is_some() => Page::Splash,
             Some(Gate::Form(_)) => Page::RestoreForm,
             Some(Gate::Backup { .. } | Gate::Unconfirmed { .. }) => Page::RestoreConfirm,
             None if self.pin_lock.is_some() && !self.use_master => Page::PinUnlock,
@@ -497,13 +495,12 @@ impl AegisApp {
 
         let left = if editing { 0.0 } else { sidebar_width };
         let main = Rect::from_min_max(egui::pos2(rect.left() + left, rect.top()), rect.max);
-        let padding = if self.editor.is_none() && self.nav == Nav::Generator {
-            egui::vec2(32.0, 22.0)
-        } else {
-            egui::vec2(32.0, 28.0)
-        };
-        let mut main_ui =
-            ui.new_child(UiBuilder::new().max_rect(main.shrink2(padding)).layout(Layout::top_down(Align::Min)));
+        let mut area = main.shrink2(egui::vec2(32.0, PAGE_MARGIN));
+        if self.editor.is_none() && self.nav == Nav::Generator {
+            // Die letzte Zeile bringt unten schon Abstand mit; so passt alles ohne Scrollen.
+            area.max.y += 12.0;
+        }
+        let mut main_ui = ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::top_down(Align::Min)));
         if self.session.is_none() {
             return;
         }
@@ -529,7 +526,8 @@ impl AegisApp {
 
         // Auf-/Zuklappen sitzt in der Titelleiste; die Navigation beginnt direkt oben. Die Lupe gibt es nur
         // eingeklappt, beim Aufklappen rücken die übrigen Einträge an ihre Stelle.
-        let top = outer.top() + 20.0;
+        // Der erste Eintrag steht auf der Mitte der Überschrift daneben, „Sperren“ bündig mit dem Inhalt.
+        let top = outer.top() + PAGE_MARGIN + (HEADER_HEIGHT - 36.0) / 2.0;
         let pitch = lerp(46.0..=38.0, open);
         let first = top + lerp(pitch..=0.0, open);
         if open < 0.5 {
@@ -557,7 +555,7 @@ impl AegisApp {
             }
         }
 
-        if nav_button(ui, row(outer.bottom() - 56.0), false, Icon::Exit, "Sperren", open) {
+        if nav_button(ui, row(outer.bottom() - PAGE_MARGIN - 36.0), false, Icon::Exit, "Sperren", open) {
             self.lock(ui.ctx());
         }
     }

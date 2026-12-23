@@ -24,7 +24,7 @@ pub(super) fn password_input<'t>(text: &'t mut String, id: &str) -> egui::TextEd
     egui::TextEdit::singleline(text)
         .id(egui::Id::new(id))
         .password(true)
-        .font(FontId::monospace(16.0))
+        .font(FontId::monospace(15.0))
         .margin(Margin::symmetric(14.0, 12.0))
         .desired_width(f32::INFINITY)
 }

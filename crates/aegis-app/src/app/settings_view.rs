@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use aegis_core::{AegisError, MasterChange};
 use aegis_ui::{motion, theme};
-use eframe::egui::{self, Margin, RichText};
+use eframe::egui::{self, RichText};
 use zeroize::Zeroize;
 
 use super::{
@@ -14,7 +14,7 @@ use super::{
         NEW_MASTER_CONFIRM_ID, NEW_MASTER_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, PIN_MASTER_ID,
     },
     unlock::validate_new_master,
-    widgets::{row_button, setting_row, text_button, toggle_row, BUTTON_ROW_HEIGHT},
+    widgets::{setting_row, text_button, toggle_row, BUTTON_ROW_HEIGHT},
     AegisApp,
 };
 use crate::{settings, updates};
@@ -23,8 +23,8 @@ impl AegisApp {
     pub(super) fn settings_view(&mut self, ui: &mut egui::Ui) {
         let mut change_master = false;
         let mut change_pin = false;
-        ui.label(theme::heading("Einstellungen", 28.0));
-        ui.add_space(6.0);
+        ui.label(theme::page_title("Einstellungen"));
+        // Kein Abstand nötig: Die Zeilen bringen oben schon 16 px mit.
 
         theme::scroll_area(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -66,7 +66,7 @@ impl AegisApp {
             setting_row(ui, "Updates", None, update_height, |ui| {
                 if has_updater {
                     let busy = self.update_poll.is_some();
-                    if ui.add_enabled(!busy, row_button("Jetzt nach Updates suchen")).clicked() {
+                    if ui.add_enabled(!busy, theme::secondary_button("Jetzt nach Updates suchen")).clicked() {
                         match self.start_update_check(true) {
                             Ok(()) => self.set_status(updates::CHECKING_NOTICE, false),
                             Err(e) => self.set_status(format!("Updater konnte nicht gestartet werden: {e}"), true),
@@ -80,7 +80,7 @@ impl AegisApp {
             // Offenes Formular: der Button schließt es wieder.
             let label = if self.show_master_form { "Abbrechen" } else { "Master-Passwort ändern" };
             if setting_row(ui, "Master-Passwort ändern", None, BUTTON_ROW_HEIGHT, |ui| {
-                ui.add(row_button(label)).clicked()
+                ui.add(theme::secondary_button(label)).clicked()
             }) {
                 self.show_master_form = !self.show_master_form;
                 self.current_master.zeroize();
@@ -103,6 +103,7 @@ impl AegisApp {
                         password_input(&mut self.new_master_confirm, NEW_MASTER_CONFIRM_ID)
                             .hint_text(theme::muted("Wiederholen", 15.0)),
                     );
+                    ui.add_space(4.0);
                     if ui.add(theme::accent_button("Speichern")).clicked() {
                         change_master = true;
                     }
@@ -112,7 +113,9 @@ impl AegisApp {
 
             let label = if self.show_pin_form { "Abbrechen" } else { "PIN ändern" };
             let hint = Some("Entsperrt Aegis nach dem Sperren");
-            if setting_row(ui, "PIN ändern", hint, BUTTON_ROW_HEIGHT, |ui| ui.add(row_button(label)).clicked()) {
+            if setting_row(ui, "PIN ändern", hint, BUTTON_ROW_HEIGHT, |ui| {
+                ui.add(theme::secondary_button(label)).clicked()
+            }) {
                 self.show_pin_form = !self.show_pin_form;
                 self.pin_forgotten = false;
                 self.current_pin.zeroize();
@@ -145,6 +148,7 @@ impl AegisApp {
                             keep_digits(text);
                         }
                     }
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 16.0;
                         if ui.add(theme::accent_button("Speichern")).clicked() {
@@ -175,9 +179,9 @@ impl AegisApp {
             });
             ui.add_space(16.0);
 
-            theme::plain_card(theme::SURFACE, Margin::symmetric(20.0, 18.0)).show(ui, |ui| {
+            theme::plain_card(theme::SURFACE).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 10.0;
+                ui.spacing_mut().item_spacing.y = 8.0;
                 ui.label(theme::muted("Verschlüsselung", 13.0));
                 ui.label(
                     RichText::new("Argon2id zur Schlüsselableitung, XChaCha20-Poly1305 zur Verschlüsselung").size(14.0),
@@ -207,6 +211,7 @@ impl AegisApp {
                         jemand anderes an deinem PC rät. Lege vorher eine Kopie von vault.aegis an einem \
                         anderen Ort ab.";
             ui.label(RichText::new(text).size(14.0));
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if ui.add(theme::secondary_button("Abbrechen")).clicked() {

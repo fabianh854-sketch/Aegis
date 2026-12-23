@@ -273,7 +273,7 @@ impl eframe::App for Wizard {
             let mut content_ui = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
             // Nie in die Knopfzeile zeichnen, auch wenn eine Seite einmal zu lang wird.
             content_ui.set_clip_rect(content.expand2(egui::vec2(8.0, 4.0)));
-            content_ui.spacing_mut().item_spacing.y = 10.0;
+            content_ui.spacing_mut().item_spacing.y = 8.0;
             self.page_content(&mut content_ui);
             self.footer(ui, buttons);
         });
@@ -406,9 +406,9 @@ impl Wizard {
                     ui.label(theme::muted(text, 14.0));
                 });
             });
-            ui.add_space(4.0);
+            ui.add_space(8.0);
         }
-        ui.add_space(6.0);
+        ui.add_space(4.0);
         ui.label(theme::muted("Klicke auf „Weiter“, um fortzufahren.", 13.0));
     }
 
@@ -419,21 +419,21 @@ impl Wizard {
             Some("Bitte lies die Lizenzbedingungen. Aegis ist freie Software unter der Apache-Lizenz 2.0."),
         );
         // Platz unten für das Kontrollkästchen (24 px) und den Abstand davor.
-        let card_height = (ui.available_height() - 44.0).max(80.0);
+        let card_height = (ui.available_height() - 48.0).max(80.0);
         // Rechts 28 px Innenabstand: die Scroll-Spur (16 px) liegt so innerhalb der Karte.
-        theme::card().inner_margin(Margin { left: 16.0, right: 28.0, top: 12.0, bottom: 12.0 }).show(ui, |ui| {
+        theme::card().inner_margin(Margin { right: 28.0, ..Margin::same(theme::CARD_PADDING) }).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.set_height(card_height - 24.0);
+            ui.set_height(card_height - 2.0 * theme::CARD_PADDING);
             theme::scroll_area(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 for paragraph in reflow(LICENSE) {
-                    ui.label(RichText::new(paragraph).size(12.5).color(theme::MUTED));
+                    ui.label(theme::muted(paragraph, 13.0));
                 }
                 for (fonts, license) in FONT_LICENSES {
                     ui.add_space(8.0);
                     ui.label(theme::medium(fonts, 13.0));
                     for paragraph in reflow(license) {
-                        ui.label(RichText::new(paragraph).size(12.5).color(theme::MUTED));
+                        ui.label(theme::muted(paragraph, 13.0));
                     }
                 }
             });
@@ -444,23 +444,21 @@ impl Wizard {
 
     fn options(&mut self, ui: &mut egui::Ui) {
         page_header(ui, "Optionen", Some("Zielordner und Verknüpfungen festlegen."));
-        ui.label(theme::medium("Zielordner", 13.5));
-        ui.add_space(2.0);
+        ui.label(theme::medium("Zielordner", 14.0));
         let fixed = self.existing.is_some();
-        ui.horizontal(|ui| {
+        // Von rechts: Der Knopf ist so breit wie sein Text, das Feld bekommt den Rest.
+        let row = egui::vec2(ui.available_width(), theme::FIELD_HEIGHT);
+        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            let button_width = 116.0;
-            // `desired_width` meint die Textbreite; der Innenabstand des Felds (2 × 14 px) kommt dazu.
-            let field_margin = 2.0 * 14.0;
-            let field = theme::input(&mut self.dir_text)
-                .font(FontId::monospace(13.0))
-                .desired_width(ui.available_width() - button_width - 8.0 - field_margin);
-            let field = ui.add_enabled(!fixed, field);
-            let browse =
-                theme::secondary_button("Durchsuchen…").min_size(egui::vec2(button_width, field.rect.height()));
+            let browse = theme::secondary_button("Durchsuchen…").min_size(egui::vec2(0.0, theme::FIELD_HEIGHT));
             if ui.add_enabled(!fixed, browse).clicked() {
                 self.browse = true;
             }
+            let field = theme::input(&mut self.dir_text)
+                .font(FontId::monospace(13.0))
+                .vertical_align(Align::Center)
+                .min_size(egui::vec2(0.0, theme::FIELD_HEIGHT));
+            ui.add_enabled(!fixed, field);
         });
         let size =
             self.payload.as_ref().map(|p| format!("{:.1} MB", f64::from(p.size_kib()) / 1024.0).replace('.', ","));
@@ -469,10 +467,9 @@ impl Wizard {
             (false, Ok(size)) => format!("Nur für dein Benutzerkonto, ohne Administratorrechte · benötigt {size}"),
             (false, Err(_)) => "Nur für dein Benutzerkonto, ohne Administratorrechte".to_string(),
         };
-        ui.label(theme::muted(hint, 12.5));
-        ui.add_space(18.0);
-        ui.label(theme::medium("Verknüpfungen", 13.5));
-        ui.add_space(4.0);
+        ui.label(theme::muted(hint, 13.0));
+        ui.add_space(16.0);
+        ui.label(theme::medium("Verknüpfungen", 14.0));
         checkbox(ui, &mut self.start_menu, "Im Startmenü", None);
         checkbox(ui, &mut self.desktop, "Auf dem Desktop", None);
     }
@@ -533,16 +530,17 @@ impl Wizard {
         let name = self.existing.as_ref().map(|e| format!("Aegis v{}", e.version)).unwrap_or_else(|| "Aegis".into());
         let text = format!("Entfernt {name} samt Verknüpfungen und Eintrag unter „Apps“.");
         page_header(ui, "Aegis deinstallieren", Some(&text));
-        ui.label(theme::medium("Programmordner", 13.5));
-        ui.add_space(2.0);
+        ui.label(theme::medium("Programmordner", 14.0));
         egui::Frame::none()
             .fill(theme::SURFACE)
             .stroke(Stroke::new(1.0_f32, theme::BORDER))
             .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(14.0, 10.0))
+            .inner_margin(Margin::symmetric(14.0, 12.0))
             .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new(&self.dir_text).font(FontId::monospace(12.5)));
+                ui.horizontal(|ui| {
+                    ui.set_min_size(egui::vec2(ui.available_width(), theme::FIELD_HEIGHT - 24.0));
+                    ui.label(RichText::new(&self.dir_text).font(FontId::monospace(13.0)));
+                });
             });
         ui.add_space(16.0);
         checkbox(
@@ -772,8 +770,8 @@ fn error_card(ui: &mut egui::Ui, text: &str) {
     egui::Frame::none()
         .fill(theme::DANGER.gamma_multiply(0.12))
         .stroke(Stroke::new(1.0_f32, theme::DANGER.gamma_multiply(0.5)))
-        .rounding(Rounding::same(10.0))
-        .inner_margin(Margin::symmetric(14.0, 12.0))
+        .rounding(Rounding::same(12.0))
+        .inner_margin(Margin::same(theme::CARD_PADDING))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(text).size(14.0).color(theme::DANGER));
@@ -782,12 +780,12 @@ fn error_card(ui: &mut egui::Ui, text: &str) {
 
 /// Überschrift jeder Seite, darunter optional ein erklärender Satz; danach immer derselbe Abstand.
 fn page_header(ui: &mut egui::Ui, title: &str, subtitle: Option<&str>) {
-    ui.label(theme::heading(title, 28.0));
+    ui.label(theme::page_title(title));
     if let Some(subtitle) = subtitle {
-        ui.add_space(2.0);
-        ui.label(RichText::new(subtitle).size(14.5).color(theme::MUTED));
+        ui.add_space(4.0);
+        ui.label(theme::muted(subtitle, 14.0));
     }
-    ui.add_space(14.0);
+    ui.add_space(12.0);
 }
 
 /// Kontrollkästchen wie in Windows-Installern: 18 px Kästchen, Text direkt daneben, die ganze
@@ -796,14 +794,14 @@ fn checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str, hint: Option<&str>
     let response = ui
         .horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            let (rect, mut response) = ui.allocate_exact_size(egui::vec2(18.0, 22.0), Sense::click());
+            let (rect, mut response) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::click());
             let text = ui
                 .vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.set_max_width(ui.available_width());
-                    let mut r = ui.add(egui::Label::new(RichText::new(label).size(14.5)).sense(Sense::click()));
+                    let mut r = ui.add(egui::Label::new(RichText::new(label).size(14.0)).sense(Sense::click()));
                     if let Some(hint) = hint {
-                        r = r.union(ui.add(egui::Label::new(theme::muted(hint, 12.5)).sense(Sense::click())));
+                        r = r.union(ui.add(egui::Label::new(theme::muted(hint, 13.0)).sense(Sense::click())));
                     }
                     r
                 })
@@ -829,7 +827,7 @@ fn checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str, hint: Option<&str>
     if response.clicked() {
         *value = !*value;
     }
-    ui.add_space(6.0);
+    ui.add_space(10.0);
 }
 
 /// Fügt hart umbrochene Absätze (wie in LICENSE) zu fließendem Text zusammen, damit die Karte
