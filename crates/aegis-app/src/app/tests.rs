@@ -1501,6 +1501,54 @@ fn six_entries_fit_and_the_seventh_brings_the_scroll_bar() {
     }
 }
 
+/// Rollt die Liste um `notches` Rasten des Mausrads nach unten und lässt sie auslaufen.
+fn wheel_down(app: &mut AegisApp, ctx: &egui::Context, notches: usize) {
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, -1.0),
+        modifiers: egui::Modifiers::NONE,
+    };
+    for _ in 0..notches {
+        let events = vec![egui::Event::PointerMoved(egui::pos2(400.0, 300.0)), wheel.clone()];
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+        let input = egui::RawInput { screen_rect, events, ..Default::default() };
+        let _ = ctx.run(input, |ctx| app.frame(ctx, Instant::now()));
+    }
+    play(app, ctx, 1.0);
+}
+
+#[test]
+fn list_never_rests_on_a_cut_off_entry() {
+    let (mut app, ctx) = ready_to_draw("whole-rows");
+    for n in 1..=9 {
+        save_entry(&mut app, &format!("Eintrag {n}"));
+    }
+    // Drei Rasten bis ans Ende, danach geht es nicht weiter.
+    for (notches, first) in [(0, 1), (1, 2), (1, 3), (1, 4), (1, 4)] {
+        wheel_down(&mut app, &ctx, notches);
+        let shapes = drawn(&mut app, &ctx);
+        let mut whole = 0;
+        for s in &shapes {
+            let egui::Shape::Rect(field) = &s.shape else { continue };
+            if field.rect.width() < 700.0 || !(60.0..64.0).contains(&field.rect.height()) {
+                continue;
+            }
+            // Der Rahmen ragt einen halben Pixel über das Rechteck hinaus.
+            let shown = field.rect.expand(0.5).intersect(s.clip_rect);
+            assert!(
+                shown.height() <= 0.0 || shown.height() > 61.9,
+                "ab {first}: {:?} in {:?}",
+                field.rect,
+                s.clip_rect
+            );
+            whole += usize::from(shown.height() > 0.0);
+        }
+        assert_eq!(whole, 6, "ab {first}");
+        let top = place(&shapes, &format!("Eintrag {first}")).top();
+        assert!((125.0..150.0).contains(&top), "Eintrag {first} steht oben: {top}");
+    }
+}
+
 #[test]
 fn filtered_rows_fold_away_and_come_back() {
     let (mut app, ctx) = ready_to_animate("rows");

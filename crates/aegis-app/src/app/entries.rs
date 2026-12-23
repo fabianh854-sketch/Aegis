@@ -21,6 +21,8 @@ const ROW_BUTTONS_WIDTH: f32 = 2.0 * (14.0 + 32.0);
 const ROW_HEIGHT: f32 = 62.0;
 /// Abstand zwischen zwei Feldern.
 const ROW_GAP: f32 = 6.0;
+/// Von einem Feld zum nächsten. Eine Raste des Mausrads rollt die Liste genau so weit.
+pub(super) const ROW_PITCH: f32 = ROW_HEIGHT + ROW_GAP;
 /// So viel später als das vorige erscheint jedes Feld auf einer neuen Seite, in Sekunden.
 const ROW_DELAY: f32 = 0.035;
 /// Ab diesem Feld kommen alle gleichzeitig, damit eine lange Liste nicht warten lässt.
@@ -115,7 +117,12 @@ impl AegisApp {
             };
             ui.label(theme::muted(text, 14.0).color(theme::MUTED.gamma_multiply(opacity)));
         } else {
-            theme::scroll_area(ui, |ui| {
+            // Nur so hoch, dass ganze Felder hineinpassen, sonst steht am Rand ein angeschnittenes.
+            let mut area = ui.available_rect_before_wrap();
+            let visible = ((area.height() + ROW_GAP) / ROW_PITCH).floor().max(1.0);
+            area.set_height(visible * ROW_PITCH - ROW_GAP);
+            let mut list = ui.new_child(UiBuilder::new().max_rect(area));
+            theme::scroll_area(&mut list, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 // Abstand nur zwischen den Feldern: Unter dem letzten würde er den Scrollbalken zu früh
                 // zeigen. Er klappt mit den Feldern zu, damit beim Suchen nichts springt.
