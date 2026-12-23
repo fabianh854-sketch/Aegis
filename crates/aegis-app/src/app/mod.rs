@@ -34,7 +34,7 @@ use self::{
     },
     unlock::{UnlockKind, UnlockResult},
     update_check::{BannerAction, Splash, UpdatePoll},
-    widgets::{nav_button, Icon, HEADER_HEIGHT},
+    widgets::{lock_text, nav_button, Icon, HEADER_HEIGHT},
 };
 use crate::{
     attempts::{MasterAttempts, MasterEntered, PinGuard},
@@ -621,10 +621,13 @@ impl AegisApp {
     }
 
     /// Meldung oder Hinweis unter dem Formular eines Sperrbildschirms, neu eingeblendet mit jeder Meldung.
-    fn lock_message(&self, ui: &mut egui::Ui, text: impl Into<String>, error: bool) {
+    fn lock_message(&self, ui: &mut egui::Ui, text: &str, error: bool) {
         let opacity = motion::appear(ui.ctx(), Id::new("lock_message"), self.status_at);
         let color = if error { theme::DANGER } else { theme::MUTED };
-        ui.label(egui::RichText::new(text).size(13.0).color(color.gamma_multiply(opacity)));
+        ui.scope(|ui| {
+            ui.multiply_opacity(opacity);
+            lock_text(ui, text, 13.0, color);
+        });
     }
 
     /// Versatz für das Eingabefeld der Sperrbildschirme, das nach jeder Fehlermeldung kurz wackelt.
