@@ -80,9 +80,14 @@ pub fn status_path() -> Option<PathBuf> {
     env_dir("APPDATA").map(|d| d.join("Aegis").join("update.json"))
 }
 
+/// `%LOCALAPPDATA%\Aegis`
+pub(crate) fn local_dir() -> Option<PathBuf> {
+    env_dir("LOCALAPPDATA").map(|d| d.join("Aegis"))
+}
+
 /// `%LOCALAPPDATA%\Aegis\update`
 pub fn staging_dir() -> Option<PathBuf> {
-    env_dir("LOCALAPPDATA").map(|d| d.join("Aegis").join("update"))
+    local_dir().map(|d| d.join("update"))
 }
 
 /// Aktuelle Zeit in Unix-Sekunden.

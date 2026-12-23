@@ -10,10 +10,15 @@ mod install;
 #[cfg(test)]
 mod testutil;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use aegis_update::{
-    installed, now, staging_dir, status_path, write_status, Decision, KeySet, UpdateError, UpdateStatus, APP_EXE,
+    installed, instance,
+    instance::{Claim, InstanceLock, Role},
+    now, staging_dir, status_path, write_status, Decision, KeySet, UpdateError, UpdateStatus, APP_EXE,
 };
 
 use crate::{
@@ -90,12 +95,10 @@ enum Installed {
     Updated,
     /// Kein (gültiges) Update mehr verfügbar; Status der erneuten Prüfung.
     NotAvailable(UpdateStatus),
-    /// Aegis läuft nach der Wartezeit noch: nichts ersetzt, kein zweites Fenster starten.
-    StillRunning,
 }
 
-/// Prüft erneut (update.json ist nicht vertrauenswürdig), lädt, prüft, wartet und ersetzt.
-fn install(fetch: &dyn Fetch, target: &Path, wait_pid: u32) -> Result<Installed, UpdateError> {
+/// Prüft erneut (update.json ist nicht vertrauenswürdig), lädt, prüft und ersetzt.
+fn install(fetch: &dyn Fetch, target: &Path) -> Result<Installed, UpdateError> {
     cleanup_old(target);
     let (decision, releases) = check_releases(fetch, installed(), &KeySet::BUILT_IN, now())?;
     let Decision::Available { manifest, .. } = decision else {
@@ -104,9 +107,6 @@ fn install(fetch: &dyn Fetch, target: &Path, wait_pid: u32) -> Result<Installed,
     let release = releases.iter().find(|r| r.tag == manifest.version).ok_or(UpdateError::WrongVersion)?;
     let staging = staging_dir().ok_or_else(|| UpdateError::Io("LOCALAPPDATA fehlt".into()))?;
     download_verified(fetch, release, &manifest, &staging)?;
-    if !wait::for_exit(wait_pid) {
-        return Ok(Installed::StillRunning);
-    }
     replace_files(&staging, target, &manifest)?;
     let _ = std::fs::remove_dir_all(&staging); // Aufräumen; die Installation ist abgeschlossen
     Ok(Installed::Updated)
@@ -122,12 +122,25 @@ fn install_status(result: &Result<Installed, UpdateError>, at: u64) -> UpdateSta
     match result {
         Ok(Installed::Updated) => UpdateStatus::None { checked_at: at },
         Ok(Installed::NotAvailable(status)) => status.clone(),
-        Ok(Installed::StillRunning) => UpdateStatus::Error {
-            checked_at: at,
-            message: "Aegis wurde nicht rechtzeitig beendet.".into(),
-            during_install: true,
-        },
         Err(e) => UpdateStatus::Error { checked_at: at, message: e.to_string(), during_install: true },
+    }
+}
+
+/// Aegis läuft nach der Wartezeit noch: nichts ersetzen, kein zweites Fenster starten.
+#[derive(Debug, PartialEq)]
+struct StillRunning;
+
+/// Wartet auf das Ende von Aegis und hält dann die Sperre, damit es während des Updates niemand startet.
+/// `None`: Die Sperre lässt sich hier nicht anlegen; das Update läuft trotzdem.
+fn wait_until_alone(wait_pid: u32, lock: Option<&Path>) -> Result<Option<InstanceLock>, StillRunning> {
+    const PATIENCE: Duration = Duration::from_secs(2);
+    if !wait::for_exit(wait_pid) {
+        return Err(StillRunning);
+    }
+    match lock.map(|path| instance::claim_within(path, Role::Update, PATIENCE)) {
+        Some(Claim::Mine(lock)) => Ok(Some(lock)),
+        Some(Claim::Taken(_)) => Err(StillRunning),
+        Some(Claim::Unavailable) | None => Ok(None),
     }
 }
 
@@ -136,13 +149,18 @@ fn run_install(fetch: &dyn Fetch, wait_pid: u32) {
         Ok(t) => t,
         Err(e) => return save_status(&error_status(&e, true)),
     };
-    let result = install(fetch, &target, wait_pid);
+    let Ok(lock) = wait_until_alone(wait_pid, instance::lock_path().as_deref()) else {
+        return save_status(&UpdateStatus::Error {
+            checked_at: now(),
+            message: "Aegis wurde nicht rechtzeitig beendet.".into(),
+            during_install: true,
+        });
+    };
+    let result = install(fetch, &target);
     save_status(&install_status(&result, now()));
-    if matches!(result, Ok(Installed::StillRunning)) {
-        return; // Aegis läuft noch: kein zweites Fenster starten
-    }
     // Nach einem Abbruch mitten im Ersetzen fehlt aegis.exe womöglich: alte Datei zurückholen.
     restore_missing(&target);
+    drop(lock); // sonst hielte das neue Aegis das Update für noch nicht fertig
     start_aegis(&target);
 }
 
@@ -222,6 +240,21 @@ mod tests {
         assert!(wait::for_exit(pid));
         let _ = child.wait();
         assert!(start.elapsed() < std::time::Duration::from_secs(30));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn update_holds_the_lock_unless_aegis_was_started_again() {
+        const NO_PROCESS: u32 = u32::MAX - 2;
+        let dir = std::env::temp_dir().join(format!("aegis-updater-alone-{}", std::process::id()));
+        let path = dir.join(instance::LOCK_NAME);
+        let lock = wait_until_alone(NO_PROCESS, Some(&path)).unwrap();
+        assert!(lock.is_some());
+        assert!(matches!(instance::claim(&path, Role::App), Claim::Taken(Some(o)) if o.role == Role::Update));
+        drop(lock);
+        let Claim::Mine(_aegis) = instance::claim(&path, Role::App) else { panic!("wieder frei") };
+        assert_eq!(wait_until_alone(NO_PROCESS, Some(&path)).unwrap_err(), StillRunning);
+        assert!(wait_until_alone(NO_PROCESS, None).unwrap().is_none());
     }
 
     #[test]
