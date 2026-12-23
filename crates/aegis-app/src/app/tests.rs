@@ -794,6 +794,18 @@ fn long_titles_leave_room_for_the_star() {
 }
 
 #[test]
+fn a_title_without_a_username_is_centered_in_its_row() {
+    let (mut app, ctx) = ready_to_draw("title-centered");
+    save_entry(&mut app, "Tresorfach");
+    app.editor = None;
+    drawn_texts(&mut app, &ctx);
+    let title = text_center(&mut app, &ctx, "Tresorfach");
+    // Der Buchstabe im Kästchen daneben steht genau in der Mitte des Felds.
+    let row_center = 126.0 + 62.0 / 2.0;
+    assert!((title.y - row_center).abs() < 2.0, "Titel bei {}, Mitte bei {row_center}", title.y);
+}
+
+#[test]
 fn icon_buttons_have_a_name_for_screen_readers() {
     let (mut app, ctx) = ready_to_draw("icon-names");
     ctx.enable_accesskit();

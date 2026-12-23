@@ -490,8 +490,16 @@ fn entry_row(ui: &mut egui::Ui, row: &Row, arrived: f32, area: Rect) -> Option<R
             ui.spacing_mut().item_spacing.y = 2.0;
             // Langer Text endet vor den Knöpfen, statt sie hinauszuschieben.
             ui.set_max_width(ui.available_width() - ROW_BUTTONS_WIDTH);
+            // Ohne Benutzername rückt der Titel in die Mitte: die halbe zweite Zeile darüber und darunter.
+            let line = ui.fonts(|f| f.row_height(&FontId::proportional(13.0))) + ui.spacing().item_spacing.y;
+            let space = if row.username.is_empty() { line / 2.0 } else { 0.0 };
+            ui.add_space(space);
             ui.add(egui::Label::new(theme::medium(row.title.as_str(), 15.0)).truncate());
-            ui.add(egui::Label::new(theme::muted(row.username.as_str(), 13.0)).truncate());
+            if row.username.is_empty() {
+                ui.add_space(space);
+            } else {
+                ui.add(egui::Label::new(theme::muted(row.username.as_str(), 13.0)).truncate());
+            }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if icon_button(ui, Icon::Open, "Details", 32.0, false) {
