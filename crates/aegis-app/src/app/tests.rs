@@ -1564,7 +1564,7 @@ fn touchpad(app: &mut AegisApp, ctx: &egui::Context, steps: usize, text: &str) -
         };
         frame(app, vec![egui::Event::PointerMoved(egui::pos2(400.0, 300.0)), wheel]);
     }
-    (0..60).map(|_| place(&frame(app, vec![]), text).top()).collect()
+    (0..75).map(|_| place(&frame(app, vec![]), text).top()).collect()
 }
 
 #[test]
@@ -1587,14 +1587,14 @@ fn mouse_wheel_rolls_softly_from_entry_to_entry() {
         modifiers: egui::Modifiers::NONE,
     };
     let mut events = vec![wheel];
-    let way: Vec<f32> = (0..30)
+    let way: Vec<f32> = (0..45)
         .map(|_| {
             let input = egui::RawInput { screen_rect, events: std::mem::take(&mut events), ..Default::default() };
             place(&ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes, "Eintrag 7").top()
         })
         .collect();
-    assert!((way[29] - way[0] - 68.0).abs() < 0.1, "{way:?}");
-    assert!(way.windows(2).all(|w| w[1] >= w[0] - 0.01 && w[1] - w[0] < 16.0), "gleitet ohne Sprung: {way:?}");
+    assert!((way[44] - way[0] - 68.0).abs() < 0.1, "{way:?}");
+    assert!(way.windows(2).all(|w| w[1] >= w[0] - 0.01 && w[1] - w[0] < 8.0), "gleitet ohne Sprung: {way:?}");
 }
 
 #[test]
@@ -1611,7 +1611,7 @@ fn list_glides_softly_onto_whole_entries() {
         let end = *way.last().unwrap();
         assert!((start - moved - end).abs() < 0.1, "{steps} Schritte: {way:?}");
         let jump = way.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
-        assert!(jump > 0.1 && jump < 6.0, "weich statt gesprungen: {jump}");
+        assert!(jump > 0.1 && jump < 2.0, "weich statt gesprungen: {jump}");
         assert_eq!(way[0], way[3], "erst nach einer kurzen Pause");
     }
     // Danach ist Ruhe: kein ständiges Neuzeichnen.

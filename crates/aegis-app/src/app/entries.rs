@@ -27,8 +27,6 @@ const ROW_PITCH: f32 = ROW_HEIGHT + ROW_GAP;
 const ROW_DELAY: f32 = 0.035;
 /// Ab diesem Feld kommen alle gleichzeitig, damit eine lange Liste nicht warten lässt.
 const LAST_DELAYED_ROW: usize = 8;
-/// So weit läuft ein Feld nach, während es beim Scrollen am Rand der Liste erscheint.
-const EDGE_SHIFT: f32 = 10.0;
 /// Breite des aufgeklappten Suchfelds; zugeklappt ist es so groß wie die Lupe.
 const SEARCH_WIDTH: f32 = 220.0;
 
@@ -475,7 +473,7 @@ fn entry_row(ui: &mut egui::Ui, row: &Row, arrived: f32, area: Rect) -> Option<R
     let above = ((area.top() - rect.top()) / ROW_HEIGHT).clamp(0.0, 1.0);
     let below = ((rect.bottom() - area.bottom()) / ROW_HEIGHT).clamp(0.0, 1.0);
     let edge = egui::emath::easing::cubic_out(1.0 - above.max(below));
-    let offset = egui::vec2(0.0, 14.0 * (1.0 - arrived) + EDGE_SHIFT * (below - above));
+    let offset = egui::vec2(0.0, 14.0 * (1.0 - arrived));
     let click = motion::shifted(&mut ui_row, arrived * edge, offset, |ui| {
         let pointed = row.matches && ui.rect_contains_pointer(rect);
         let over = motion::hover(ui.ctx(), Id::new(("row_hover", row.index)), pointed);

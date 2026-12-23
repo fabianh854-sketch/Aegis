@@ -14,10 +14,12 @@ const SWITCH: f32 = 0.2;
 const MORPH: f32 = 0.3;
 /// Erscheinen eines neuen Inhalts.
 pub const APPEAR: f32 = 0.22;
-/// Einrasten einer Liste nach dem Scrollen.
-const SETTLE: f32 = 0.24;
-/// So lange muss die Liste stillstehen, bevor sie einrastet. Gilt auch ohne Bewegungen, sonst würde
-/// sie schon zwischen zwei Schritten des Mausrads zurückspringen.
+/// Wie straff eine Liste dem Mausrad folgt, je Sekunde. Kleiner heißt weicher.
+const FOLLOW: f32 = 15.0;
+/// Wie straff sie danach auf ein ganzes Feld gleitet. Viel weicher, man soll es kaum merken.
+const SETTLE: f32 = 8.0;
+/// So lange nach dem letzten Scrollen beginnt das Einrasten. Gilt auch ohne Bewegungen, sonst würde die
+/// Liste schon zwischen zwei Schritten zurückspringen.
 const SETTLE_PAUSE: f64 = 0.1;
 /// Wackeln nach einer falschen Eingabe.
 const SHAKE: f32 = 0.35;
@@ -73,50 +75,65 @@ pub fn glide(ctx: &egui::Context, id: Id, target: f32) -> f32 {
     value(glide)
 }
 
-/// Zuletzt gesehener Stand einer Liste, seit wann (egui-Zeit) sie dort steht und ihre laufende Bewegung.
+/// Bewegung einer Liste: Stand, Ziel und Geschwindigkeit im letzten Durchlauf (egui-Zeit `at`).
 #[derive(Clone, Copy)]
 struct Settle {
     offset: f32,
-    since: f64,
-    glide: Option<Glide>,
-    /// Die Bewegung kommt vom Mausrad: Sie beginnt sofort, statt erst langsam anzulaufen.
-    wheel: bool,
+    target: f32,
+    speed: f32,
+    at: f64,
+    /// Wann zuletzt gescrollt wurde.
+    scrolled: f64,
+    stiffness: f32,
 }
 
-/// Rollt eine Liste gleich hoher Felder. Das Mausrad bewegt sie weich um `wheel`; bleibt sie danach oder
-/// nach dem Ziehen zwischen zwei Feldern stehen, gleitet sie auf das nächste ganze Feld. Bekommt ihren
-/// Stand `offset` und gibt den neuen zurück. Verschiebt etwas anderes die Liste oder gilt `held`
-/// (Maustaste gedrückt), bricht die Bewegung ab.
+/// Rollt eine Liste gleich hoher Felder. Das Mausrad verschiebt das Ziel um `wheel`; liegt es danach oder
+/// nach dem Ziehen zwischen zwei Feldern, rückt es auf das nächste ganze Feld. Die Liste folgt wie an
+/// einer Feder ohne Nachschwingen: Sie läuft sanft an und aus, und ein neues Ziel gibt keinen Ruck.
+/// Bekommt den Stand `offset` und gibt den neuen zurück. Verschiebt etwas anderes die Liste oder gilt
+/// `held` (Maustaste gedrückt), bricht die Bewegung ab.
 pub(crate) fn settle(ctx: &egui::Context, id: Id, offset: f32, max: f32, pitch: f32, wheel: f32, held: bool) -> f32 {
     let id = id.with("settle");
     let now = ctx.input(|i| i.time);
+    let rest = Settle { offset, target: offset, speed: 0.0, at: now, scrolled: now, stiffness: SETTLE };
     let seen = ctx.data(|d| d.get_temp::<Settle>(id)).filter(|s| s.offset == offset && !held);
-    let mut state = seen.unwrap_or(Settle { offset, since: now, glide: None, wheel: false });
-    let nearest = ((offset / pitch).round() * pitch).clamp(0.0, max);
+    let mut state = seen.unwrap_or(rest);
+    if state.offset == state.target {
+        state.at = now; // stand still, die Zeit seit dem letzten Bild zählt nicht
+    }
+
     if wheel != 0.0 {
         // Vom Ziel aus weiter, damit bei schnellem Drehen keine Raste verloren geht.
-        let to = (state.glide.map_or(offset, |g| g.to) + wheel).clamp(0.0, max);
-        state.glide = Some(Glide { from: offset, to, since: now });
-        state.wheel = true;
-    } else if state.glide.is_none() && (offset - nearest).abs() > 0.05 && !held {
-        let left = SETTLE_PAUSE - (now - state.since);
+        state.target += wheel;
+        (state.scrolled, state.stiffness) = (now, FOLLOW);
+    }
+    state.target = state.target.clamp(0.0, max);
+    let nearest = ((state.target / pitch).round() * pitch).clamp(0.0, max);
+    if (state.target - nearest).abs() > 0.05 && !held {
+        let left = SETTLE_PAUSE - (now - state.scrolled);
         if left > 0.0 {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
         } else {
-            state.glide = Some(Glide { from: offset, to: nearest, since: now });
-            state.wheel = false;
+            (state.target, state.stiffness) = (nearest, SETTLE);
         }
     }
-    if let Some(glide) = state.glide {
-        let t = linear(ctx, glide.since, SETTLE);
-        let ease = if state.wheel { egui::emath::easing::cubic_out } else { egui::emath::easing::cubic_in_out };
-        state.offset = egui::lerp(glide.from..=glide.to, ease(t));
-        if t >= 1.0 {
-            state = Settle { offset: glide.to, since: now, glide: None, wheel: false };
+
+    if state.offset != state.target {
+        // Exakte Lösung der Feder, damit die Bewegung bei jeder Bildrate gleich aussieht.
+        let scale = duration(ctx, 1.0);
+        let t = if scale > 0.0 { (now - state.at) as f32 / scale } else { f32::INFINITY };
+        let away = state.offset - state.target;
+        let pull = state.speed + state.stiffness * away;
+        let fade = (-state.stiffness * t).exp();
+        let left = (away + pull * t) * fade;
+        state.speed = (state.speed - state.stiffness * pull * t) * fade;
+        state.at = now;
+        if !left.is_finite() || (left.abs() < 0.3 && state.speed.abs() < 5.0 && t > 0.0) {
+            (state.offset, state.speed) = (state.target, 0.0);
+        } else {
+            state.offset = state.target + left;
         }
-        if state.offset != offset {
-            ctx.request_repaint();
-        }
+        ctx.request_repaint();
     }
     ctx.data_mut(|d| d.insert_temp(id, state));
     state.offset
