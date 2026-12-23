@@ -1,5 +1,7 @@
 //! Liste der Einträge oder nur der Favoriten und der geöffnete Eintrag.
 
+use std::time::Duration;
+
 use aegis_core::{Entry, Session};
 use aegis_ui::{motion, theme};
 use eframe::egui::{self, lerp, Align, FontId, Id, Layout, Margin, Rect, Rounding, Stroke, UiBuilder};
@@ -7,8 +9,8 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::{
     widgets::{
-        avatar, draw_icon, eye_button, icon_button, star_button, strength_bars, text_button, Icon, HEADER_GAP,
-        HEADER_HEIGHT,
+        avatar, copy_button, draw_icon, eye_button, icon_button, star_button, strength_bars, text_button, Icon,
+        HEADER_GAP, HEADER_HEIGHT,
     },
     AegisApp, Nav,
 };
@@ -44,7 +46,24 @@ pub(super) struct Editor {
     pub(super) reveal: bool,
     confirm_delete: bool,
     confirm_discard: bool,
+    copied: Option<Copied>,
 }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Field {
+    Username,
+    Password,
+}
+
+/// Zuletzt kopiertes Feld und wann (egui-Zeit). Dessen Knopf zeigt so lange einen Haken.
+#[derive(Clone, Copy)]
+struct Copied {
+    field: Field,
+    at: f64,
+}
+
+/// So lange bleibt der Haken nach dem Kopieren stehen, in Sekunden.
+pub(super) const COPIED_FOR: f64 = 2.0;
 
 impl AegisApp {
     pub(super) fn entries_view(&mut self, ui: &mut egui::Ui) {
@@ -208,6 +227,7 @@ impl AegisApp {
             reveal: false,
             confirm_delete: false,
             confirm_discard: false,
+            copied: None,
         });
     }
 
@@ -223,7 +243,7 @@ impl AegisApp {
         let mut back = false;
         let mut discard = false;
         let mut delete = false;
-        let mut copy_username = false;
+        let mut copy = None;
 
         ui.horizontal(|ui| {
             ui.set_min_height(HEADER_HEIGHT);
@@ -251,6 +271,18 @@ impl AegisApp {
 
         let Some(editor) = self.editor.as_mut() else { return };
 
+        let now = ui.input(|i| i.time);
+        editor.copied = editor.copied.filter(|c| now - c.at < COPIED_FOR);
+        if let Some(copied) = editor.copied {
+            ui.ctx().request_repaint_after(Duration::from_secs_f64(copied.at + COPIED_FOR - now));
+        }
+        // Die Nummer des Eintrags gehört zur Id, damit der Haken nicht beim nächsten Eintrag nachwirkt.
+        let index = editor.index;
+        let copied = editor.copied.map(|c| c.field);
+        let done = |ctx: &egui::Context, field| {
+            motion::morph(ctx, Id::new(("copied", index, field as u8)), copied == Some(field))
+        };
+
         // Titel und Benutzername nebeneinander, 20 px Abstand.
         let gap = 20.0;
         let column = (ui.available_width() - gap) / 2.0;
@@ -265,9 +297,12 @@ impl AegisApp {
                 ui.set_width(column);
                 ui.label(theme::muted("Benutzername", 13.0));
                 let empty = editor.entry.username.is_empty();
-                copy_username = field_with_copy(ui, "Benutzername kopieren", empty, |ui| {
+                let done = done(ui.ctx(), Field::Username);
+                if field_with_copy(ui, "Benutzername kopieren", empty, done, |ui| {
                     ui.add(theme::input(&mut editor.entry.username));
-                });
+                }) {
+                    copy = Some(Field::Username);
+                }
             });
         });
         ui.add_space(14.0);
@@ -277,7 +312,8 @@ impl AegisApp {
         let password_id = Id::new("entry_password");
         let focused = ui.memory(|m| m.has_focus(password_id));
         let empty = editor.entry.password.is_empty();
-        let copy_password = field_with_copy(ui, "Passwort kopieren", empty, |ui| {
+        let done = done(ui.ctx(), Field::Password);
+        if field_with_copy(ui, "Passwort kopieren", empty, done, |ui| {
             egui::Frame::none()
                 .fill(theme::SURFACE)
                 .stroke(Stroke::new(1.0_f32, if focused { theme::ACCENT } else { theme::BORDER }))
@@ -303,7 +339,9 @@ impl AegisApp {
                         });
                     });
                 });
-        });
+        }) {
+            copy = Some(Field::Password);
+        }
         strength_bars(ui, &editor.entry.password);
         ui.add_space(14.0);
 
@@ -338,14 +376,14 @@ impl AegisApp {
             self.editor = None;
             self.status.clear();
         }
-        if copy_username || copy_password {
-            if let Some(editor) = self.editor.as_ref() {
-                // Auch der Benutzername geht geschützt in die Zwischenablage, wie bei Strg+C.
-                let entry = &editor.entry;
-                let text = if copy_password { &entry.password } else { &entry.username };
-                let secret = Zeroizing::new(text.clone());
-                self.copy_secret(ui.ctx(), &secret);
-            }
+        if let (Some(field), Some(editor)) = (copy, self.editor.as_mut()) {
+            editor.copied = Some(Copied { field, at: now });
+            // Auch der Benutzername geht geschützt in die Zwischenablage, wie bei Strg+C.
+            let secret = Zeroizing::new(match field {
+                Field::Username => editor.entry.username.clone(),
+                Field::Password => editor.entry.password.clone(),
+            });
+            self.copy_secret(ui.ctx(), &secret);
         }
         if save {
             self.save_editor();
@@ -388,8 +426,8 @@ impl AegisApp {
 }
 
 /// Eingabefeld mit einem gleich hohen Knopf „Kopieren“ rechts daneben. Meldet einen Klick darauf.
-/// Bei leerem Feld ist der Knopf ausgegraut.
-fn field_with_copy(ui: &mut egui::Ui, label: &str, empty: bool, field: impl FnOnce(&mut egui::Ui)) -> bool {
+/// Bei leerem Feld ist der Knopf ausgegraut. `done` siehe [`copy_button`].
+fn field_with_copy(ui: &mut egui::Ui, label: &str, empty: bool, done: f32, field: impl FnOnce(&mut egui::Ui)) -> bool {
     const GAP: f32 = 8.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = GAP;
@@ -398,7 +436,7 @@ fn field_with_copy(ui: &mut egui::Ui, label: &str, empty: bool, field: impl FnOn
             ui.set_width(width);
             field(ui);
         });
-        ui.add_enabled_ui(!empty, |ui| icon_button(ui, Icon::Copy, label, theme::FIELD_HEIGHT, false)).inner
+        ui.add_enabled_ui(!empty, |ui| copy_button(ui, label, done)).inner
     })
     .inner
 }

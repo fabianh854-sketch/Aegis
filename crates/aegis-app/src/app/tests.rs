@@ -4,7 +4,7 @@ use std::fs;
 
 use eframe::egui::Pos2;
 
-use super::{pin::PinProof, update_check::UpdatePoll, *};
+use super::{entries::COPIED_FOR, pin::PinProof, update_check::UpdatePoll, *};
 
 const MASTER: &str = "Test-Master-2026!";
 
@@ -855,16 +855,10 @@ fn eye_shows_and_hides_the_password() {
     }
 }
 
-#[test]
-fn copy_buttons_beside_the_fields_use_the_protected_clipboard() {
-    let (mut app, ctx) = ready_to_draw("copy-buttons");
-    let clipboard = MemoryClipboard::default();
-    app.clipboard = ClipboardGuard::new(Box::new(clipboard.clone()));
-    app.open_editor(None);
-    // Knöpfe so groß wie die Felder hoch sind und bündig am rechten Rand, Benutzername über Passwort.
-    let shapes = drawn(&mut app, &ctx);
+/// Die Knöpfe neben Benutzername und Passwort: so groß, wie die Felder hoch sind, und rechts bündig.
+fn copy_buttons(app: &mut AegisApp, ctx: &egui::Context) -> [Rect; 2] {
     let mut buttons: Vec<Rect> = Vec::new();
-    for s in &shapes {
+    for s in drawn(app, ctx) {
         if let egui::Shape::Rect(r) = &s.shape {
             if (r.rect.size() - egui::Vec2::splat(theme::FIELD_HEIGHT)).length() < 1.0 {
                 buttons.push(r.rect);
@@ -874,6 +868,56 @@ fn copy_buttons_beside_the_fields_use_the_protected_clipboard() {
     buttons.sort_by(|a, b| a.top().total_cmp(&b.top()));
     let [username, password] = buttons[..] else { panic!("{buttons:?}") };
     assert!((username.right() - password.right()).abs() < 1.0, "{username:?} {password:?}");
+    [username, password]
+}
+
+/// Nach dem Kopieren wird das Symbol weich zu einem grünen Haken und von selbst wieder zurück.
+#[test]
+fn copy_icon_turns_into_a_green_check_and_back() {
+    let (mut app, ctx) = ready_to_animate("copy-check");
+    app.clipboard = ClipboardGuard::new(Box::new(MemoryClipboard::default()));
+    app.open_editor(None);
+    let entry = &mut app.editor.as_mut().unwrap().entry;
+    (entry.username, entry.password) = ("max.muster".into(), "Sehr-Geheim-7".into());
+    play(&mut app, &ctx, 0.5);
+    let [username, password] = copy_buttons(&mut app, &ctx);
+    // Farben der Linien im Knopf.
+    let lines = |app: &mut AegisApp, button: Rect| -> Vec<egui::Color32> {
+        let shapes = drawn(app, &ctx);
+        let colors = shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Path(p) if button.contains_rect(s.shape.visual_bounding_rect()) => match p.stroke.color {
+                egui::epaint::ColorMode::Solid(color) => Some(color),
+                egui::epaint::ColorMode::UV(_) => None,
+            },
+            _ => None,
+        });
+        colors.collect()
+    };
+    assert_eq!(lines(&mut app, password), [theme::TEXT]);
+
+    click(&mut app, &ctx, username.center());
+    let start = lines(&mut app, username);
+    assert!(!start.contains(&theme::ACCENT), "nicht schlagartig grün: {start:?}");
+    play(&mut app, &ctx, 0.5);
+    assert_eq!(lines(&mut app, username), [theme::ACCENT]);
+    assert_eq!(lines(&mut app, password), [theme::TEXT], "nur der gedrückte Knopf");
+
+    // Jetzt liegt das Passwort in der Zwischenablage, also gilt nur noch dessen Haken.
+    click(&mut app, &ctx, password.center());
+    play(&mut app, &ctx, 0.5);
+    assert_eq!(lines(&mut app, username), [theme::TEXT]);
+    assert_eq!(lines(&mut app, password), [theme::ACCENT]);
+    play(&mut app, &ctx, COPIED_FOR);
+    assert_eq!(lines(&mut app, password), [theme::TEXT], "von selbst zurück");
+}
+
+#[test]
+fn copy_buttons_beside_the_fields_use_the_protected_clipboard() {
+    let (mut app, ctx) = ready_to_draw("copy-buttons");
+    let clipboard = MemoryClipboard::default();
+    app.clipboard = ClipboardGuard::new(Box::new(clipboard.clone()));
+    app.open_editor(None);
+    let [username, password] = copy_buttons(&mut app, &ctx);
 
     // Ein leeres Feld lässt die Zwischenablage in Ruhe.
     *clipboard.content.borrow_mut() = Some("vorher".into());
