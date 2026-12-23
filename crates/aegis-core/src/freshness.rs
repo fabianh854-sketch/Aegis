@@ -16,14 +16,22 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{crypto, error::AegisError, storage, user_protect};
+use crate::{
+    crypto,
+    error::AegisError,
+    storage,
+    user_protect::{self, Purpose},
+};
 
-/// Der Tresor und der Ort, an dem dieser PC sich dessen letzten Stand merkt. Beide gehören in
-/// verschiedene Ordner, damit ein zurückkopierter Tresorordner den Stand nicht mitbringt.
+/// Der Tresor und die Orte, an denen dieser PC sich dessen letzten Stand und die Zusatznummer merkt. Sie
+/// gehören in einen anderen Ordner als der Tresor: Ein zurückkopierter Tresorordner soll den Stand nicht
+/// mitbringen und eine Kopie davon die Nummer nicht enthalten.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VaultFiles {
     pub vault: PathBuf,
     pub state: PathBuf,
+    /// Hier liegt die freiwillige Zusatznummer ([`key_store`](crate::key_store)), falls es eine gibt.
+    pub key: PathBuf,
 }
 
 impl VaultFiles {
@@ -91,7 +99,7 @@ pub(crate) fn check(file: Option<&Stamp>, known: Option<&Stamp>) -> Verdict {
 
 /// Liest den gemerkten Stand. Fehlt er oder ist er nicht lesbar, gibt es keinen.
 pub(crate) fn recall(path: &Path) -> Option<Stamp> {
-    let data = user_protect::unprotect(&fs::read(path).ok()?).ok()?;
+    let data = user_protect::unprotect(&fs::read(path).ok()?, Purpose::VaultState).ok()?;
     serde_json::from_slice(&data).ok()
 }
 
@@ -101,7 +109,7 @@ pub(crate) fn remember(path: &Path, stamp: &Stamp) -> Result<(), AegisError> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    storage::replace(path, &user_protect::protect(&serde_json::to_vec(stamp)?)?)
+    storage::replace(path, &user_protect::protect(&serde_json::to_vec(stamp)?, Purpose::VaultState)?)
 }
 
 fn now() -> u64 {

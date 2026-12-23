@@ -5,7 +5,7 @@ use chacha20poly1305::{
 };
 use zeroize::Zeroizing;
 
-use crate::error::AegisError;
+use crate::{error::AegisError, extra_key::NUMBER_LEN};
 
 pub const SALT_LEN: usize = 16;
 pub const NONCE_LEN: usize = 24;
@@ -26,17 +26,55 @@ impl Default for KdfParams {
 
 pub fn random_bytes<const N: usize>() -> Result<[u8; N], AegisError> {
     let mut buf = [0u8; N];
-    getrandom::getrandom(&mut buf).map_err(|_| AegisError::Random)?;
+    fill_random(&mut buf)?;
     Ok(buf)
 }
 
-pub fn derive_key(master: &[u8], salt: &[u8], params: &KdfParams) -> Result<Zeroizing<[u8; KEY_LEN]>, AegisError> {
-    let p = Params::new(params.m_cost, params.t_cost, params.p_cost, Some(KEY_LEN)).map_err(|_| AegisError::Kdf)?;
-    let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, p);
+pub fn fill_random(buf: &mut [u8]) -> Result<(), AegisError> {
+    getrandom::getrandom(buf).map_err(|_| AegisError::Random)
+}
 
-    let mut key = Zeroizing::new([0u8; KEY_LEN]);
-    argon.hash_password_into(master, salt, &mut key[..]).map_err(|_| AegisError::Kdf)?;
-    Ok(key)
+/// Rechnet auf einem eigenen Stack, den Windows danach freigibt. Hash-Funktionen lassen dort Kopien ihrer
+/// Eingabe zurück, also auch von Passwörtern und Nummern; auf dem Stack der Oberfläche blieben sie liegen.
+pub fn on_own_stack<T: Send>(job: impl FnOnce() -> Result<T, AegisError> + Send) -> Result<T, AegisError> {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().spawn_scoped(scope, job)?;
+        thread.join().unwrap_or(Err(AegisError::Kdf))
+    })
+}
+
+/// Vergleich ohne frühen Abbruch, damit die Laufzeit nichts über den Schlüssel verrät.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Abgeleiteter Schlüssel. Liegt auf dem Heap: Beim Weiterreichen bleiben so keine Kopien auf dem Stack zurück.
+pub type SecretKey = Box<Zeroizing<[u8; KEY_LEN]>>;
+
+pub fn empty_key() -> SecretKey {
+    Box::new(Zeroizing::new([0; KEY_LEN]))
+}
+
+/// Leitet den Schlüssel aus `master` ab. `number` ist die Zusatznummer: Sie geht als geheimer Zusatz
+/// (Parameter K aus RFC 9106) ein. Ohne sie ist das Ergebnis dasselbe wie in Versionen vor der Zusatznummer.
+pub fn derive_key(
+    master: &[u8],
+    number: Option<&[u8; NUMBER_LEN]>,
+    salt: &[u8],
+    params: &KdfParams,
+) -> Result<SecretKey, AegisError> {
+    let p = Params::new(params.m_cost, params.t_cost, params.p_cost, Some(KEY_LEN)).map_err(|_| AegisError::Kdf)?;
+    on_own_stack(|| {
+        let argon = match number {
+            None => Argon2::new(Algorithm::Argon2id, Version::V0x13, p),
+            Some(number) => {
+                Argon2::new_with_secret(number, Algorithm::Argon2id, Version::V0x13, p).map_err(|_| AegisError::Kdf)?
+            }
+        };
+        let mut key = empty_key();
+        argon.hash_password_into(master, salt, &mut key[..]).map_err(|_| AegisError::Kdf)?;
+        Ok(key)
+    })
 }
 
 pub fn seal(key: &[u8; KEY_LEN], nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, AegisError> {
@@ -52,4 +90,24 @@ pub fn open(
 ) -> Result<Vec<u8>, AegisError> {
     let cipher = XChaCha20Poly1305::new(Key::from_slice(key));
     cipher.decrypt(XNonce::from_slice(nonce), Payload { msg: ciphertext, aad }).map_err(|_| AegisError::Crypto)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FAST: KdfParams = KdfParams { m_cost: 8, t_cost: 1, p_cost: 1 };
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Vergleichswerte aus der Referenz-Bibliothek von Argon2 (über argon2-cffi).
+    #[test]
+    fn number_enters_the_key_like_in_the_reference() {
+        let derive = |number| hex(&derive_key(b"master", number, &[7; SALT_LEN], &FAST).unwrap()[..]);
+        assert_eq!(derive(None), "a1c029e2158dbd49c771cc8cea8837baac4320ac5c5dfc27e6044bde95cc1f62");
+        let number = b"0123456789abcdef";
+        assert_eq!(derive(Some(number)), "7e37083f23001b5f2f32fa5e085b751628bab812350b29ad09ba0d5456421854");
+    }
 }

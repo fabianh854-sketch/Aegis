@@ -10,7 +10,7 @@ use std::path::Path;
 use zeroize::Zeroizing;
 
 use crate::{
-    crypto::{self, KdfParams, KEY_LEN, NONCE_LEN, SALT_LEN},
+    crypto::{self, KdfParams, SecretKey, KEY_LEN, NONCE_LEN, SALT_LEN},
     error::AegisError,
     freshness::VaultFiles,
     memory,
@@ -24,11 +24,11 @@ const AAD: &[u8] = b"aegis-pin-wrap-v1";
 /// wandern darf. Kein `Debug`, damit der Schlüssel nicht in Logs landet.
 pub struct PinKey {
     files: VaultFiles,
-    key: Zeroizing<[u8; KEY_LEN]>,
+    key: SecretKey,
 }
 
 impl PinKey {
-    pub(crate) fn new(files: VaultFiles, key: Zeroizing<[u8; KEY_LEN]>) -> Self {
+    pub(crate) fn new(files: VaultFiles, key: SecretKey) -> Self {
         Self { files, key }
     }
 
@@ -36,7 +36,7 @@ impl PinKey {
     pub fn wrap(self, pin: &[u8], params: &KdfParams) -> Result<PinLock, AegisError> {
         let salt = crypto::random_bytes::<SALT_LEN>()?;
         let nonce = crypto::random_bytes::<NONCE_LEN>()?;
-        let pin_key = crypto::derive_key(pin, &salt, params)?;
+        let pin_key = crypto::derive_key(pin, None, &salt, params)?;
         // 32 Byte Schlüssel + 16 Byte Prüfwert: ein Vielfaches der Blockgröße des Speicherschutzes.
         let mut wrapped = crypto::seal(&pin_key, &nonce, AAD, &self.key[..])?;
         memory::protect(&mut wrapped)?;
@@ -66,13 +66,17 @@ impl PinLock {
     /// Eine falsche PIN ergibt [`AegisError::WrongPin`]; andere Fehler (z. B. Datei inzwischen
     /// mit anderem Master-Passwort gespeichert) kommen unverändert zurück.
     pub fn unlock(&self, pin: &[u8]) -> Result<Session, AegisError> {
-        let pin_key = crypto::derive_key(pin, &self.salt, &self.params)?;
+        let pin_key = crypto::derive_key(pin, None, &self.salt, &self.params)?;
         let mut wrapped = self.wrapped.clone();
         memory::unprotect(&mut wrapped)?;
         let plain =
             Zeroizing::new(crypto::open(&pin_key, &self.nonce, AAD, &wrapped).map_err(|_| AegisError::WrongPin)?);
-        let key: [u8; KEY_LEN] = plain[..].try_into().map_err(|_| AegisError::Format)?;
-        match Session::open_with_key(&self.files, Zeroizing::new(key))? {
+        if plain.len() != KEY_LEN {
+            return Err(AegisError::Format);
+        }
+        let mut key = crypto::empty_key();
+        key.copy_from_slice(&plain);
+        match Session::open_with_key(&self.files, key)? {
             Opened::Ready(session) => Ok(session),
             Opened::Unknown(_) => Err(AegisError::NotRemembered),
         }
@@ -148,7 +152,7 @@ mod tests {
         let files = temp_files("pin_rest");
         let s = Session::create(&files, b"master", &fast()).unwrap();
         let lock = s.pin_key().wrap(b"482915", &fast()).unwrap();
-        let pin_key = crypto::derive_key(b"482915", &lock.salt, &fast()).unwrap();
+        let pin_key = crypto::derive_key(b"482915", None, &lock.salt, &fast()).unwrap();
         assert!(crypto::open(&pin_key, &lock.nonce, AAD, &lock.wrapped).is_err());
         assert!(lock.clone().unlock(b"482915").is_ok());
     }

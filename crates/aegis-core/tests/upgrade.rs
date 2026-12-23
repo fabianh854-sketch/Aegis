@@ -3,7 +3,7 @@
 
 use std::{fs, path::PathBuf};
 
-use aegis_core::{AegisError, Backup, Opened, Session, VaultFiles, VaultInfo};
+use aegis_core::{AegisError, Backup, ExtraKey, Opened, Session, VaultFiles, VaultInfo};
 
 const V036: &[u8] = include_bytes!("fixtures/vault-v0.3.6.bin");
 const MASTER: &[u8] = b"Test-Master-2026!";
@@ -12,7 +12,11 @@ fn files(name: &str) -> VaultFiles {
     let dir: PathBuf = std::env::temp_dir().join(format!("aegis_upgrade_{name}_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    VaultFiles { vault: dir.join("vault.aegis"), state: dir.join("stand").join("vault-state.dat") }
+    VaultFiles {
+        vault: dir.join("vault.aegis"),
+        state: dir.join("stand").join("vault-state.dat"),
+        key: dir.join("stand").join("vault-key.dat"),
+    }
 }
 
 #[test]
@@ -40,4 +44,22 @@ fn vault_of_v0_3_6_opens_after_the_update_with_the_master_password_alone() {
     assert!(matches!(Backup::open(&files, &files.vault, MASTER, b""), Err(AegisError::PinMissing)));
     let session = Backup::open(&files, &files.vault, MASTER, b"482915").unwrap().restore().unwrap();
     assert_eq!(session.vault().entries.len(), 2);
+}
+
+/// Tresor mit Zusatznummer, wie v0.5.0 ihn schreibt (nur Testdaten, Passwort und PIN wie oben).
+const WITH_EXTRA_KEY: &[u8] = include_bytes!("fixtures/vault-extra-key.bin");
+const CODE: &str = "BF8CMVZ6EZE3CY1SCMFW0M97BYGS643Q";
+
+/// Notfallcode auf Papier und Dateiformat 2 müssen in jeder späteren Version zusammen gelten.
+#[test]
+fn vault_with_extra_key_opens_with_its_written_down_code() {
+    let files = files("extra_key");
+    let source = files.vault.with_file_name("backup.aegis");
+    fs::write(&source, WITH_EXTRA_KEY).unwrap();
+    let open = |code: Option<&ExtraKey>| Backup::open_with_code(&files, &source, MASTER, b"482915", code);
+    assert!(matches!(open(None), Err(AegisError::ExtraKeyMissing { start }) if start == CODE[..4]));
+    let session = open(Some(&ExtraKey::from_code(CODE).unwrap())).unwrap().restore().unwrap();
+    assert_eq!(session.vault().entries[0].password, "kein-echtes-passwort");
+    drop(session);
+    assert!(matches!(Session::open(&files, MASTER), Ok(Opened::Ready(_))), "danach reicht das Master-Passwort");
 }

@@ -5,7 +5,10 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
-argon2 = "0.5"
+# zeroize: überschreibt den Startwert und die Zwischenblöcke der Ableitung auf dem Stack.
+argon2 = { version = "0.5", features = ["zeroize"] }
+# Prüfsumme im Notfallcode; steckt schon in argon2.
+blake2 = { version = "0.10", default-features = false }
 chacha20poly1305 = "0.10"
 getrandom = "0.2"
 zeroize = { version = "1.9", features = ["derive"] }
