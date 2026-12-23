@@ -10,6 +10,8 @@ pub(crate) const ANIMATION_TIME: f32 = 0.12;
 const HOVER: f32 = 0.12;
 /// Umschalten und Auf- oder Zuklappen.
 const SWITCH: f32 = 0.2;
+/// Ein Symbol verwandelt sich in ein anderes.
+const MORPH: f32 = 0.3;
 /// Erscheinen eines neuen Inhalts.
 pub const APPEAR: f32 = 0.22;
 /// Wackeln nach einer falschen Eingabe.
@@ -33,6 +35,11 @@ pub fn hover_of(ui: &egui::Ui, response: &Response) -> f32 {
 /// 0 (aus) bis 1 (an) mit weichem Anfang und Ende. Beim ersten Mal gleich am Ziel.
 pub fn switch(ctx: &egui::Context, id: Id, on: bool) -> f32 {
     ctx.animate_bool_with_time_and_easing(id, on, duration(ctx, SWITCH), egui::emath::easing::cubic_in_out)
+}
+
+/// Wie [`switch`], etwas länger, damit die Verwandlung eines Symbols zu erkennen ist.
+pub fn morph(ctx: &egui::Context, id: Id, on: bool) -> f32 {
+    ctx.animate_bool_with_time_and_easing(id, on, duration(ctx, MORPH), egui::emath::easing::cubic_in_out)
 }
 
 /// Wie [`switch`], mit `snap` ohne Übergang gleich am Ziel.

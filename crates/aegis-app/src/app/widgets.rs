@@ -146,6 +146,34 @@ pub(super) fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egu
     }
 }
 
+/// „Kopieren“ (0) wird zu einem grünen Haken (1): Die Blätter schrumpfen und verblassen, während der
+/// Haken in einem Zug gezeichnet wird.
+fn draw_copy(painter: &egui::Painter, c: Pos2, color: egui::Color32, done: f32) {
+    let color = motion::mix(color, theme::ACCENT, done);
+    let sheets = (1.0 - done / 0.6).max(0.0);
+    if sheets > 0.0 {
+        let scale = 0.6 + 0.4 * sheets;
+        let p = |dx: f32, dy: f32| egui::pos2(c.x + dx * scale, c.y + dy * scale);
+        let stroke = Stroke::new(ICON_STROKE, color.gamma_multiply(sheets));
+        // Vorne ein ganzes Blatt, dahinter schaut das andere oben links heraus.
+        painter.rect_stroke(Rect::from_min_max(p(-2.0, -2.0), p(6.0, 6.0)), 1.5 * scale, stroke);
+        let back = [(-4.0, 3.0), (-5.0, 3.0), (-6.0, 2.0), (-6.0, -5.0), (-5.0, -6.0), (2.0, -6.0), (3.0, -5.0)];
+        let back = back.into_iter().chain([(3.0, -4.0)]).map(|(x, y)| p(x, y));
+        painter.add(egui::Shape::line(back.collect(), stroke));
+    }
+    let drawn = ((done - 0.35) / 0.65).max(0.0);
+    if drawn > 0.0 {
+        let [start, corner, end] = [(-5.5, 0.5), (-1.75, 4.25), (6.0, -4.0)].map(|(x, y)| c + egui::vec2(x, y));
+        // Der kurze Strich macht ein Drittel der Länge aus.
+        const SHORT: f32 = 1.0 / 3.0;
+        let mut line = vec![start, start.lerp(corner, (drawn / SHORT).min(1.0))];
+        if drawn > SHORT {
+            line.push(corner.lerp(end, (drawn - SHORT) / (1.0 - SHORT)));
+        }
+        painter.add(egui::Shape::line(line, Stroke::new(1.75_f32, color)));
+    }
+}
+
 /// Stern mit fünf Zacken. `filled` geht von 0 (nur der Umriss) bis 1.
 fn draw_star(painter: &egui::Painter, c: Pos2, color: egui::Color32, filled: f32, scale: f32) {
     let p = |dx: f32, dy: f32| egui::pos2(c.x + dx * scale, c.y + dy * scale);
@@ -199,10 +227,23 @@ pub(super) fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str, size: f32,
     } else {
         (theme::secondary_button(""), theme::TEXT)
     };
-    let response = ui.add_sized(egui::Vec2::splat(size), button.min_size(egui::Vec2::ZERO));
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let response = square_button(ui, button, label, size);
     draw_icon(ui.painter(), icon, response.rect.center(), color);
     response.on_hover_text(label).clicked()
+}
+
+/// „Kopieren“ neben einem Feld, so hoch wie das Feld. `done` geht von 0 (Symbol) bis 1 (grüner Haken).
+pub(super) fn copy_button(ui: &mut egui::Ui, label: &str, done: f32) -> bool {
+    let response = square_button(ui, theme::secondary_button(""), label, theme::FIELD_HEIGHT);
+    draw_copy(ui.painter(), response.rect.center(), theme::TEXT, done);
+    response.on_hover_text(label).clicked()
+}
+
+fn square_button(ui: &mut egui::Ui, button: theme::Button, label: &str, size: f32) -> egui::Response {
+    let response = ui.add_sized(egui::Vec2::splat(size), button.min_size(egui::Vec2::ZERO));
+    let enabled = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    response
 }
 
 /// Stern zum An- und Abwählen als Favorit, so groß wie der Knopf „Details“ daneben. Ohne Rahmen,
