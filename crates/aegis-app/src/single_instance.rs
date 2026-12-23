@@ -58,8 +58,10 @@ mod window {
     #[cfg(windows)]
     pub fn show(pid: u32) -> bool {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetLastActivePopup, IsIconic, SetForegroundWindow, ShowWindowAsync, SW_RESTORE,
+            GetLastActivePopup, IsIconic, IsWindow, SetForegroundWindow, ShowWindowAsync, SW_RESTORE,
         };
+        /// Länger braucht Aegis nicht, um nach einem Klick auf „Schließen“ sein Fenster abzubauen.
+        const CLOSING: std::time::Duration = std::time::Duration::from_millis(300);
         let Some(window) = find(pid) else { return false };
         // SAFETY: Reine Win32-Aufrufe; ein inzwischen geschlossenes Fenster ergibt nur einen Fehlercode.
         unsafe {
@@ -68,17 +70,23 @@ mod window {
             }
             // Ist gerade „Datei wählen…“ offen, gehört dieser Dialog nach vorn.
             SetForegroundWindow(GetLastActivePopup(window));
+            // Schließt sich Aegis gerade, muss dieser Start übernehmen; sonst ginge der Klick ins Leere.
+            std::thread::sleep(CLOSING);
+            IsWindow(window) != 0
         }
-        true
     }
 
     /// Sichtbares Hauptfenster des Prozesses. Es zählt der Prozess, nicht der Titel: Den kann jedes
-    /// Programm nachahmen.
+    /// Programm nachahmen. Fenster mit WS_EX_TOOLWINDOW zählen nicht: So eines legt winit für sich selbst
+    /// an, sichtbar, aber ohne Größe.
     #[cfg(windows)]
     fn find(pid: u32) -> Option<windows_sys::Win32::Foundation::HWND> {
         use windows_sys::Win32::{
             Foundation::{BOOL, HWND, LPARAM},
-            UI::WindowsAndMessaging::{EnumWindows, GetWindow, GetWindowThreadProcessId, IsWindowVisible, GW_OWNER},
+            UI::WindowsAndMessaging::{
+                EnumWindows, GetWindow, GetWindowLongW, GetWindowThreadProcessId, IsWindowVisible, GWL_EXSTYLE,
+                GW_OWNER, WS_EX_TOOLWINDOW,
+            },
         };
         struct Search {
             pid: u32,
@@ -91,7 +99,10 @@ mod window {
             // SAFETY: Win32-Aufrufe mit dem Fenster, das Windows gerade übergeben hat.
             let is_main = unsafe {
                 GetWindowThreadProcessId(window, &mut pid);
-                pid == search.pid && IsWindowVisible(window) != 0 && GetWindow(window, GW_OWNER).is_null()
+                pid == search.pid
+                    && IsWindowVisible(window) != 0
+                    && GetWindow(window, GW_OWNER).is_null()
+                    && GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0
             };
             if is_main {
                 search.found = Some(window);
@@ -107,6 +118,41 @@ mod window {
     #[cfg(not(windows))]
     pub fn show(_pid: u32) -> bool {
         false
+    }
+
+    #[cfg(all(test, windows))]
+    mod tests {
+        use super::find;
+        use windows_sys::{
+            w,
+            Win32::{
+                Foundation::HWND,
+                UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE},
+            },
+        };
+
+        fn window(ex_style: u32, style: u32) -> HWND {
+            let none = std::ptr::null_mut();
+            // SAFETY: Eingebaute Fensterklasse, keine Zeiger außer den festen Texten.
+            let window = unsafe {
+                CreateWindowExW(ex_style, w!("STATIC"), w!(""), style, 0, 0, 9, 9, none, none, none, std::ptr::null())
+            };
+            assert!(!window.is_null());
+            window
+        }
+
+        #[test]
+        fn helper_and_hidden_windows_are_not_the_main_window() {
+            let me = std::process::id();
+            let helpers = [window(WS_EX_TOOLWINDOW, WS_POPUP | WS_VISIBLE), window(0, WS_POPUP)];
+            assert_eq!(find(me), None);
+            let main = window(0, WS_POPUP | WS_VISIBLE);
+            assert_eq!(find(me), Some(main));
+            for window in helpers.into_iter().chain([main]) {
+                // SAFETY: Eigenes Fenster dieses Threads.
+                unsafe { DestroyWindow(window) };
+            }
+        }
     }
 }
 
