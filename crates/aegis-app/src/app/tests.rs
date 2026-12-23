@@ -373,6 +373,40 @@ fn change_pin_in_settings() {
     assert!(app.session.is_some(), "neue PIN entsperrt");
 }
 
+/// Die App kennt die Länge der PIN nicht. Würde sie nach sechs Ziffern von selbst entsperren, zählte jede
+/// längere PIN als falsch.
+#[test]
+fn long_pin_is_typed_completely_and_confirmed_with_enter() {
+    let (mut app, ctx) = ready_to_draw("long-pin");
+    set_pin(&mut app, &ctx, Some("482915"), "739164208517");
+    assert_eq!(app.status, "PIN geändert");
+    app.lock(&ctx);
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    type_text(&mut app, &ctx, "7391642085179");
+    assert!(app.pending.is_none(), "beim Tippen startet nichts");
+    assert_eq!(app.pin.as_str(), "739164208517", "nach zwölf Ziffern ist Schluss");
+    press(&mut app, &ctx, egui::Key::Enter);
+    settle(&mut app, &ctx);
+    assert!(app.session.is_some(), "{}", app.status);
+}
+
+#[test]
+fn too_short_pin_costs_no_attempt_and_keeps_the_field_ready() {
+    let (mut app, ctx) = ready_to_draw("short-pin");
+    app.lock(&ctx);
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    type_text(&mut app, &ctx, "48291");
+    press(&mut app, &ctx, egui::Key::Enter);
+    assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern");
+    assert!(app.pending.is_none());
+    assert_eq!(app.pin_guard.failures(), 0);
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    type_text(&mut app, &ctx, "5");
+    press(&mut app, &ctx, egui::Key::Enter);
+    settle(&mut app, &ctx);
+    assert!(app.session.is_some(), "{}", app.status);
+}
+
 #[test]
 fn restart_always_asks_for_master_and_keeps_pin() {
     let (app, ctx) = ready("restart");
@@ -2134,7 +2168,7 @@ fn lock_screens_are_centered_except_for_field_labels_and_cards() {
     assert_eq!(off_center(&mut first, &ctx), ["Master-Passwort (mind. 12 Zeichen)", "Passwort bestätigen"]);
     master(&mut first, &ctx, MASTER);
     assert!(first.needs_pin());
-    assert_eq!(off_center(&mut first, &ctx), ["PIN (6 Ziffern)", "PIN bestätigen"]);
+    assert_eq!(off_center(&mut first, &ctx), ["PIN (6 bis 12 Ziffern)", "PIN bestätigen"]);
 
     let (mut app, ctx, copy) = with_copy("center");
     app.set_status("Falsche PIN – noch 4 Versuche, dann 60 Sekunden Wartezeit", true);

@@ -20,11 +20,7 @@ use super::{
     },
     AegisApp,
 };
-use crate::{
-    attempts::countdown,
-    pin_rules::{self, PIN_LEN},
-    task::Task,
-};
+use crate::{attempts::countdown, pin_rules, task::Task};
 
 impl AegisApp {
     pub(super) fn pin_unlock_view(&mut self, ui: &mut egui::Ui, now: Instant) {
@@ -32,7 +28,7 @@ impl AegisApp {
         let waiting = self.pin_guard.waiting(now);
         let enabled = !busy && waiting.is_none();
         let mut ui = lock_column(ui, LOCK_TOP, "Tresor entsperren");
-        lock_text(&mut ui, "Gib deine 6-stellige PIN ein.", 14.0, theme::MUTED);
+        lock_text(&mut ui, "Gib deine PIN ein und drücke Enter.", 14.0, theme::MUTED);
         ui.add_space(LOCK_FORM_GAP);
 
         field_label(&mut ui, "PIN");
@@ -46,8 +42,8 @@ impl AegisApp {
         if field.changed() {
             keep_digits(&mut self.pin);
         }
-        // Mit der sechsten Ziffer geht es ohne Klick los.
-        let complete = field.changed() && self.pin.len() == PIN_LEN;
+        // Erst mit Enter oder Klick: Die Länge der PIN kennt die App nicht, und von selbst zu entsperren
+        // würde sie jedem verraten, der am gesperrten Aegis ein paar Ziffern tippt.
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.add_space(LOCK_BUTTON_GAP);
 
@@ -56,7 +52,7 @@ impl AegisApp {
             wait_notice(&mut ui, left);
         } else {
             let response = unlock_button(&mut ui, label, busy);
-            if (response.clicked() || enter || complete) && enabled {
+            if (response.clicked() || enter) && enabled {
                 let ctx = ui.ctx().clone();
                 self.unlock_with_pin(ctx, now);
             }
@@ -90,8 +86,9 @@ impl AegisApp {
         }
         self.expire_pin(&ctx, now);
         let Some(lock) = self.pin_lock.clone() else { return };
-        if self.pin.len() != PIN_LEN {
-            self.set_status("Bitte die 6-stellige PIN eingeben", true);
+        if !pin_rules::is_well_formed(&self.pin) {
+            self.set_status("Eine PIN hat 6 bis 12 Ziffern", true);
+            self.focus_pin = true;
             return;
         }
         let pin = self.pin.clone();
@@ -163,7 +160,7 @@ impl AegisApp {
         lock_text(&mut ui, &intro, 14.0, theme::MUTED);
         ui.add_space(LOCK_FORM_GAP);
 
-        field_label(&mut ui, "PIN (6 Ziffern)");
+        field_label(&mut ui, "PIN (6 bis 12 Ziffern)");
         let first = ui.add(pin_input(&mut self.new_pin, NEW_PIN_ID));
         if first.changed() {
             keep_digits(&mut self.new_pin);
@@ -261,8 +258,8 @@ pub(super) enum PinProof {
 
 /// Prüft eine neue PIN und ihre Wiederholung.
 fn validate_new_pin(new: &str, confirm: &str) -> Result<(), String> {
-    if new.len() != PIN_LEN || !new.chars().all(|c| c.is_ascii_digit()) {
-        return Err("Die PIN muss aus genau 6 Ziffern bestehen".into());
+    if !pin_rules::is_well_formed(new) {
+        return Err("Die PIN muss aus 6 bis 12 Ziffern bestehen".into());
     }
     if let Some(reason) = pin_rules::weakness(new) {
         return Err(format!("Diese PIN ist zu leicht zu erraten ({reason})"));
@@ -281,11 +278,13 @@ mod tests {
     fn pin_policy() {
         assert!(validate_new_pin("", "").is_err());
         assert!(validate_new_pin("48291", "48291").is_err()); // 5 Ziffern
-        assert!(validate_new_pin("4829153", "4829153").is_err()); // 7 Ziffern
+        assert!(validate_new_pin("4829157391640", "4829157391640").is_err()); // 13 Ziffern
         assert!(validate_new_pin("48a915", "48a915").is_err());
         assert!(validate_new_pin("４８２９１５", "４８２９１５").is_err()); // Vollbreiten-Ziffern
         assert!(validate_new_pin("482915", "482916").is_err());
-        assert!(validate_new_pin("482915", "482915").is_ok());
+        for pin in ["482915", "4829153", "482915739164"] {
+            assert!(validate_new_pin(pin, pin).is_ok(), "{pin}");
+        }
     }
 
     #[test]
