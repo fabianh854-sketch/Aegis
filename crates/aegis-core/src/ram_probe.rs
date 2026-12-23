@@ -10,10 +10,27 @@ static ALLOC: crate::ZeroizingAlloc = crate::ZeroizingAlloc(std::alloc::System);
 fn wait_for_scan() {
     let variant = std::env::var("VARIANTE").unwrap();
     let path = temp_dir("ram").join("vault-key.dat");
+    let hide = |bytes: &[u8]| bytes.iter().map(|b| format!("{:02x}", b ^ 0x5A)).collect::<String>();
+    // „roh“ holt 3 und 16 Byte direkt vom Generator, wie bis Lauf 5; „vorrat“ das Stück, aus dem jetzt alles entsteht.
+    let raw = |lens: &'static [usize]| {
+        std::thread::spawn(move || {
+            let mut last = String::new();
+            for &len in lens {
+                let mut buf = zeroize::Zeroizing::new(vec![0u8; len]);
+                getrandom::getrandom(&mut buf).unwrap();
+                last = hide(&buf);
+            }
+            last
+        })
+        .join()
+        .unwrap()
+    };
     let key = ExtraKey::random().unwrap();
-    let shown: String = key.number().iter().map(|b| format!("{:02x}", b ^ 0x5A)).collect();
+    let mut shown = hide(key.number());
     let kept = match variant.as_str() {
         "nichts" => None,
+        "roh" => { shown = raw(&[3, 16]); None }
+        "vorrat" => { shown = raw(&[1024]); None }
         "code" => { let code = key.code().unwrap(); assert!(ExtraKey::from_code(&code).unwrap().same(&key)); None }
         "ableiten" => { crypto::derive_key(b"Probe", Some(key.number()), &[7; 16], &crypto::KdfParams { m_cost: 1024, t_cost: 1, p_cost: 1 }).unwrap(); None }
         "alt-speichern" => { user_protect::protect(key.number(), Purpose::ExtraKey).unwrap(); None }

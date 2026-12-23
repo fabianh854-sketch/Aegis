@@ -11,17 +11,17 @@ def scan(pid,num):
             b=ctypes.create_string_buffer(m.Size); got=ctypes.c_size_t()
             if k.ReadProcessMemory(h,ctypes.c_void_p(a),b,ctypes.c_size_t(m.Size),ctypes.byref(got)):
                 d=b.raw; last=-99
-                for i in range(0,11):
-                    p=d.find(num[i:i+6])
+                for i in (range(0,11) if len(num)==16 else range(0,len(num)-7,8)):
+                    w=num[i:i+(6 if len(num)==16 else 8)]; p=d.find(w)
                     while p>=0:
                         if abs(p-i-last)>0: hits.append((hex(a+p-i),hex(m.AllocBase or 0),hex(m.Type),hex(m.Protect),i,d[max(0,p-i-32):p-i+32].hex(" ",8))); last=p-i
-                        p=d.find(num[i:i+6],p+1)
+                        p=d.find(w,p+1)
         a=(m.Base or 0)+m.Size
         if a>=0x7fffffff0000: break
     k.CloseHandle(h); return hits
 bad={}
-for v,n in (("gegenprobe",2),("nichts",5),("code",15),("ableiten",15),("alt-speichern",40),("alt-lesen",40),("neu",60)):
-    bad[v]=0
+for v,n in (("gegenprobe",2),("roh",100),("vorrat",60),("nichts",100),("code",15),("ableiten",15),("alt-speichern",60),("alt-lesen",30),("neu",60)):
+    bad[v]=0; most=0
     for r in range(n):
         p=subprocess.Popen([sys.argv[1],"ram_probe::wait_for_scan","--exact","--ignored","--nocapture"],env={**os.environ,"VARIANTE":v},stdin=subprocess.PIPE,stdout=subprocess.PIPE)
         num=None
@@ -30,6 +30,7 @@ for v,n in (("gegenprobe",2),("nichts",5),("code",15),("ableiten",15),("alt-spei
         h=scan(p.pid,num); p.kill(); p.wait()
         if h:
             bad[v]+=1
+            if v=="vorrat": most=max(most,8*len({x[4] for x in h}))
             if bad[v]<=3: print(v,r,num.hex(" ",8)); [print("   ",x) for x in h[:4]]
-    print(f"ERGEBNIS {v}: {bad[v]} von {n} Läufen mit Resten")
-sys.exit(0 if bad["gegenprobe"]==2 and not bad["neu"] and not bad["code"] and not bad["ableiten"] else 1)
+    print(f"ERGEBNIS {v}: {bad[v]} von {n} Läufen mit Resten"+(f", höchstens {most} von 1024 Byte" if v=="vorrat" else "")); worst=most if v=="vorrat" else (worst if v!="gegenprobe" else 0)
+sys.exit(0 if bad["gegenprobe"]==2 and worst<=512 and not any(bad[v] for v in ("nichts","code","ableiten","alt-speichern","alt-lesen","neu")) else 1)

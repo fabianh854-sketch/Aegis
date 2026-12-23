@@ -1,5 +1,5 @@
 # Zusatznummer auf echtem Windows. Läuft als Teil von full.py; dessen Helfer kommen über zusatz.__dict__ dazu.
-import ctypes, ctypes.wintypes as W, hashlib, re, shutil, struct, subprocess, sys, time
+import ctypes, ctypes.wintypes as W, os, re, shutil, struct, subprocess, sys, time
 from pathlib import Path
 KEYF=Path(__import__("os").environ["LOCALAPPDATA"])/"Aegis"/"vault-key.dat"
 ALPH="0123456789ABCDEFGHJKMNPQRSTVWXYZ"; CODES=[]
@@ -125,18 +125,20 @@ def z5_altes_aegis():
     start_app(); ok("neue Version öffnet danach wie immer", not oeffnen(MASTER) and has(A,"Testkonto",20))
 PS=r'''Add-Type -AssemblyName System.Security
 try { $b=[IO.File]::ReadAllBytes('C:\t\share\vault-key.dat'); $n=[BitConverter]::ToUInt16($b,25); $d=[Security.Cryptography.ProtectedData]::Unprotect([byte[]]$b[27..(26+$n)],[Text.Encoding]::ASCII.GetBytes('ZWECK'),'CurrentUser'); $r='OK '+[BitConverter]::ToString($d) } catch { $r='FEHLER '+$_.Exception.Message }
-[IO.File]::WriteAllText('AUS',"$env:USERNAME $r")'''
+try { $z=[Text.Encoding]::ASCII.GetBytes('probe'); $e=[Security.Cryptography.ProtectedData]::Unprotect([Security.Cryptography.ProtectedData]::Protect([byte[]](1,2,3),$z,'CurrentUser'),$z,'CurrentUser'); $s='EIGENES-GEHT' } catch { $s='EIGENES-GEHT-NICHT '+$_.Exception.Message }
+[IO.File]::WriteAllText('AUS',"$env:USERNAME $r | $s")'''
 def z6_fremdes_konto():
     sh=Path(r"C:\t\share"); sh.mkdir(exist_ok=True); shutil.copy(KEYF,sh/"vault-key.dat"); subprocess.run(["icacls",str(sh),"/grant","*S-1-1-0:(OI)(CI)F","/T"],capture_output=True)
+    env={k:v for k,v in os.environ.items() if k.upper()!="PSMODULEPATH"}; go=lambda c: print(subprocess.run(c,env=env,capture_output=True,text=True,errors="replace",stdin=subprocess.DEVNULL,timeout=90))
     def run(name,zweck,out,other):
         (sh/f"{name}.ps1").write_text(PS.replace("ZWECK",zweck).replace("AUS",str(sh/out)),"utf-8"); cmd=f"powershell -NoProfile -ExecutionPolicy Bypass -File {sh/(name+'.ps1')}"
-        if other: subprocess.run(["powershell","-NoProfile","-Command",f"$c=New-Object Management.Automation.PSCredential('.\\fremd',(ConvertTo-SecureString 'Fremd-Konto-77!x' -AsPlainText -Force)); Start-Process powershell -Credential $c -WorkingDirectory C:\\ -LoadUserProfile -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File {sh/(name+'.ps1')}'"])
-        else: subprocess.run(cmd)
+        if other: go(["powershell","-NoProfile","-NonInteractive","-Command",f"$c=New-Object Management.Automation.PSCredential('.\\fremd',(ConvertTo-SecureString 'Fremd-77!xy' -AsPlainText -Force)); Start-Process powershell -Credential $c -WorkingDirectory C:\\ -LoadUserProfile -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File {sh/(name+'.ps1')}'"])
+        else: go(cmd)
         f=sh/out; return f.read_text("utf-8") if f.exists() else "keine Ausgabe"
     own=run("a","aegis-extra-key-v1","a.txt",False); f=KEYF.read_bytes(); n=int.from_bytes(f[25:27],"little"); num=number(CODES[-1]); ok("Gegenprobe: eigenes Konto kann den Schlüssel in vault-key.dat lesen", " OK " in own, own[:40])
-    import nacl.bindings as nb; k=bytes.fromhex(own.split(" OK ")[1].strip().replace("-","")); items=nb.crypto_aead_xchacha20poly1305_ietf_decrypt(f[27+n:],f[:1],f[1:25],k); ok("Windows bekommt nur einen Zufallsschlüssel, erst damit kommt die Nummer heraus", len(k)==32 and num not in f+k and num[:8] not in k and items[-16:]==num and len(items)==20)
+    import nacl.bindings as nb; k=bytes.fromhex(own.split(" OK ")[1].split(" | ")[0].strip().replace("-","")); items=nb.crypto_aead_xchacha20poly1305_ietf_decrypt(f[27+n:],f[:1],f[1:25],k); ok("Windows bekommt nur einen Zufallsschlüssel, erst damit kommt die Nummer heraus", len(k)==32 and num not in f+k and num[:8] not in k and items[-16:]==num and len(items)==20)
     w=run("b","aegis-vault-state-v1","b.txt",False); ok("anderer Zweck: nicht lesbar", " FEHLER " in w, w)
-    print(subprocess.run(["net","user","fremd","Fremd-Konto-77!x","/add"],capture_output=True,text=True)); f=run("c","aegis-extra-key-v1","c.txt",True); ok("anderes Windows-Konto kann vault-key.dat nicht lesen", f.startswith("fremd FEHLER"), f)
+    n=subprocess.run(["net","user","fremd","Fremd-77!xy","/add"],capture_output=True,text=True,errors="replace",stdin=subprocess.DEVNULL,timeout=60); ok("zweites Windows-Konto angelegt", n.returncode==0, n); f=run("c","aegis-extra-key-v1","c.txt",True); ok("anderes Windows-Konto kann vault-key.dat nicht lesen", f.startswith("fremd FEHLER") and f.endswith("| EIGENES-GEHT"), f)
 def z7_wechseln():
     old=CODES[-1]; kold=key(MASTER,old); shutil.copy(DATA/"vault.aegis", r"C:\t\alter-code.aegis"); panel("Verwalten"); click(A,"Neuen Notfallcode erzeugen",exact=True,ctype="Button"); time.sleep(1.2); shot("neuer-code"); visible("Weiter")
     code=turn(last="Code wechseln"); ok("Code gewechselt", has(A,"Neuer Notfallcode gilt",15), alltext()[-300:]); ok("neuer Code ist ein anderer", code!=old and code[:4]!=old[:4]); CODES.append(code)
@@ -169,7 +171,7 @@ def n4_tresor_loeschen():
 def n5_alles_loeschen(): start_app(); schliessen(); uninstall(all_=True); ok("„Alles löschen“ entfernt auch die Zusatznummer", not DATA.exists() and not KEYF.exists())
 
 def w1_oft_wiederholen():
-    for i in range(6):
+    for i in range(14):
         old=CODES[-1]; panel("Verwalten"); click(A,"Neuen Notfallcode erzeugen",exact=True,ctype="Button"); time.sleep(1.2); visible("Weiter"); put(A,0,MASTER); click(A,"Weiter",exact=True,ctype="Button"); code=shown(); visible("Ich habe ihn aufgeschrieben"); click(A,"Ich habe ihn",ctype="Button"); time.sleep(1); keyboard.send_keys(code,pause=.03); time.sleep(.5); click(A,"Code wechseln",exact=True,ctype="Button"); ok(f"Wechsel {i+1}", has(A,"Neuer Notfallcode gilt",15)); CODES.append(code)
         locked(); clean(f"Wechsel {i+1}, neuer Code",code,key(MASTER,code)); clean(f"Wechsel {i+1}, alter Code",old,None); unlock()
     for i in range(4):
