@@ -148,11 +148,7 @@ impl AegisApp {
                     (format!("Update auf v{version} verfügbar"), theme::TEXT)
                 };
                 ui.label(theme::medium(title, 17.0).color(color));
-                let text = if security {
-                    "Diese Version schließt eine Sicherheitslücke. Bitte jetzt aktualisieren."
-                } else {
-                    "Aegis wird kurz geschlossen, aktualisiert und danach neu gestartet."
-                };
+                let text = if security { updates::SECURITY_NOTE } else { updates::UPDATE_NOTE };
                 ui.label(theme::muted(text, 14.0));
                 ui.add_space(12.0);
                 if unlock_button(&mut ui, "Jetzt aktualisieren", false).clicked() {
@@ -213,14 +209,16 @@ impl AegisApp {
                 None => {
                     // Ausdrücklich gesucht: ein früheres „Später“ gilt dann nicht mehr.
                     self.update_dismissed = false;
-                    // Das Ergebnis zeigt der Update-Hinweis; „Suche nach Updates…“ stimmt nicht mehr.
+                    // Das Ergebnis zeigt die Karte neben dem Update-Symbol. Gesperrt bleibt sie zu.
+                    self.update_open = self.session.is_some();
+                    // „Suche nach Updates…“ stimmt nicht mehr.
                     if self.status == updates::CHECKING_NOTICE {
                         self.status.clear();
                     }
                 }
             }
         }
-        // Nicht bestätigt oder abgelehnt: Die Titelleiste nennt es nur kurz, die Liste ganz.
+        // Nicht bestätigt oder abgelehnt gehört auch in die Liste der Meldungen.
         let banner = updates::banner_for(Some(&status), false);
         if matches!(banner, Banner::Stale { .. } | Banner::Unconfirmed | Banner::Rejected { .. }) {
             if let Some(text) = updates::banner_text(&banner) {

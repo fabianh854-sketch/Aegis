@@ -8,7 +8,7 @@ use std::{
 
 use aegis_update::{UpdateStatus, UNINSTALL_KEY, UPDATER_EXE};
 
-/// Update-Hinweis rechts in der Titelleiste und auf dem Startbildschirm.
+/// Update-Hinweis am Symbol in der Seitenleiste und auf dem Startbildschirm.
 #[derive(Debug, PartialEq)]
 pub enum Banner {
     Hidden,
@@ -98,7 +98,33 @@ pub fn banner_for(status: Option<&UpdateStatus>, dismissed: bool) -> Banner {
     }
 }
 
-/// Ausführlicher Text des Update-Hinweises; `None`, wenn es keinen gibt.
+pub const UPDATE_NOTE: &str = "Aegis wird kurz geschlossen, aktualisiert und danach neu gestartet.";
+pub const SECURITY_NOTE: &str = "Diese Version schließt eine Sicherheitslücke. Bitte jetzt aktualisieren.";
+
+/// Erklärung unter der Überschrift der Update-Karte; `None`, wenn es keinen Hinweis gibt.
+pub fn banner_note(banner: &Banner) -> Option<String> {
+    match banner {
+        Banner::Hidden => None,
+        Banner::Update { .. } => Some(UPDATE_NOTE.to_string()),
+        Banner::Security { .. } => Some(SECURITY_NOTE.to_string()),
+        Banner::Stale { since } => {
+            let date = format_date(*since);
+            Some(format!("Die letzte Bestätigung ist am {date} abgelaufen. Ob es ein Update gibt, ist offen."))
+        }
+        Banner::Unconfirmed => {
+            Some("Es wurde kein gültiges, signiertes Manifest gefunden. Ob es ein Update gibt, ist offen.".to_string())
+        }
+        Banner::Rejected { version, clock: false } => {
+            Some(format!("v{version} ließ sich nicht verifizieren und wurde nicht installiert."))
+        }
+        Banner::Rejected { version, clock: true } => {
+            Some(format!("v{version} ließ sich nicht verifizieren. Bitte die Systemuhr prüfen."))
+        }
+        Banner::InstallFailed { message } => Some(message.clone()),
+    }
+}
+
+/// Ausführlicher Text des Update-Hinweises für die Meldungen; `None`, wenn es keinen gibt.
 pub fn banner_text(banner: &Banner) -> Option<String> {
     match banner {
         Banner::Hidden => None,

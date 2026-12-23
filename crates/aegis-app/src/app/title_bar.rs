@@ -1,28 +1,13 @@
 //! Eigene Titelleiste: Logo, Seitenleisten-Knopf, Meldungen und Fensterknöpfe.
 
 use aegis_ui::{motion, theme, window_buttons};
-use aegis_update::UpdateStatus;
 use eframe::egui::{
     self, Align, Align2, FontId, Layout, Pos2, Rect, RichText, Rounding, Sense, Stroke, UiBuilder, ViewportCommand,
 };
 
-use super::{update_check::BannerAction, widgets::ICON_STROKE};
-use crate::updates::{self, Banner};
+use super::widgets::ICON_STROKE;
 
 pub(super) const TITLE_BAR_HEIGHT: f32 = 40.0;
-
-/// Was rechts in der Titelleiste über Updates steht.
-#[derive(Debug, Hash, PartialEq)]
-pub(super) enum UpdateBadge {
-    None,
-    Checking,
-    UpToDate,
-    Update { version: String, dismissed: bool },
-    Security { version: String },
-    Stale,
-    Rejected,
-    InstallFailed,
-}
 
 /// Die letzte Meldung in ihrer kurzen Fassung.
 pub(super) struct StatusLine<'a> {
@@ -97,122 +82,18 @@ pub(super) fn app_version() -> String {
     format!("v{}", env!("CARGO_PKG_VERSION"))
 }
 
-/// Leitet das Abzeichen aus Update-Hinweis, laufender Prüfung und letztem Ergebnis ab.
-/// Eine laufende Prüfung verdeckt nur „Aktuell“ und „nichts“, nie ein gefundenes Update.
-pub(super) fn update_badge(
-    banner: &Banner,
-    checking: bool,
-    status: Option<&UpdateStatus>,
-    dismissed: bool,
-) -> UpdateBadge {
-    match banner {
-        Banner::InstallFailed { .. } => UpdateBadge::InstallFailed,
-        Banner::Security { version } => UpdateBadge::Security { version: version.clone() },
-        Banner::Update { version } => UpdateBadge::Update { version: version.clone(), dismissed },
-        Banner::Rejected { .. } => UpdateBadge::Rejected,
-        Banner::Stale { .. } | Banner::Unconfirmed => UpdateBadge::Stale,
-        Banner::Hidden if checking => UpdateBadge::Checking,
-        Banner::Hidden => match status {
-            Some(UpdateStatus::None { .. }) => UpdateBadge::UpToDate,
-            _ => UpdateBadge::None,
-        },
+/// Die aktuelle Meldung (z. B. „Gespeichert“) rechts in `area`, dem freien Teil der Titelleiste.
+pub(super) fn title_status(ui: &mut egui::Ui, area: Rect, status: StatusLine) {
+    if status.text.is_empty() {
+        return;
     }
-}
-
-/// Sagt die Meldung dasselbe wie das Abzeichen daneben? Dann reicht das Abzeichen. Verdeckt ein
-/// anderer Hinweis (z. B. „Update fehlgeschlagen“) die Prüfung, bleibt die Meldung nötig.
-pub(super) fn repeats_badge(status: &str, badge: &UpdateBadge) -> bool {
-    match badge {
-        UpdateBadge::Checking => status == updates::CHECKING_NOTICE,
-        UpdateBadge::UpToDate => status == updates::NO_UPDATE_NOTICE,
-        _ => false,
-    }
-}
-
-/// Rechter Teil der Titelleiste (zwischen Logo/Version und den Fensterknöpfen): ganz rechts der
-/// Update-Hinweis, links daneben die aktuelle Meldung (z. B. „Gespeichert“).
-/// `detail` ist der ausführliche Text für den Tooltip.
-pub(super) fn title_notices(
-    ui: &mut egui::Ui,
-    area: Rect,
-    badge: &UpdateBadge,
-    detail: Option<&str>,
-    status: StatusLine,
-) -> Option<BannerAction> {
-    let mut action = None;
     let mut ui = ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::right_to_left(Align::Center)));
-    ui.spacing_mut().item_spacing.x = 8.0;
-    let small = |text: &str, color| RichText::new(text).size(12.0).color(color);
-    let with_detail = |r: egui::Response| match detail {
-        Some(d) => r.on_hover_text(d),
-        None => r,
-    };
-    // Kleine Pille in der Titelleiste, 24 px hoch.
-    let pill =
-        |text: &str, fill| theme::Button::filled(text, 12.0, fill).rounding(12.0).min_size(egui::vec2(0.0, 24.0));
-
-    // Ein neuer Hinweis blendet sich ein, statt aufzublitzen.
-    let opacity = motion::appear(ui.ctx(), egui::Id::new("update_badge"), badge);
-    ui.set_opacity(opacity);
-    match badge {
-        UpdateBadge::None => {}
-        UpdateBadge::Checking => {
-            ui.label(small(updates::CHECKING_NOTICE, theme::MUTED));
-            ui.add(egui::Spinner::new().size(12.0).color(theme::MUTED));
-        }
-        UpdateBadge::UpToDate => {
-            ui.label(small("Aktuell", theme::MUTED)).on_hover_text("Keine neuere Version verfügbar");
-            let (dot, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), Sense::hover());
-            ui.painter().circle_filled(dot.center(), 3.0, theme::ACCENT);
-        }
-        UpdateBadge::Update { version, dismissed: false } => {
-            let clicked = with_detail(ui.add(pill(&format!("Update auf v{version}"), theme::ACCENT))).clicked();
-            if clicked {
-                action = Some(BannerAction::Install);
-            }
-            if ui.add(theme::link_button("Später", theme::MUTED, 12.0)).clicked() {
-                action = Some(BannerAction::Later);
-            }
-        }
-        UpdateBadge::Update { version, dismissed: true } => {
-            let link = theme::link_button(format!("v{version} verfügbar"), theme::ACCENT, 12.0);
-            if with_detail(ui.add(link)).on_hover_text("Klicken zum Aktualisieren").clicked() {
-                action = Some(BannerAction::Install);
-            }
-        }
-        UpdateBadge::Security { version } => {
-            let button = pill(&format!("Sicherheitsupdate v{version}"), theme::DANGER);
-            if with_detail(ui.add(button)).clicked() {
-                action = Some(BannerAction::Install);
-            }
-        }
-        UpdateBadge::Stale => {
-            with_detail(ui.label(small("Update-Status nicht bestätigt", theme::MUTED)));
-        }
-        UpdateBadge::Rejected => {
-            with_detail(ui.label(small("Update nicht verifiziert", theme::DANGER)));
-        }
-        UpdateBadge::InstallFailed => {
-            if ui.add(theme::link_button("×", theme::MUTED, 14.0)).on_hover_text("Schließen").clicked() {
-                action = Some(BannerAction::DismissInstallFailure);
-            }
-            with_detail(ui.label(small("Update fehlgeschlagen", theme::DANGER)));
-        }
-    }
-
-    ui.set_opacity(1.0);
-    if !status.text.is_empty() {
-        // Zieht sich in das Symbol zusammen und verblasst erst auf dem letzten Stück.
-        let opacity = status.opacity * ((1.0 - status.leaving) / 0.5).min(1.0);
-        motion::toward(&mut ui, opacity, 1.0 - status.leaving, status.goal, |ui| {
-            if *badge != UpdateBadge::None {
-                ui.label(small("·", theme::BORDER));
-            }
-            let color = if status.error { theme::DANGER } else { theme::MUTED };
-            ui.add(egui::Label::new(small(status.text, color)).truncate());
-        });
-    }
-    action
+    // Zieht sich in das Symbol zusammen und verblasst erst auf dem letzten Stück.
+    let opacity = status.opacity * ((1.0 - status.leaving) / 0.5).min(1.0);
+    motion::toward(&mut ui, opacity, 1.0 - status.leaving, status.goal, |ui| {
+        let color = if status.error { theme::DANGER } else { theme::MUTED };
+        ui.add(egui::Label::new(RichText::new(status.text).size(12.0).color(color)).truncate());
+    });
 }
 
 /// Mini-Schild aus `assets/icon/aegis-mark-32.png` (erzeugt aus `aegis-mark.svg`).
@@ -243,29 +124,6 @@ mod tests {
     #[test]
     fn title_mark_is_32_square() {
         assert_eq!(title_mark_image().size, [32, 32]);
-    }
-
-    #[test]
-    fn update_badge_states() {
-        let none = UpdateStatus::None { checked_at: 1 };
-        let update = Banner::Update { version: "0.9.0".into() };
-        assert_eq!(update_badge(&Banner::Hidden, false, None, false), UpdateBadge::None);
-        assert_eq!(update_badge(&Banner::Hidden, true, None, false), UpdateBadge::Checking);
-        assert_eq!(update_badge(&Banner::Hidden, false, Some(&none), false), UpdateBadge::UpToDate);
-        assert_eq!(update_badge(&Banner::Hidden, true, Some(&none), false), UpdateBadge::Checking);
-        // Ein gefundenes Update bleibt sichtbar, auch während erneut geprüft wird.
-        assert_eq!(
-            update_badge(&update, true, None, false),
-            UpdateBadge::Update { version: "0.9.0".into(), dismissed: false }
-        );
-        assert_eq!(
-            update_badge(&update, false, None, true),
-            UpdateBadge::Update { version: "0.9.0".into(), dismissed: true }
-        );
-        let unconfirmed = UpdateStatus::Unconfirmed { checked_at: 1 };
-        assert_eq!(update_badge(&Banner::Unconfirmed, false, Some(&unconfirmed), false), UpdateBadge::Stale);
-        let failed = Banner::InstallFailed { message: "x".into() };
-        assert_eq!(update_badge(&failed, true, None, false), UpdateBadge::InstallFailed);
     }
 
     #[test]
