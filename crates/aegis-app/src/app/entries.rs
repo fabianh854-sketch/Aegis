@@ -18,9 +18,9 @@ use super::{
 /// Platz für Stern und „Details“ rechts in einer Zeile, samt Abständen.
 const ROW_BUTTONS_WIDTH: f32 = 2.0 * (14.0 + 32.0);
 /// Höhe eines Feldes der Liste.
-const ROW_HEIGHT: f32 = 64.0;
+const ROW_HEIGHT: f32 = 62.0;
 /// Abstand zwischen zwei Feldern.
-const ROW_GAP: f32 = 4.0;
+const ROW_GAP: f32 = 6.0;
 /// So viel später als das vorige erscheint jedes Feld auf einer neuen Seite, in Sekunden.
 const ROW_DELAY: f32 = 0.035;
 /// Ab diesem Feld kommen alle gleichzeitig, damit eine lange Liste nicht warten lässt.
@@ -117,7 +117,12 @@ impl AegisApp {
         } else {
             theme::scroll_area(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
+                // Abstand nur zwischen den Feldern: Unter dem letzten würde er den Scrollbalken zu früh
+                // zeigen. Er klappt mit den Feldern zu, damit beim Suchen nichts springt.
+                let mut above = 0.0_f32;
                 for (n, row) in rows.iter().enumerate() {
+                    ui.add_space(ROW_GAP * above * row.shown);
+                    above = above.max(row.shown);
                     let delay = motion::duration(ui.ctx(), ROW_DELAY * n.min(LAST_DELAYED_ROW) as f32);
                     let since = self.page_since + f64::from(delay);
                     let arrived = motion::progress(ui.ctx(), since, motion::APPEAR);
@@ -448,14 +453,13 @@ fn entry_row(ui: &mut egui::Ui, row: &Row, arrived: f32) -> Option<RowClick> {
     let top = ui.cursor().min;
     let full = Rect::from_min_size(top, egui::vec2(ui.available_width(), ROW_HEIGHT));
     let rect = full.with_max_y(top.y + ROW_HEIGHT * row.shown);
-    let content = full.shrink2(egui::vec2(16.0, 12.0));
+    let content = full.shrink2(egui::vec2(16.0, 11.0));
     let mut ui_row = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::left_to_right(Align::Center)));
     if row.shown < 1.0 {
         ui_row.shrink_clip_rect(rect);
         ui_row.multiply_opacity(row.shown);
     }
-    // Der Abstand klappt mit zu, sonst bliebe beim Suchen eine Lücke stehen.
-    ui.advance_cursor_after_rect(rect.with_max_y(rect.bottom() + ROW_GAP * row.shown));
+    ui.advance_cursor_after_rect(rect);
 
     let offset = egui::vec2(0.0, 14.0 * (1.0 - arrived));
     let click = motion::shifted(&mut ui_row, arrived, offset, |ui| {

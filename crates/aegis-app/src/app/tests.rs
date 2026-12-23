@@ -1485,6 +1485,22 @@ fn a_new_page_can_be_used_while_it_moves_in() {
 }
 
 /// Beim Suchen klappt eine unpassende Zeile zu und nimmt dabei keine Klicks mehr an.
+/// Die Griffe aller sichtbaren Scrollbalken.
+fn scroll_bars(app: &mut AegisApp, ctx: &egui::Context) -> usize {
+    let is_bar = |r: Rect| (r.width() - 4.0).abs() < 0.1 && r.height() > 30.0;
+    let shapes = drawn(app, ctx);
+    shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if is_bar(r.rect) && r.fill.a() > 0)).count()
+}
+
+#[test]
+fn six_entries_fit_and_the_seventh_brings_the_scroll_bar() {
+    let (mut app, ctx) = ready_to_draw("scroll-bar");
+    for n in 1..=7 {
+        save_entry(&mut app, &format!("Eintrag {n}"));
+        assert_eq!(scroll_bars(&mut app, &ctx), usize::from(n > 6), "bei {n} Einträgen");
+    }
+}
+
 #[test]
 fn filtered_rows_fold_away_and_come_back() {
     let (mut app, ctx) = ready_to_animate("rows");
