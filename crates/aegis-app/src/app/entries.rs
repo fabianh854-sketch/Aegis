@@ -17,8 +17,14 @@ use super::{
 
 /// Platz für Stern und „Details“ rechts in einer Zeile, samt Abständen.
 const ROW_BUTTONS_WIDTH: f32 = 2.0 * (14.0 + 32.0);
-/// Höhe einer Zeile der Liste.
-const ROW_HEIGHT: f32 = 68.0;
+/// Höhe eines Feldes der Liste.
+const ROW_HEIGHT: f32 = 64.0;
+/// Abstand zwischen zwei Feldern.
+const ROW_GAP: f32 = 4.0;
+/// So viel später als das vorige erscheint jedes Feld auf einer neuen Seite, in Sekunden.
+const ROW_DELAY: f32 = 0.035;
+/// Ab diesem Feld kommen alle gleichzeitig, damit eine lange Liste nicht warten lässt.
+const LAST_DELAYED_ROW: usize = 8;
 /// Breite des aufgeklappten Suchfelds; zugeklappt ist es so groß wie die Lupe.
 const SEARCH_WIDTH: f32 = 220.0;
 
@@ -110,22 +116,17 @@ impl AegisApp {
             ui.label(theme::muted(text, 14.0).color(theme::MUTED.gamma_multiply(opacity)));
         } else {
             theme::scroll_area(ui, |ui| {
-                egui::Frame::none()
-                    .fill(theme::SURFACE)
-                    .stroke(Stroke::new(1.0_f32, theme::BORDER))
-                    .rounding(Rounding::same(12.0))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        let last = rows.len() - 1;
-                        for (n, row) in rows.iter().enumerate() {
-                            match entry_row(ui, row, n == 0, n == last) {
-                                Some(RowClick::Details) => open_index = Some(row.index),
-                                Some(RowClick::Star) => toggle_index = Some(row.index),
-                                None => {}
-                            }
-                        }
-                    });
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (n, row) in rows.iter().enumerate() {
+                    let delay = motion::duration(ui.ctx(), ROW_DELAY * n.min(LAST_DELAYED_ROW) as f32);
+                    let since = self.page_since + f64::from(delay);
+                    let arrived = motion::progress(ui.ctx(), since, motion::APPEAR);
+                    match entry_row(ui, row, arrived) {
+                        Some(RowClick::Details) => open_index = Some(row.index),
+                        Some(RowClick::Star) => toggle_index = Some(row.index),
+                        None => {}
+                    }
+                }
             });
         }
 
@@ -441,49 +442,51 @@ fn field_with_copy(ui: &mut egui::Ui, label: &str, empty: bool, done: f32, field
     .inner
 }
 
-/// Zeichnet eine Zeile der Liste und meldet einen Klick auf Stern oder „Details“.
-fn entry_row(ui: &mut egui::Ui, row: &Row, first: bool, last: bool) -> Option<RowClick> {
+/// Zeichnet einen Eintrag als eigenes Feld und meldet einen Klick auf Stern oder „Details“. `arrived`
+/// geht von 0 bis 1, während das Feld auf einer neuen Seite von unten an seinen Platz gleitet.
+fn entry_row(ui: &mut egui::Ui, row: &Row, arrived: f32) -> Option<RowClick> {
     let top = ui.cursor().min;
     let full = Rect::from_min_size(top, egui::vec2(ui.available_width(), ROW_HEIGHT));
     let rect = full.with_max_y(top.y + ROW_HEIGHT * row.shown);
-    let content = full.shrink2(egui::vec2(16.0, 14.0));
+    let content = full.shrink2(egui::vec2(16.0, 12.0));
     let mut ui_row = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::left_to_right(Align::Center)));
     if row.shown < 1.0 {
         ui_row.shrink_clip_rect(rect);
         ui_row.multiply_opacity(row.shown);
     }
-    ui.advance_cursor_after_rect(rect);
+    // Der Abstand klappt mit zu, sonst bliebe beim Suchen eine Lücke stehen.
+    ui.advance_cursor_after_rect(rect.with_max_y(rect.bottom() + ROW_GAP * row.shown));
 
-    let ui = &mut ui_row;
-    let over =
-        motion::hover(ui.ctx(), Id::new(("row_hover", row.index)), row.matches && ui.rect_contains_pointer(rect));
-    if over > 0.0 {
-        let (top, bottom) = (if first { 11.0 } else { 0.0 }, if last { 11.0 } else { 0.0 });
-        let rounding = Rounding { nw: top, ne: top, sw: bottom, se: bottom };
-        ui.painter().rect_filled(rect, rounding, theme::SURFACE_HI.gamma_multiply(over));
-    }
-    if !last {
-        ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, theme::BORDER));
-    }
+    let offset = egui::vec2(0.0, 14.0 * (1.0 - arrived));
+    let click = motion::shifted(&mut ui_row, arrived, offset, |ui| {
+        let pointed = row.matches && ui.rect_contains_pointer(rect);
+        let over = motion::hover(ui.ctx(), Id::new(("row_hover", row.index)), pointed);
+        let fill = motion::mix(theme::SURFACE, theme::SURFACE_HI, over);
+        let border = motion::mix(theme::BORDER, theme::MUTED, 0.45 * over);
+        // Der Rahmen liegt ganz innen und auf ganzen Pixeln, damit er scharf ist und der Abstand stimmt.
+        let field = ui.painter().round_rect_to_pixels(rect).shrink(0.5);
+        ui.painter().rect(field, 10.0, fill, Stroke::new(1.0_f32, border));
 
-    let mut click = None;
-    ui.spacing_mut().item_spacing.x = 14.0;
-    avatar(ui, &row.title);
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        // Langer Text endet vor den Knöpfen, statt sie hinauszuschieben.
-        ui.set_max_width(ui.available_width() - ROW_BUTTONS_WIDTH);
-        ui.add(egui::Label::new(theme::medium(row.title.as_str(), 15.0)).truncate());
-        ui.add(egui::Label::new(theme::muted(row.username.as_str(), 13.0)).truncate());
+        let mut click = None;
+        ui.spacing_mut().item_spacing.x = 14.0;
+        avatar(ui, &row.title);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            // Langer Text endet vor den Knöpfen, statt sie hinauszuschieben.
+            ui.set_max_width(ui.available_width() - ROW_BUTTONS_WIDTH);
+            ui.add(egui::Label::new(theme::medium(row.title.as_str(), 15.0)).truncate());
+            ui.add(egui::Label::new(theme::muted(row.username.as_str(), 13.0)).truncate());
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if icon_button(ui, Icon::Open, "Details", 32.0, false) {
+                click = Some(RowClick::Details);
+            }
+            if star_button(ui, row.index, row.favorite) {
+                click = Some(RowClick::Star);
+            }
+        });
+        click
     });
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if icon_button(ui, Icon::Open, "Details", 32.0, false) {
-            click = Some(RowClick::Details);
-        }
-        if star_button(ui, row.index, row.favorite) {
-            click = Some(RowClick::Star);
-        }
-    });
-    // Eine Zeile, die gerade zuklappt, nimmt keine Klicks mehr an.
+    // Ein Feld, das gerade zuklappt, nimmt keine Klicks mehr an.
     click.filter(|_| row.matches)
 }
