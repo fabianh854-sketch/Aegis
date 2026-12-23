@@ -132,7 +132,7 @@ Wartezeiten und Löschen bremsen nur Raten in Aegis selbst. Wer die Tresordatei 
 
 Standardmäßig aus. Eingeschaltet geht zusätzlich zum Master-Passwort eine zufällige Nummer mit 128 Bit in den Schlüssel ein. Sie liegt nur auf deinem PC, geschützt durch dein Windows-Konto. Wer die Tresordatei kopiert, kann sie dann auch mit dem Master-Passwort nicht öffnen. Auf deinem PC entsperrst du wie bisher.
 
-- **Einschalten** unter Einstellungen → „Zusatznummer für den Tresor“ mit dem Master-Passwort. Aegis zeigt einen Notfallcode mit 32 Zeichen. Du schreibst ihn auf und tippst ihn einmal ganz ab; erst dann wird umgestellt. Kopieren oder als Datei speichern geht absichtlich nicht.
+- **Einschalten** unter Einstellungen → „Zusatznummer für den Tresor“ mit dem Master-Passwort. Aegis zeigt einen Notfallcode mit 32 Zeichen. Du schreibst ihn auf und tippst ihn einmal ganz ab; erst dann wird umgestellt. Kopieren oder als Datei speichern geht absichtlich nicht. Auch Vorleseprogramme bekommen den Code nicht: Wer eines nutzt, braucht beim Aufschreiben Hilfe.
 - **Neuer PC oder neues Windows:** Du brauchst Tresordatei, Master-Passwort, PIN und Notfallcode. Danach ist die Nummer auch dort gespeichert. Dasselbe gilt, wenn Windows den Kontoschutz verliert, zum Beispiel weil ein Administrator dein Windows-Passwort zurücksetzt.
 - **Ohne Notfallcode ist der Tresor dort verloren.** Niemand kann ihn wiederherstellen, auch Aegis nicht. Bewahre den Code auf Papier auf, nicht auf dem PC und nicht neben einer Kopie des Tresors.
 - **Kopien von vorher** öffnen sich weiter allein mit dem Master-Passwort. Lösche sie und lege neue an.

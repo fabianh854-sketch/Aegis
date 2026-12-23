@@ -100,7 +100,26 @@ pub(super) fn code_field(
         output.state.cursor.set_char_range(Some(CCursorRange::one(at)));
         output.state.store(ui.ctx(), id);
     }
+    hide_from_other_programs(ui.ctx(), id, &output.galley);
     enter && enabled
+}
+
+/// Gibt Vorleseprogrammen und anderen Programmen, die Fenster auslesen, nur Punkte statt des Texts. Windows
+/// legt für sie Kopien an, die Aegis nicht löschen kann; egui verdeckt von sich aus nur Passwortfelder.
+fn hide_from_other_programs(ctx: &egui::Context, field: egui::Id, text: &egui::Galley) {
+    let hidden = |c: char| if c.is_whitespace() { c } else { '•' };
+    ctx.accesskit_node_builder(field, |node| {
+        node.set_role(egui::accesskit::Role::PasswordInput);
+        node.set_value(text.text().chars().map(hidden).collect::<String>());
+    });
+    for (i, row) in text.rows.iter().enumerate() {
+        let line: String =
+            row.glyphs.iter().map(|glyph| hidden(glyph.chr)).chain(row.ends_with_newline.then_some('\n')).collect();
+        ctx.accesskit_node_builder(field.with(i), |node| {
+            node.set_character_lengths(line.chars().map(|c| c.len_utf8() as u8).collect::<Vec<_>>());
+            node.set_value(line);
+        });
+    }
 }
 
 /// Löscht den gespeicherten egui-Zustand dieser Textfelder. Er enthält den Undo-Verlauf mit

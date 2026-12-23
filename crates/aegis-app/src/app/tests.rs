@@ -2471,6 +2471,48 @@ fn code_field_gets_the_focus_once_it_is_shown() {
     assert!(focused());
 }
 
+/// Windows legt für mitlesende Programme eigene Kopien aller Texte an, die Aegis nicht löschen kann. Der
+/// Notfallcode darf deshalb nirgends dabei sein.
+#[test]
+fn code_is_never_handed_to_other_programs() {
+    let (mut app, ctx) = ready_to_draw("extra-screen-reader");
+    let texts = |app: &mut AegisApp| -> String {
+        let update = frame(app, &ctx, Instant::now(), vec![]).accesskit_update.unwrap();
+        let nodes = update.nodes.iter().map(|(_, node)| format!("{:?} {:?}\n", node.name(), node.value()));
+        nodes.collect()
+    };
+    let check = |texts: &str, code: &str, hint: &str| {
+        for group in code.as_bytes().chunks(4).skip(1) {
+            let group = std::str::from_utf8(group).unwrap();
+            assert!(!texts.contains(group), "{group} steht in {texts}");
+        }
+        assert!(texts.contains(hint), "{hint} fehlt in {texts}");
+    };
+    const NOT_READ: &str = "wird aus Sicherheitsgründen nicht vorgelesen";
+
+    app.nav = Nav::Settings;
+    prepare(&mut app, &ctx, Plan::TurnOn, MASTER, "");
+    let Panel::WriteDown(_, switch) = &app.extra_key.panel else { panic!("{}", app.status) };
+    let code = switch.code().unwrap().to_string();
+    check(&texts(&mut app), &code, NOT_READ);
+    let Panel::WriteDown(plan, switch) = std::mem::take(&mut app.extra_key.panel) else { unreachable!() };
+    app.extra_key.panel = Panel::TypeBack(plan, switch);
+    *app.extra_key.typed = super::secret_fields::grouped_code(&code).to_string();
+    check(&texts(&mut app), &code, "•••• •••• •••• ••••");
+    app.finish_extra_key(&ctx);
+    settle(&mut app, &ctx);
+    prepare(&mut app, &ctx, Plan::Show, MASTER, "482915");
+    assert!(matches!(app.extra_key.panel, Panel::Code(_)), "{}", app.status);
+    check(&texts(&mut app), &code, NOT_READ);
+
+    let files = app.files.clone().unwrap();
+    drop(app);
+    fs::remove_file(&files.key).unwrap();
+    let mut app = app_at(Ok(files));
+    *app.code = super::secret_fields::grouped_code(&code).to_string();
+    check(&texts(&mut app), &code, "•••• •••• •••• ••••");
+}
+
 /// Fehlt die Nummer, darf das nie als falsches Master-Passwort zählen, auch nicht mit eingeschaltetem Löschen.
 #[test]
 fn missing_number_asks_for_the_code_and_never_counts_as_a_failure() {

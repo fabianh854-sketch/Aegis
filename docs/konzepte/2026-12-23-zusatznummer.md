@@ -52,6 +52,9 @@ Nummer auf „Wechsel läuft“, bis der Tresor ohne sie geschrieben ist.
   üblichen Wartezeiten. Der Tresor wird dabei nie gelöscht.
 - **Zwischenablage:** Der angezeigte Code ist nicht markierbar, aus dem Eingabefeld lässt sich nichts kopieren. Beim
   Abtippen nach dem Einschalten ist auch Einfügen gesperrt: Nur Abtippen zeigt, dass der Zettel stimmt.
+- **Vorleseprogramme** und andere Programme, die Fenster auslesen, bekommen den Code nicht, beim Eintippen nur Punkte.
+  Für ihre Abfragen legt Windows Kopien im Speicher von Aegis an, die niemand überschreibt; der Durchlauf auf echtem
+  Windows hat sie dort nach dem Sperren gefunden. Nachteil: Beim Aufschreiben braucht Hilfe, wer den Bildschirm nicht sieht.
 - **Arbeitsspeicher:** Nummer und Schlüssel liegen auf dem Heap und werden vor der Freigabe überschrieben. Argon2
   und die Prüfsumme rechnen auf einem eigenen Stack, den Windows danach freigibt. Die offene Sitzung hält die Nummer
   nicht; gebraucht wird sie nur kurz. Beim Sperren und beim Verlassen der Einstellungen ist der Code weg.
