@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use aegis_update::{Version, APP_EXE, UNINSTALL_KEY, UPDATER_EXE};
+use aegis_update::{instance, Version, APP_EXE, UNINSTALL_KEY, UPDATER_EXE};
 
 use crate::payload::Payload;
 
@@ -18,6 +18,8 @@ const REPO_URL: &str = "https://github.com/fabianh854-sketch/Aegis";
 const SHELL_FOLDERS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
 const SHORTCUT: &str = "Aegis.lnk";
 pub const UNINSTALLER: &str = "uninstall.exe";
+/// Auch ein Aegis aus einem anderen Ordner (z. B. das Zip) zählt: Es benutzt denselben Tresor.
+const RUNNING: &str = "Aegis läuft gerade. Bitte Aegis schließen und erneut versuchen.";
 /// Alles, was im Programmordner von Aegis stammt. Nur diese Dateien (und ihre `.new`/`.old`-Reste
 /// vom Updater) löscht die Deinstallation; der Ordner selbst nur, wenn er danach leer ist.
 const OWN_FILES: [&str; 3] = [APP_EXE, UPDATER_EXE, UNINSTALLER];
@@ -114,6 +116,8 @@ pub fn install(
         return Err("Bitte einen vollständigen Zielordner angeben, z. B. C:\\Programme\\Aegis.".into());
     }
 
+    refuse_while_running(places)?;
+
     progress(Step::Files);
     fs::create_dir_all(&opts.dir).map_err(|e| format!("Zielordner konnte nicht angelegt werden: {e}"))?;
     let uninstaller = fs::read(setup_exe).map_err(|e| format!("Installer konnte nicht gelesen werden: {e}"))?;
@@ -135,6 +139,16 @@ pub fn install(
         register_app(payload, &opts.dir)?;
     }
     Ok(())
+}
+
+/// Läuft Aegis oder gerade ein Update, bleibt alles, wie es ist.
+fn refuse_while_running(places: &Places) -> Result<(), String> {
+    let running = instance::is_taken_by_anyone(&places.local_data.join(instance::LOCK_NAME));
+    if running {
+        Err(RUNNING.into())
+    } else {
+        Ok(())
+    }
 }
 
 /// Schreibt erst alle Dateien als `.new`, sichert die alten als `.old` und ersetzt sie dann. Läuft
@@ -184,7 +198,7 @@ fn write_and_swap(staged: &[Staged], files: &[(&str, &[u8])]) -> Result<(), (Str
     for (done, file) in staged.iter().enumerate() {
         let Err(e) = fs::rename(&file.new, &file.target) else { continue };
         let mut problem = if is_in_use(&e) {
-            "Aegis läuft gerade. Bitte Aegis schließen und erneut versuchen.".to_string()
+            RUNNING.to_string()
         } else {
             format!("{} konnte nicht ersetzt werden: {e}", file.target.display())
         };
@@ -280,12 +294,13 @@ fn expand_env(raw: &str) -> String {
 /// Entfernt Aegis. `remove_data` löscht zusätzlich Tresor, Einstellungen (`%APPDATA%\Aegis`)
 /// und den gemerkten Stand (`%LOCALAPPDATA%\Aegis`).
 pub fn uninstall(dir: &Path, places: &Places, remove_data: bool, unregister: bool) -> Result<(), String> {
-    // Zuerst aegis.exe: Läuft Aegis noch, bricht die Deinstallation ab, bevor sich etwas ändert.
+    refuse_while_running(places)?;
+    // Zuerst aegis.exe: Läuft Aegis (bis v0.4.0 ohne Sperre) noch, bricht die Deinstallation ab, bevor sich etwas ändert.
     for name in OWN_FILES {
         for file in [name.to_string(), format!("{name}.new"), format!("{name}.old")] {
             remove_if_exists(&dir.join(&file)).map_err(|e| {
                 if file == APP_EXE && e.contains("Zugriff") {
-                    "Aegis läuft gerade. Bitte Aegis schließen und erneut versuchen.".to_string()
+                    RUNNING.to_string()
                 } else {
                     e
                 }
@@ -476,6 +491,28 @@ mod tests {
 
         uninstall(&p.default_dir, &p, true, false).unwrap();
         assert!(!p.roaming_data.exists() && !p.local_data.exists(), "mit Wahl wird der Tresor gelöscht");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn nothing_changes_while_aegis_runs_from_another_folder() {
+        let root = temp("running");
+        let p = places(&root);
+        let opts = Options { dir: p.default_dir.clone(), start_menu: true, desktop: false };
+        run(&root, &opts).unwrap();
+        fs::write(p.default_dir.join("aegis.exe"), b"bisher").unwrap();
+        fs::create_dir_all(&p.roaming_data).unwrap();
+        fs::write(p.roaming_data.join("vault.aegis"), b"geheim").unwrap();
+
+        let lock = instance::claim(&p.local_data.join(instance::LOCK_NAME), instance::Role::App);
+        assert_eq!(run(&root, &opts).unwrap_err(), RUNNING);
+        assert_eq!(uninstall(&p.default_dir, &p, true, false).unwrap_err(), RUNNING);
+        assert_eq!(fs::read(p.default_dir.join("aegis.exe")).unwrap(), b"bisher");
+        assert!(p.roaming_data.join("vault.aegis").is_file() && p.start_menu.join(SHORTCUT).is_file());
+
+        drop(lock);
+        uninstall(&p.default_dir, &p, true, false).unwrap();
+        assert!(!p.default_dir.exists() && !p.local_data.exists());
     }
 
     #[test]

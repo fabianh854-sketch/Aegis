@@ -1,6 +1,7 @@
 //! Netzwerkfreie Bausteine für sichere Updates: Version, signiertes Manifest, Prüfung.
 
 mod files;
+pub mod instance;
 mod key_change;
 mod keys;
 mod manifest;

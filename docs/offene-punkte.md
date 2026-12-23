@@ -5,7 +5,6 @@ Stand: 2026-12-22, geprüft am Code von v0.3.4. Erledigtes hier löschen; der Ve
 ## Größere Vorhaben
 
 - **egui/eframe aktualisieren:** Von 0.29 auf die aktuelle Version. Danach können die beiden Ausnahmen in `deny.toml` (`paste`, `ttf-parser`) voraussichtlich weg. Bringt viele Änderungen an der Oberfläche mit sich.
-- **Nur eine Instanz zulassen:** Ein zweites laufendes Aegis hindert den Updater nicht am Ersetzen, weil Windows das Umbenennen laufender Programme erlaubt.
 - **Freiwillige Zusatznummer:** Ein zweites Geheimnis auf dem PC, das mit dem Master-Passwort verknüpft wird; standardmäßig aus, mit Notfallcode. Ändert die Schlüsselableitung und braucht deshalb Format-Version 2 im Dateikopf. Der Stand liegt verschlüsselt im Inhalt und bleibt davon unberührt.
 - **Code-Signing-Zertifikat:** Ohne Zertifikat warnt Windows SmartScreen beim ersten Start des Installers.
 

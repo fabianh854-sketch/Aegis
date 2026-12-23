@@ -51,7 +51,7 @@ Beim Start fragt Aegis (wenn eingeschaltet) im Hintergrund bei GitHub nach einer
 - **Aegis selbst hat kein Netzwerk.** `aegis.exe` enthält keinen Netzwerkcode. Nur das getrennte Programm `aegis-updater.exe` im selben Ordner redet mit GitHub (ausschließlich HTTPS über das in Windows enthaltene `curl.exe`) und lädt nur Release-Dateien von `fabianh854-sketch/Aegis`.
 - Jedes Release enthält ein **signiertes Manifest** (`aegis-manifest.json` und `aegis-manifest.json.minisig`). Der Updater übernimmt Version, Sicherheitsstatus und Prüfsummen ausschließlich aus einem Manifest, dessen Signatur zum fest eingebauten öffentlichen Schlüssel passt (oder zu einem neuen, den der eingebaute Notfallschlüssel bestätigt hat). Kein Download wird ausgeführt oder installiert, bevor Signatur und Prüfsummen stimmen.
 - Ältere Versionen werden nie installiert (kein Downgrade). Manifeste sind nur 7 Tage gültig; ein abgelaufenes wird nie installiert und Aegis zeigt dann „Update-Status nicht bestätigt“. Das gilt auch, wenn die neueste Version schon installiert ist: „Aktuell“ erscheint nur mit einem gültigen, nicht abgelaufenen Manifest. So fällt spätestens nach 7 Tagen auf, wenn jemand ein neueres Release versteckt.
-- Ein **Sicherheitsupdate** wird rot angezeigt. Installiert wird erst nach deinem Klick auf „Aktualisieren“: Der Tresor wird gesperrt, `aegis.exe` und `aegis-updater.exe` werden zusammen ersetzt, Aegis startet neu. Bei einem Fehler bleiben die alten Dateien.
+- Ein **Sicherheitsupdate** wird rot angezeigt. Installiert wird erst nach deinem Klick auf „Aktualisieren“: Der Tresor wird gesperrt, `aegis.exe` und `aegis-updater.exe` werden zusammen ersetzt, Aegis startet neu. Bei einem Fehler bleiben die alten Dateien. Wer Aegis währenddessen selbst öffnet, bekommt einen Hinweis statt der alten Version.
 - **Abschalten:** Einstellungen → „Beim Start nach Updates suchen“. Dann wird bei keinem Start nachgefragt. Fehlt `aegis-updater.exe`, tut Aegis nichts in dieser Richtung.
 
 Wer v0.2.1 oder älter nutzt, installiert die aktuelle Version einmal von Hand. Der Grund steht unter „Download prüfen“.
@@ -127,6 +127,10 @@ Wartezeiten und Löschen bremsen nur Raten in Aegis selbst. Wer die Tresordatei 
 - **Kein gemerkter Stand** (neuer PC, Neuinstallation von Windows): Aegis zeigt Datum und Zahl der Einträge und öffnet den Tresor erst nach Bestätigung mit der PIN. Beim ersten Start nach dem Update von v0.3.6 oder älter reicht ein Klick, damit eine vergessene PIN niemanden aussperrt.
 
 **Grenzen:** Auf einem fremden PC fehlt der gemerkte Stand; dort schützt eine kopierte Datei nur das Master-Passwort. Wer in deinem Windows-Konto Dateien löschen kann, kann den Stand entfernen: Dann fragt Aegis nach, statt abzulehnen. Setzt jemand Tresor und gemerkten Stand zusammen zurück (z. B. über ein Abbild der ganzen Festplatte), fällt das nicht auf.
+
+## Nur ein Aegis zur Zeit
+
+Läuft Aegis schon, holt ein weiterer Start das offene Fenster nach vorn, auch aus der Taskleiste. War es gesperrt, bleibt es gesperrt. Das gilt je Windows-Benutzer und auch dann, wenn die zweite `aegis.exe` in einem anderen Ordner liegt. Solange Aegis läuft oder aktualisiert wird, hält es `%LOCALAPPDATA%\Aegis\running.lock` offen; darin stehen nur Aufgabe und Prozessnummer. Installer und Deinstallation ändern in dieser Zeit nichts.
 
 ## Datenspeicherung
 
