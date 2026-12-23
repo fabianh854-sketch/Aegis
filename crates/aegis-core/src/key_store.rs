@@ -6,8 +6,8 @@
 //! bisherige Nummer bleibt bis zum Schluss erhalten. Welcher Zustand gilt, sagt die Kennung im Dateikopf.
 //!
 //! Windows schützt nicht die Nummern selbst, sondern einen frischen Zufallsschlüssel, mit dem sie
-//! verschlüsselt sind: Der Kontoschutz von Windows lässt Kopien seiner Eingabe im Arbeitsspeicher liegen, die
-//! Aegis nicht löschen kann. So steht dort nie eine Nummer, und der Schlüssel nützt nur zusammen mit der Datei.
+//! verschlüsselt sind. Welche Zwischenspeicher der Kontoschutz benutzt und wann Windows sie löscht, weiß Aegis
+//! nicht. So steht dort nie eine Nummer, und der Schlüssel nützt nur zusammen mit der Datei.
 
 use std::{fs, path::Path};
 
@@ -198,7 +198,7 @@ mod tests {
         assert!(load(&path).is_empty());
     }
 
-    /// Was Windows zu sehen bekommt, bleibt im Arbeitsspeicher liegen. Die Nummer darf es nicht sein.
+    /// Was der Kontoschutz bekommt, kann in Zwischenspeichern von Windows liegen bleiben.
     #[test]
     fn windows_never_gets_the_number() {
         let path = temp_dir("keys_wrapped").join("vault-key.dat");
