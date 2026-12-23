@@ -14,6 +14,13 @@ const SWITCH: f32 = 0.2;
 const MORPH: f32 = 0.3;
 /// Erscheinen eines neuen Inhalts.
 pub const APPEAR: f32 = 0.22;
+/// Wie straff eine Liste dem Mausrad folgt, je Sekunde. Kleiner heißt weicher.
+const FOLLOW: f32 = 15.0;
+/// Wie straff sie danach auf ein ganzes Feld gleitet. Viel weicher, man soll es kaum merken.
+const SETTLE: f32 = 8.0;
+/// So lange nach dem letzten Scrollen beginnt das Einrasten. Gilt auch ohne Bewegungen, sonst würde die
+/// Liste schon zwischen zwei Schritten zurückspringen.
+const SETTLE_PAUSE: f64 = 0.1;
 /// Wackeln nach einer falschen Eingabe.
 const SHAKE: f32 = 0.35;
 
@@ -68,6 +75,70 @@ pub fn glide(ctx: &egui::Context, id: Id, target: f32) -> f32 {
     value(glide)
 }
 
+/// Bewegung einer Liste: Stand, Ziel und Geschwindigkeit im letzten Durchlauf (egui-Zeit `at`).
+#[derive(Clone, Copy)]
+struct Settle {
+    offset: f32,
+    target: f32,
+    speed: f32,
+    at: f64,
+    /// Wann zuletzt gescrollt wurde.
+    scrolled: f64,
+    stiffness: f32,
+}
+
+/// Rollt eine Liste gleich hoher Felder. Das Mausrad verschiebt das Ziel um `wheel`; liegt es danach oder
+/// nach dem Ziehen zwischen zwei Feldern, rückt es auf das nächste ganze Feld. Die Liste folgt wie an
+/// einer Feder ohne Nachschwingen: Sie läuft sanft an und aus, und ein neues Ziel gibt keinen Ruck.
+/// Bekommt den Stand `offset` und gibt den neuen zurück. Verschiebt etwas anderes die Liste oder gilt
+/// `held` (Maustaste gedrückt), bricht die Bewegung ab.
+pub(crate) fn settle(ctx: &egui::Context, id: Id, offset: f32, max: f32, pitch: f32, wheel: f32, held: bool) -> f32 {
+    let id = id.with("settle");
+    let now = ctx.input(|i| i.time);
+    let rest = Settle { offset, target: offset, speed: 0.0, at: now, scrolled: now, stiffness: SETTLE };
+    let seen = ctx.data(|d| d.get_temp::<Settle>(id)).filter(|s| s.offset == offset && !held);
+    let mut state = seen.unwrap_or(rest);
+    if state.offset == state.target {
+        state.at = now; // stand still, die Zeit seit dem letzten Bild zählt nicht
+    }
+
+    if wheel != 0.0 {
+        // Vom Ziel aus weiter, damit bei schnellem Drehen keine Raste verloren geht.
+        state.target += wheel;
+        (state.scrolled, state.stiffness) = (now, FOLLOW);
+    }
+    state.target = state.target.clamp(0.0, max);
+    let nearest = ((state.target / pitch).round() * pitch).clamp(0.0, max);
+    if (state.target - nearest).abs() > 0.05 && !held {
+        let left = SETTLE_PAUSE - (now - state.scrolled);
+        if left > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        } else {
+            (state.target, state.stiffness) = (nearest, SETTLE);
+        }
+    }
+
+    if state.offset != state.target {
+        // Exakte Lösung der Feder, damit die Bewegung bei jeder Bildrate gleich aussieht.
+        let scale = duration(ctx, 1.0);
+        let t = if scale > 0.0 { (now - state.at) as f32 / scale } else { f32::INFINITY };
+        let away = state.offset - state.target;
+        let pull = state.speed + state.stiffness * away;
+        let fade = (-state.stiffness * t).exp();
+        let left = (away + pull * t) * fade;
+        state.speed = (state.speed - state.stiffness * pull * t) * fade;
+        state.at = now;
+        if !left.is_finite() || (left.abs() < 0.3 && state.speed.abs() < 5.0 && t > 0.0) {
+            (state.offset, state.speed) = (state.target, 0.0);
+        } else {
+            state.offset = state.target + left;
+        }
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|d| d.insert_temp(id, state));
+    state.offset
+}
+
 /// Farbe zwischen `from` und `to`.
 pub fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
     from.lerp_to_gamma(to, t)
@@ -96,6 +167,7 @@ pub fn forget_all(ctx: &egui::Context) {
     ctx.data_mut(|data| {
         data.remove_by_type::<Glide>();
         data.remove_by_type::<Known>();
+        data.remove_by_type::<Settle>();
     });
 }
 

@@ -255,6 +255,17 @@ const SCROLL_LANE: f32 = SCROLL_BAR_WIDTH + SCROLL_BAR_GAP;
 /// eigenen Spur rechts neben dem Inhalt (überdeckt nie Schalter oder Buttons), ohne sichtbare
 /// Schiene; beim Überfahren und Ziehen wird er heller. Braucht rechts 16 px freien Rand.
 pub fn scroll_area<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    scroll_area_with(ui, None, add_contents)
+}
+
+/// Wie [`scroll_area`] für eine Liste gleich hoher Felder. Eine Raste des Mausrads rollt weich genau ein
+/// Feld weiter, und die Liste bleibt immer auf einem ganzen Feld stehen. `pitch` ist der Abstand von
+/// einem Feld zum nächsten. Erwartet, dass `Options::line_scroll_speed` 0 ist, sonst rollt egui mit.
+pub fn snapping_scroll_area<R>(ui: &mut egui::Ui, pitch: f32, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    scroll_area_with(ui, Some(pitch), add_contents)
+}
+
+fn scroll_area_with<R>(ui: &mut egui::Ui, pitch: Option<f32>, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let content_style = ui.style().clone();
     let rect = ui.available_rect_before_wrap();
     let lane = rect.with_max_x(rect.max.x + SCROLL_LANE);
@@ -280,17 +291,36 @@ pub fn scroll_area<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui
         w.rounding = Rounding::same(SCROLL_BAR_WIDTH / 2.0);
     }
 
-    let inner = egui::ScrollArea::vertical()
-        .auto_shrink([false, true])
-        .show(&mut outer, |ui| {
-            ui.set_style(content_style);
-            // Passt alles ohne Scrollen, bleibt die Spur leer, statt dass der Inhalt breiter wird.
-            ui.set_max_width(rect.width());
-            add_contents(ui)
-        })
-        .inner;
+    let output = egui::ScrollArea::vertical().auto_shrink([false, true]).show(&mut outer, |ui| {
+        ui.set_style(content_style);
+        // Passt alles ohne Scrollen, bleibt die Spur leer, statt dass der Inhalt breiter wird.
+        ui.set_max_width(rect.width());
+        add_contents(ui)
+    });
+    if let Some(pitch) = pitch {
+        let max = (output.content_size.y - output.inner_rect.height()).max(0.0);
+        let held = ui.input(|i| i.pointer.any_down());
+        let wheel = if ui.rect_contains_pointer(lane) { -pitch * ui.input(wheel_lines) } else { 0.0 };
+        let mut state = output.state;
+        let offset = motion::settle(ui.ctx(), output.id, state.offset.y, max, pitch, wheel, held);
+        if offset != state.offset.y {
+            state.offset.y = offset;
+            state.store(ui.ctx(), output.id);
+        }
+    }
     ui.advance_cursor_after_rect(outer.min_rect().intersect(rect));
-    inner
+    output.inner
+}
+
+/// Rasten des Mausrads in diesem Durchlauf, nach oben positiv. Bei Touchpads auch Bruchteile davon.
+fn wheel_lines(input: &egui::InputState) -> f32 {
+    let lines = |event: &egui::Event| match event {
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta, modifiers } if modifiers.is_none() => {
+            delta.y
+        }
+        _ => 0.0,
+    };
+    input.events.iter().map(lines).sum()
 }
 
 /// Höhe aller einzeiligen Eingabefelder und der großen Knöpfe daneben oder darunter.
