@@ -242,7 +242,7 @@ impl AegisApp {
     pub(super) fn vault_refused(&mut self, ctx: &egui::Context, kind: UnlockKind, error: &AegisError) {
         self.cancel_attempt(kind);
         self.clear_unlock_fields(ctx);
-        self.set_status(refusal_text(error), true);
+        self.warn("Tresordatei abgelehnt", refusal_text(error));
     }
 
     pub(super) fn gate_view(&mut self, ui: &mut egui::Ui, now: Instant) {

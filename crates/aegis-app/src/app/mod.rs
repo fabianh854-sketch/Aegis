@@ -3,6 +3,7 @@
 
 mod entries;
 mod generator_view;
+mod messages;
 mod pin;
 mod restore;
 mod secret_fields;
@@ -27,10 +28,12 @@ use zeroize::{Zeroize, Zeroizing};
 
 use self::{
     entries::Editor,
+    messages::{mark_center, Level, Messages, MARK_WIDTH},
     restore::Gate,
     secret_fields::forget_all_text_edits,
     title_bar::{
-        repeats_badge, title_bar, title_mark_image, title_notices, update_badge, UpdateBadge, TITLE_BAR_HEIGHT,
+        repeats_badge, title_bar, title_mark_image, title_notices, update_badge, StatusLine, UpdateBadge,
+        TITLE_BAR_HEIGHT,
     },
     unlock::{UnlockKind, UnlockResult},
     update_check::{BannerAction, Splash, UpdatePoll},
@@ -46,7 +49,12 @@ use crate::{
 
 const AUTO_LOCK_AFTER: Duration = Duration::from_secs(5 * 60);
 const CLIPBOARD_CLEAR_AFTER: Duration = Duration::from_secs(30);
+/// So lange steht eine Meldung in der Titelleiste, bevor sie in das Symbol daneben gleitet.
 const STATUS_VISIBLE_FOR: Duration = Duration::from_secs(4);
+/// Fehler und Warnungen brauchen länger zum Lesen.
+const ERROR_VISIBLE_FOR: Duration = Duration::from_secs(8);
+/// Auf dem letzten Stück ist die gleitende Meldung schon unsichtbar klein; dann antwortet gleich das Symbol.
+const ARRIVED: f32 = 0.85;
 /// Hinweis, wenn der letzte Stand nicht gemerkt werden konnte.
 const NOT_REMEMBERED: &str = "Der Stand konnte nicht gemerkt werden, ältere Dateien fallen gerade nicht auf";
 const SIDEBAR_OPEN_WIDTH: f32 = 220.0;
@@ -152,9 +160,15 @@ pub struct AegisApp {
     editor: Option<Editor>,
     /// War beim letzten Durchlauf ein Eintrag offen? Nach dem Schließen wird sein Textverlauf gelöscht.
     editor_was_open: bool,
+    /// Letzte Meldung, vollständig. Steht im Sperrbildschirm beim Formular.
     status: String,
+    /// Ihre kurze Fassung für die Titelleiste.
+    status_short: String,
     status_error: bool,
     status_at: Instant,
+    /// Ab dann gleitet sie aus der Titelleiste in das Symbol.
+    status_until: Instant,
+    messages: Messages,
     /// Letzte Fehlermeldung: Im Sperrbildschirm wackelt dann das Eingabefeld.
     error_at: Option<Instant>,
     last_activity: Instant,
@@ -242,8 +256,11 @@ impl Default for AegisApp {
             editor: None,
             editor_was_open: false,
             status: String::new(),
+            status_short: String::new(),
             status_error: false,
             status_at: Instant::now(),
+            status_until: Instant::now(),
+            messages: Messages::default(),
             error_at: None,
             last_activity: Instant::now(),
             clipboard: ClipboardGuard::new(Box::new(SystemClipboard)),
@@ -284,6 +301,10 @@ impl AegisApp {
         // Genau einmal und vor der Startprüfung lesen: Diese überschreibt update.json gleich.
         let last = aegis_update::status_path().and_then(|path| aegis_update::read_status(&path));
         app.install_failure = updates::install_failure(last.as_ref(), aegis_update::now());
+        if let (Some(message), Some(status)) = (&app.install_failure, &last) {
+            let text = format!("Update fehlgeschlagen: {message}");
+            app.messages.add(&text, Level::Important, status.checked_at());
+        }
         // Ein Fehler beim Start der Prüfung ist hier kein Grund zu stören; „Jetzt suchen“ zeigt ihn.
         // Nur wenn die Prüfung wirklich läuft, gibt es den Startbildschirm.
         if app.persisted.check_updates_on_start && app.start_update_check(false).is_ok() {
@@ -328,17 +349,16 @@ impl AegisApp {
         self.expire_gate(ctx, idle);
         self.expire_pin(ctx, now);
 
-        // Hinweise wie „Gespeichert“ verschwinden nach ein paar Sekunden, Fehler bleiben stehen.
-        if !self.status.is_empty() && !self.status_error && self.session.is_some() {
-            let shown = now.duration_since(self.status_at);
-            if shown >= STATUS_VISIBLE_FOR {
+        // Nach ein paar Sekunden gleitet jede Meldung aus der Titelleiste in das Symbol daneben.
+        if !self.status.is_empty() && self.session.is_some() {
+            if self.status_leaving(ctx, now) >= ARRIVED {
                 self.status.clear();
+                self.messages.arrive(now);
             } else {
-                // Rechtzeitig wecken, damit der Hinweis ausblendet, statt zu verschwinden.
-                let fade = Duration::from_secs_f32(motion::duration(ctx, motion::APPEAR));
-                ctx.request_repaint_after((STATUS_VISIBLE_FOR - shown).saturating_sub(fade));
+                ctx.request_repaint_after(self.status_until.saturating_duration_since(now));
             }
         }
+        self.messages.expire(now);
 
         if let Some(next) = self.clipboard.tick(now) {
             ctx.request_repaint_after(next);
@@ -382,15 +402,24 @@ impl AegisApp {
                 self.status.clear();
             }
             // Meldungen des Sperrbildschirms stehen dort beim Formular, nicht in der Titelleiste.
-            let status = if unlocked { self.status.as_str() } else { "" };
+            let text = if unlocked && !self.status.is_empty() { self.status_short.as_str() } else { "" };
+            let mark_width = if unlocked { MARK_WIDTH } else { 0.0 };
             let notices = Rect::from_min_max(
                 egui::pos2(left_end + 16.0, title_rect.top()),
-                egui::pos2(title_rect.right() - window_buttons::WIDTH - 10.0, title_rect.bottom()),
+                egui::pos2(title_rect.right() - window_buttons::WIDTH - mark_width - 10.0, title_rect.bottom()),
             );
             let detail = updates::banner_text(&banner);
-            let opacity = self.status_opacity(ctx, now);
-            let mut banner_action =
-                title_notices(ui, notices, &badge, detail.as_deref(), status, self.status_error, opacity);
+            let line = StatusLine {
+                text,
+                error: self.status_error,
+                opacity: self.status_opacity(ctx, now),
+                leaving: egui::emath::easing::cubic_in_out(self.status_leaving(ctx, now)),
+                goal: mark_center(title_rect),
+            };
+            let mut banner_action = title_notices(ui, notices, &badge, detail.as_deref(), line);
+            if unlocked {
+                self.messages_mark(ui, title_rect, now);
+            }
 
             let content = Rect::from_min_max(egui::pos2(app_rect.left(), title_rect.bottom()), app_rect.max);
             let mut content_ui = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
@@ -415,6 +444,10 @@ impl AegisApp {
                 Some(BannerAction::Continue) => self.splash = None,
                 Some(BannerAction::DismissInstallFailure) => self.install_failure = None,
                 None => {}
+            }
+            // Erst hier: Hat dieser Durchlauf gerade gesperrt, ist auch die Liste sofort weg.
+            if self.session.is_some() {
+                self.messages_list(ctx, title_rect);
             }
         });
         self.protect_copied_text(ctx);
@@ -461,19 +494,31 @@ impl AegisApp {
         ctx.input(|i| i.time) == self.page_since
     }
 
-    /// Deckkraft der Meldung in der Titelleiste: blendet sich ein und, außer bei Fehlern, wieder aus.
+    /// Deckkraft der Meldung in der Titelleiste beim Einblenden.
     fn status_opacity(&self, ctx: &egui::Context, now: Instant) -> f32 {
         let fade = motion::duration(ctx, motion::APPEAR);
         if self.status.is_empty() || fade <= 0.0 {
             return 1.0;
         }
-        let shown = now.duration_since(self.status_at);
-        let left = if self.status_error { Duration::MAX } else { STATUS_VISIBLE_FOR.saturating_sub(shown) };
-        let opacity = shown.min(left).as_secs_f32() / fade;
+        let opacity = now.duration_since(self.status_at).as_secs_f32() / fade;
         if opacity < 1.0 {
             ctx.request_repaint();
         }
         opacity.min(1.0)
+    }
+
+    /// 0, solange die Meldung in der Titelleiste steht, bis 1, wenn sie im Symbol angekommen ist.
+    fn status_leaving(&self, ctx: &egui::Context, now: Instant) -> f32 {
+        let Some(moving) = now.checked_duration_since(self.status_until) else { return 0.0 };
+        let total = motion::duration(ctx, motion::TUCK_AWAY);
+        if self.session.is_none() {
+            return 0.0; // im Sperrbildschirm bleibt sie beim Formular stehen
+        }
+        if total <= 0.0 {
+            return 1.0;
+        }
+        ctx.request_repaint();
+        (moving.as_secs_f32() / total).min(1.0)
     }
 
     fn main_view(&mut self, ui: &mut egui::Ui) {
@@ -508,7 +553,7 @@ impl AegisApp {
         }
         // Die Liste der Einträge rollt selbst, siehe theme::snapping_scroll_area.
         let list = !editing && matches!(self.nav, Nav::Entries | Nav::Favorites);
-        ui.ctx().options_mut(|o| o.line_scroll_speed = if list { 0.0 } else { LINE_SCROLL });
+        ui.ctx().options_mut(|o| o.line_scroll_speed = if list && !self.messages.hovered { 0.0 } else { LINE_SCROLL });
         self.enter_page(&mut main_ui, |app, ui| {
             if app.editor.is_some() {
                 app.editor_view(ui);
@@ -599,24 +644,42 @@ impl AegisApp {
         self.show_pin_form = false;
         self.pin_forgotten = false;
         self.status.clear();
+        self.messages.lock();
         self.nav = Nav::Entries;
     }
 
     /// Meldung nach erfolgreichem Speichern. Ließ sich der Stand nicht merken, ist das wichtiger.
-    fn set_saved_status(&mut self, text: impl Into<String>) {
+    fn set_saved_status(&mut self, text: &str) {
         if self.session.as_ref().is_some_and(|s| !s.is_remembered()) {
-            self.set_status(format!("{}. {NOT_REMEMBERED}", text.into()), true);
+            self.warn(format!("{text}, Stand nicht gemerkt"), format!("{text}. {NOT_REMEMBERED}"));
         } else {
             self.set_status(text, false);
         }
     }
 
+    /// Kurze Meldung, die auch in der Titelleiste ganz zu lesen ist.
     fn set_status(&mut self, text: impl Into<String>, error: bool) {
+        let text = text.into();
+        self.report(text.clone(), text, if error { Level::Hint } else { Level::Done });
+    }
+
+    /// Wichtige Meldung, die in der Liste bleibt. `short` steht in der Titelleiste, `text` in der Liste.
+    fn warn(&mut self, short: impl Into<String>, text: impl Into<String>) {
+        self.report(short, text, Level::Important);
+    }
+
+    fn report(&mut self, short: impl Into<String>, text: impl Into<String>, level: Level) {
         self.status = text.into();
-        self.status_error = error;
+        self.status_short = short.into();
+        self.status_error = level != Level::Done;
         self.status_at = Instant::now();
-        if error {
+        self.status_until = self.status_at + if self.status_error { ERROR_VISIBLE_FOR } else { STATUS_VISIBLE_FOR };
+        if self.status_error {
             self.error_at = Some(self.status_at);
+        }
+        // Was im Sperrbildschirm beim Formular steht, muss danach nicht noch einmal in der Liste stehen.
+        if self.session.is_some() || level == Level::Important {
+            self.messages.add(&self.status, level, aegis_update::now());
         }
     }
 
@@ -641,7 +704,7 @@ impl AegisApp {
         match session.commit(candidate) {
             Ok(()) => true,
             Err(e) => {
-                self.set_status(format!("Speichern fehlgeschlagen: {e}"), true);
+                self.warn("Speichern fehlgeschlagen", format!("Speichern fehlgeschlagen: {e}"));
                 false
             }
         }
@@ -655,7 +718,10 @@ impl AegisApp {
         let clear_after = self.settings.clear_clipboard.then_some(CLIPBOARD_CLEAR_AFTER);
         if self.clipboard.copy(secret, clear_after, Instant::now()).is_err() {
             ctx.copy_text(secret.to_string());
-            self.set_status("Kopiert – Verlauf konnte nicht ausgeschlossen werden", false);
+            self.warn(
+                "Kopiert, aber ungeschützt",
+                "Kopiert – Verlauf konnte nicht ausgeschlossen werden. Der Text kann noch im Zwischenablage-Verlauf von Windows stehen (Win+V)",
+            );
         }
         ctx.request_repaint();
     }

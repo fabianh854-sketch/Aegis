@@ -1,7 +1,7 @@
 //! Kurze, ruhige Übergänge. Alle Dauern hängen an `Style::animation_time`: Steht sie auf 0, springt
 //! alles sofort ans Ziel. Neu gezeichnet wird nur, solange sich wirklich etwas bewegt.
 
-use eframe::egui::{self, emath::TSTransform, Align, Color32, Id, Layout, Rect, Response, UiBuilder, Vec2};
+use eframe::egui::{self, emath::TSTransform, Align, Color32, Id, Layout, Pos2, Rect, Response, UiBuilder, Vec2};
 
 /// Wert für `Style::animation_time`, auf den sich die Dauern unten beziehen.
 pub(crate) const ANIMATION_TIME: f32 = 0.12;
@@ -21,6 +21,8 @@ const SETTLE: f32 = 8.0;
 /// So lange nach dem letzten Scrollen beginnt das Einrasten. Gilt auch ohne Bewegungen, sonst würde die
 /// Liste schon zwischen zwei Schritten zurückspringen.
 const SETTLE_PAUSE: f64 = 0.1;
+/// Eine Meldung gleitet aus der Zeile in ihr Symbol.
+pub const TUCK_AWAY: f32 = 0.5;
 /// Wackeln nach einer falschen Eingabe.
 const SHAKE: f32 = 0.35;
 
@@ -207,6 +209,18 @@ pub fn shake(ctx: &egui::Context, id: Id, key: impl std::hash::Hash) -> f32 {
 /// Platz, damit eine Bewegung die Bedienung nie verzögert.
 pub fn shifted<R>(ui: &mut egui::Ui, opacity: f32, offset: Vec2, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.with_visual_transform(TSTransform::from_translation(offset), |ui| {
+        ui.multiply_opacity(opacity);
+        add(ui)
+    })
+    .inner
+}
+
+/// Zeichnet den Inhalt durchscheinend und um `scale` verkleinert auf `point` zu. Wie bei [`shifted`] ist er
+/// sofort an seinem endgültigen Platz anklickbar.
+pub fn toward<R>(ui: &mut egui::Ui, opacity: f32, scale: f32, point: Pos2, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    // `point` bleibt, wo er ist; alles andere rückt auf ihn zu.
+    let transform = TSTransform::new(point.to_vec2() * (1.0 - scale), scale);
+    ui.with_visual_transform(transform, |ui| {
         ui.multiply_opacity(opacity);
         add(ui)
     })

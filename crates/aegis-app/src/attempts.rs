@@ -254,8 +254,8 @@ pub fn countdown(left: Duration) -> String {
     }
 }
 
-/// Hinweis nach dem Entsperren, wenn vorher falsche Eingaben kamen.
-pub fn unlock_notice(pins: u32, masters: u32) -> Option<String> {
+/// Was vor dem Entsperren falsch eingegeben wurde, z. B. „3 falsche PINs, 1 falsches Master-Passwort“.
+pub fn wrong_inputs(pins: u32, masters: u32) -> Option<String> {
     let part = |n: u32, one: &str, many: &str| match n {
         0 => None,
         1 => Some(format!("1 {one}")),
@@ -268,7 +268,7 @@ pub fn unlock_notice(pins: u32, masters: u32) -> Option<String> {
     .into_iter()
     .flatten()
     .collect();
-    (!parts.is_empty()).then(|| format!("Vor dem Entsperren: {}", parts.join(", ")))
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 #[cfg(test)]
@@ -511,9 +511,9 @@ mod tests {
 
     #[test]
     fn notice_names_what_was_wrong() {
-        assert_eq!(unlock_notice(0, 0), None);
-        assert_eq!(unlock_notice(1, 0).unwrap(), "Vor dem Entsperren: 1 falsche PIN");
-        assert_eq!(unlock_notice(0, 1).unwrap(), "Vor dem Entsperren: 1 falsches Master-Passwort");
-        assert_eq!(unlock_notice(3, 2).unwrap(), "Vor dem Entsperren: 3 falsche PINs, 2 falsche Master-Passwörter");
+        assert_eq!(wrong_inputs(0, 0), None);
+        assert_eq!(wrong_inputs(1, 0).unwrap(), "1 falsche PIN");
+        assert_eq!(wrong_inputs(0, 1).unwrap(), "1 falsches Master-Passwort");
+        assert_eq!(wrong_inputs(3, 2).unwrap(), "3 falsche PINs, 2 falsche Master-Passwörter");
     }
 }

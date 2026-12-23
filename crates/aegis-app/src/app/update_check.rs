@@ -6,8 +6,8 @@ use aegis_ui::{motion, theme};
 use aegis_update::UpdateStatus;
 use eframe::egui::{self, Align, Layout, Rect, UiBuilder, ViewportCommand};
 
-use super::{title_bar::app_version, widgets::unlock_button, AegisApp};
-use crate::updates;
+use super::{messages::Level, title_bar::app_version, widgets::unlock_button, AegisApp};
+use crate::updates::{self, Banner};
 
 /// Wie oft die Statusdatei des Updaters während einer Prüfung gelesen wird.
 const UPDATE_POLL_EVERY: Duration = Duration::from_millis(500);
@@ -196,7 +196,7 @@ impl AegisApp {
             let manual = poll.manual;
             self.update_poll = None;
             if manual {
-                self.set_status(updates::CHECK_TIMEOUT_NOTICE, true);
+                self.report(updates::CHECK_FAILED, updates::CHECK_TIMEOUT_NOTICE, Level::Hint);
             }
         } else {
             ctx.request_repaint_after(poll.next_read.saturating_duration_since(now));
@@ -208,7 +208,8 @@ impl AegisApp {
         self.update_poll = None;
         if manual {
             match updates::check_notice(&status) {
-                Some((text, error)) => self.set_status(text, error),
+                Some((text, true)) => self.report(updates::CHECK_FAILED, text, Level::Hint),
+                Some((text, false)) => self.set_status(text, false),
                 None => {
                     // Ausdrücklich gesucht: ein früheres „Später“ gilt dann nicht mehr.
                     self.update_dismissed = false;
@@ -219,13 +220,24 @@ impl AegisApp {
                 }
             }
         }
+        // Nicht bestätigt oder abgelehnt: Die Titelleiste nennt es nur kurz, die Liste ganz.
+        let banner = updates::banner_for(Some(&status), false);
+        if matches!(banner, Banner::Stale { .. } | Banner::Unconfirmed | Banner::Rejected { .. }) {
+            if let Some(text) = updates::banner_text(&banner) {
+                self.messages.add(&text, Level::Important, status.checked_at());
+            }
+        }
         self.update_status = Some(status);
+    }
+
+    pub(super) fn updater_not_started(&mut self, reason: &str) {
+        self.warn("Updater startet nicht", format!("Updater konnte nicht gestartet werden: {reason}"));
     }
 
     /// „Aktualisieren“: sperrt, startet den Updater und schließt die App, damit er sie ersetzen kann.
     pub(super) fn install_update(&mut self, ctx: &egui::Context) {
         let Some(updater) = self.updater.clone() else {
-            self.set_status("Updater konnte nicht gestartet werden: nicht gefunden", true);
+            self.updater_not_started("nicht gefunden");
             return;
         };
         if self.session.is_some() {
@@ -233,7 +245,7 @@ impl AegisApp {
         }
         match updates::spawn_install(&updater) {
             Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Close),
-            Err(e) => self.set_status(format!("Updater konnte nicht gestartet werden: {e}"), true),
+            Err(e) => self.updater_not_started(&e.to_string()),
         }
     }
 }
