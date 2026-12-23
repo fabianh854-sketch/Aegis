@@ -4,7 +4,13 @@ use std::fs;
 
 use eframe::egui::Pos2;
 
-use super::{entries::COPIED_FOR, pin::PinProof, update_check::UpdatePoll, *};
+use super::{
+    entries::COPIED_FOR,
+    extra_key::{Panel, Plan},
+    pin::PinProof,
+    update_check::UpdatePoll,
+    *,
+};
 
 /// Standard, solange nichts anderes gewählt ist.
 const AUTO_LOCK_AFTER: Duration = Duration::from_secs(5 * 60);
@@ -14,7 +20,12 @@ fn app(name: &str) -> (AegisApp, egui::Context) {
     let dir = std::env::temp_dir().join(format!("aegis-app-flow-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    let files = VaultFiles { vault: dir.join("vault.aegis"), state: dir.join("Stand").join("vault-state.dat") };
+    let local = dir.join("Stand");
+    let files = VaultFiles {
+        vault: dir.join("vault.aegis"),
+        state: local.join("vault-state.dat"),
+        key: local.join("vault-key.dat"),
+    };
     (app_at(Ok(files)), egui::Context::default())
 }
 
@@ -23,6 +34,7 @@ fn app_at(files: Result<VaultFiles, String>) -> AegisApp {
     let kdf = KdfParams { m_cost: 8, t_cost: 1, p_cost: 1 };
     let mut app = AegisApp { files, kdf, ..AegisApp::default() };
     app.load_master_attempts();
+    app.check_extra_key();
     app
 }
 
@@ -35,7 +47,8 @@ fn settle_at(app: &mut AegisApp, ctx: &egui::Context, now: Instant) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         app.poll_unlock_tasks(ctx, now);
-        if app.pending.is_none() && app.pin_wrap.is_none() {
+        app.poll_extra_key(ctx);
+        if app.pending.is_none() && app.pin_wrap.is_none() && app.extra_key.task.is_none() {
             return;
         }
         assert!(Instant::now() < deadline, "Hintergrund-Job wurde nicht fertig");
@@ -2303,4 +2316,257 @@ fn many_messages_stay_inside_the_window() {
     });
     let card = card.expect("Karte der Liste");
     assert!(card.bottom() <= 548.0 && card.bottom() > 500.0 && card.right() <= 880.0, "{card:?}");
+}
+
+/// Trägt das Master-Passwort (und für `Show` die PIN) ein und wartet auf den Hintergrund-Job.
+fn prepare(app: &mut AegisApp, ctx: &egui::Context, plan: Plan, master: &str, pin: &str) {
+    app.extra_key.panel = Panel::Password(plan);
+    *app.extra_key.master = master.into();
+    *app.extra_key.pin = pin.into();
+    app.prepare_extra_key(ctx, plan, Instant::now());
+    settle(app, ctx);
+}
+
+/// Schaltet die Zusatznummer ein oder wechselt sie und gibt den Notfallcode zurück.
+fn new_code(app: &mut AegisApp, ctx: &egui::Context, plan: Plan) -> String {
+    prepare(app, ctx, plan, MASTER, "");
+    let Panel::WriteDown(plan, switch) = std::mem::take(&mut app.extra_key.panel) else { panic!("{}", app.status) };
+    let code = switch.code().unwrap().to_string();
+    app.extra_key.panel = Panel::TypeBack(plan, switch);
+    *app.extra_key.typed = code.to_lowercase();
+    app.finish_extra_key(ctx);
+    assert!(matches!(app.extra_key.panel, Panel::Done(_)), "{}", app.status);
+    settle(app, ctx);
+    code
+}
+
+/// Tresor mit Zusatznummer und dem Eintrag „Bank“, offen, samt Notfallcode.
+fn with_extra_key(name: &str) -> (AegisApp, egui::Context, String) {
+    let (mut app, ctx) = ready(name);
+    save_entry(&mut app, "Bank");
+    let code = new_code(&mut app, &ctx, Plan::TurnOn);
+    (app, ctx, code)
+}
+
+#[test]
+fn extra_key_is_switched_on_only_after_typing_the_code() {
+    let (mut app, ctx) = ready("extra-on");
+    prepare(&mut app, &ctx, Plan::TurnOn, "", "");
+    assert_eq!(app.status, "Bitte das Master-Passwort eingeben");
+    prepare(&mut app, &ctx, Plan::TurnOn, "falsch", "");
+    assert_eq!(app.status, "Falsches Master-Passwort – noch 4 Versuche, dann 60 Sekunden Wartezeit");
+    assert!(app.extra_key.master.is_empty());
+
+    prepare(&mut app, &ctx, Plan::TurnOn, MASTER, "");
+    assert_eq!(app.restore_attempts.count(), 0, "richtig: von vorn zählen");
+    let Panel::WriteDown(plan, switch) = std::mem::take(&mut app.extra_key.panel) else { panic!("{}", app.status) };
+    let code = switch.code().unwrap().to_string();
+    app.extra_key.panel = Panel::TypeBack(plan, switch);
+    let wrong = format!("{}{}", &code[..31], if code.ends_with('7') { '8' } else { '7' });
+    for typed in ["", &code[..4], &wrong] {
+        *app.extra_key.typed = typed.into();
+        app.finish_extra_key(&ctx);
+        assert_eq!(app.status, "Der Notfallcode stimmt so nicht. Bitte prüfe ihn auf Vertipper");
+        assert!(matches!(app.extra_key.panel, Panel::TypeBack(..)));
+        assert_eq!(app.session.as_ref().unwrap().extra_key_start(), None);
+    }
+    *app.extra_key.typed = code.clone();
+    app.finish_extra_key(&ctx);
+    assert_eq!(app.status, "Zusatznummer eingeschaltet");
+    assert!(app.extra_key.typed.is_empty());
+    settle(&mut app, &ctx);
+
+    // PIN und Master-Passwort reichen auf diesem PC wie bisher.
+    app.lock(&ctx);
+    assert_eq!(app.code_start, None);
+    pin(&mut app, &ctx, "482915");
+    assert_eq!(app.session.as_ref().unwrap().extra_key_start().as_deref(), Some(&code[..4]));
+    app.lock(&ctx);
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_some());
+}
+
+#[test]
+fn code_can_be_shown_renewed_and_switched_off() {
+    let (mut app, ctx, code) = with_extra_key("extra-manage");
+    prepare(&mut app, &ctx, Plan::Show, MASTER, "");
+    assert_eq!(app.status, "Bitte auch die PIN eingeben");
+    assert_eq!(app.restore_attempts.count(), 0);
+    prepare(&mut app, &ctx, Plan::Show, MASTER, "000000");
+    assert_eq!(app.status, "Falsche PIN – noch 4 Versuche, dann 60 Sekunden Wartezeit");
+    prepare(&mut app, &ctx, Plan::Show, MASTER, "482915");
+    let Panel::Code(shown) = &app.extra_key.panel else { panic!("{}", app.status) };
+    assert_eq!(shown.as_str(), code);
+
+    let renewed = new_code(&mut app, &ctx, Plan::Renew);
+    assert_eq!(app.status, "Notfallcode gewechselt");
+    assert_ne!(renewed, code);
+
+    prepare(&mut app, &ctx, Plan::TurnOff, MASTER, "");
+    assert_eq!(app.status, "Zusatznummer ausgeschaltet");
+    assert!(matches!(app.extra_key.panel, Panel::Done(Plan::TurnOff)));
+    assert!(!app.files.as_ref().unwrap().key.exists());
+    app.lock(&ctx);
+    pin(&mut app, &ctx, "482915");
+    assert_eq!(titles(&app), ["Bank"], "die PIN gilt auch nach dem Wechsel");
+}
+
+/// Sperren und das Verlassen der Einstellungen lassen vom Notfallcode nichts zurück.
+#[test]
+fn code_is_forgotten_when_leaving_or_locking() {
+    let (mut app, ctx, _) = with_extra_key("extra-forget");
+    theme::install_fonts(&ctx);
+    theme::apply(&ctx);
+    app.nav = Nav::Settings;
+    let leave: [fn(&mut AegisApp, &egui::Context); 2] = [|app, _| app.nav = Nav::Entries, |app, ctx| app.lock(ctx)];
+    for leave in leave {
+        prepare(&mut app, &ctx, Plan::Show, MASTER, "482915");
+        assert!(matches!(app.extra_key.panel, Panel::Code(_)));
+        *app.extra_key.typed = "NF6Y".into();
+        frame(&mut app, &ctx, Instant::now(), vec![]);
+        assert!(matches!(app.extra_key.panel, Panel::Code(_)), "in den Einstellungen bleibt er stehen");
+        leave(&mut app, &ctx);
+        frame(&mut app, &ctx, Instant::now(), vec![]);
+        assert!(matches!(app.extra_key.panel, Panel::Closed) && app.extra_key.typed.is_empty());
+        app.nav = Nav::Settings;
+    }
+    // Auch ein Ergebnis, das erst nach dem Sperren fertig wird, kommt nicht mehr an.
+    pin(&mut app, &ctx, "482915");
+    app.extra_key.panel = Panel::Password(Plan::Show);
+    *app.extra_key.master = MASTER.into();
+    *app.extra_key.pin = "482915".into();
+    app.prepare_extra_key(&ctx, Plan::Show, Instant::now());
+    app.lock(&ctx);
+    settle(&mut app, &ctx);
+    assert!(app.extra_key.task.is_none() && matches!(app.extra_key.panel, Panel::Closed));
+}
+
+/// Fehlt die Nummer, darf das nie als falsches Master-Passwort zählen, auch nicht mit eingeschaltetem Löschen.
+#[test]
+fn missing_number_asks_for_the_code_and_never_counts_as_a_failure() {
+    let (app, ctx, code) = with_extra_key("extra-lost");
+    let files = app.files.clone().unwrap();
+    drop(app);
+    fs::remove_file(&files.key).unwrap();
+    let mut app = app_at(Ok(files.clone()));
+    app.persisted.delete_vault_after_failures = true;
+    assert_eq!(app.code_start.as_deref(), Some(&code[..4]));
+    let other = {
+        let (_, _, other) = with_extra_key("extra-lost-other");
+        other
+    };
+    let swapped = format!("{}{}", &code[1..2], &code[..1]) + &code[2..];
+    for _ in 0..3 {
+        for typed in ["", "ABCD", swapped.as_str(), &other] {
+            *app.code = typed.into();
+            master(&mut app, &ctx, MASTER);
+            assert!(app.session.is_none() && app.status_error, "{typed}: {}", app.status);
+            assert_eq!(app.master_attempts.count(), 0, "{typed}: {}", app.status);
+        }
+    }
+    assert!(app.status.ends_with(&format!("Sie braucht den Code, der mit {} beginnt", &code[..4])), "{}", app.status);
+    assert!(files.vault.exists());
+
+    // Richtiger Code, falsches Passwort: ein echter Fehlversuch.
+    *app.code = code.clone();
+    master(&mut app, &ctx, "falsch");
+    assert_eq!(app.master_attempts.count(), 1);
+    master(&mut app, &ctx, MASTER);
+    assert_eq!(titles(&app), ["Bank"], "{}", app.status);
+    assert!(app.code.is_empty());
+    app.lock(&ctx);
+    app.pin_lock = None;
+    assert_eq!(app.code_start, None, "die Nummer ist wieder gespeichert");
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_some());
+}
+
+/// Verschwindet die Nummer im laufenden Betrieb, zeigt der erste Versuch das Feld und kostet nichts.
+#[test]
+fn number_lost_while_locked_brings_up_the_field() {
+    let (mut app, ctx, code) = with_extra_key("extra-late");
+    app.lock(&ctx);
+    app.use_master = true;
+    fs::write(&app.files.as_ref().unwrap().key, "kaputt").unwrap();
+    master(&mut app, &ctx, MASTER);
+    assert_eq!(app.code_start.as_deref(), Some(&code[..4]));
+    assert_eq!((app.master_attempts.count(), app.password.as_str()), (0, MASTER), "das Passwort bleibt stehen");
+}
+
+#[test]
+fn backup_on_a_new_pc_needs_the_code() {
+    let (old, _, code) = with_extra_key("extra-old-pc");
+    let source = vault_path(&old);
+    let (mut app, ctx) = app("extra-new-pc");
+    assert_eq!(app.code_start, None);
+    let now = Instant::now();
+    check_backup_at(&mut app, &ctx, &source, (MASTER, "482915"), now);
+    assert_eq!(app.status, format!("Bitte auch den Notfallcode eingeben, der mit {} beginnt", &code[..4]));
+    *app.code = code.clone();
+    app.check_backup(ctx.clone(), now);
+    settle(&mut app, &ctx);
+    assert!(matches!(app.gate, Some(Gate::Backup { .. })), "{}", app.status);
+    assert!(app.code.is_empty());
+    app.restore_backup(&ctx, now);
+    settle(&mut app, &ctx);
+    assert_eq!(titles(&app), ["Bank"]);
+    assert_eq!(app.session.as_ref().unwrap().extra_key_start().as_deref(), Some(&code[..4]));
+}
+
+#[test]
+fn vault_without_its_number_is_refused_like_an_outdated_one() {
+    let (mut app, ctx) = ready("extra-downgrade");
+    let plain = fs::read(vault_path(&app)).unwrap();
+    new_code(&mut app, &ctx, Plan::TurnOn);
+    app.lock(&ctx);
+    app.pin_lock = None;
+    fs::write(vault_path(&app), plain).unwrap();
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_none() && app.status.contains("ohne Zusatznummer gespeichert"), "{}", app.status);
+    assert_eq!(app.master_attempts.count(), 0);
+}
+
+#[test]
+fn deleting_after_failures_removes_the_number_too() {
+    let (mut app, ctx, _) = with_extra_key("extra-destroy");
+    app.persisted.delete_vault_after_failures = true;
+    app.lock(&ctx);
+    app.use_master = true;
+    for _ in 0..5 {
+        master(&mut app, &ctx, "falsch");
+    }
+    let files = app.files.clone().unwrap();
+    assert!(!files.vault.exists() && !files.key.exists());
+}
+
+/// Tippt `text` in das Feld für den Notfallcode, samt Kopieren, Ausschneiden und Einfügen.
+#[test]
+fn code_field_groups_the_input_and_keeps_it_out_of_the_clipboard() {
+    let ctx = egui::Context::default();
+    let mut text = Zeroizing::new(String::new());
+    let id = "test_code";
+    let mut frame = |events: Vec<egui::Event>, paste: bool| {
+        ctx.memory_mut(|m| m.request_focus(Id::new(id)));
+        let input = egui::RawInput { events, ..Default::default() };
+        let mut enter = false;
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default()
+                .show(ctx, |ui| enter = super::secret_fields::code_field(ui, true, &mut text, id, paste));
+        });
+        assert_eq!(out.platform_output.copied_text, "");
+        (text.to_string(), enter)
+    };
+    let press = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    frame(vec![], false);
+    for c in "nf6yo".chars() {
+        frame(vec![egui::Event::Text(c.into())], false);
+    }
+    assert_eq!(frame(vec![], false).0, "NF6Y 0");
+    assert_eq!(frame(vec![egui::Event::Text("r".into())], false).0, "NF6Y 0R", "der Cursor bleibt am Ende");
+    let all = press(egui::Key::A, egui::Modifiers::COMMAND);
+    assert_eq!(frame(vec![all.clone(), egui::Event::Copy, egui::Event::Cut], false).0, "NF6Y 0R");
+    assert_eq!(frame(vec![all.clone(), egui::Event::Paste("ABCD".into())], false).0, "NF6Y 0R");
+    assert_eq!(frame(vec![all, egui::Event::Paste("abcd-efgh".into())], true).0, "ABCD EFGH");
+    let (after, enter) = frame(vec![press(egui::Key::Enter, egui::Modifiers::NONE)], false);
+    assert!(enter && after == "ABCD EFGH");
 }

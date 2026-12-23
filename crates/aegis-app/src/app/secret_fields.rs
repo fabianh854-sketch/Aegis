@@ -1,6 +1,8 @@
-//! Eingabefelder für Master-Passwort und PIN und das Löschen ihres Textverlaufs.
+//! Eingabefelder für Master-Passwort, PIN und Notfallcode und das Löschen ihres Textverlaufs.
 
-use eframe::egui::{self, FontId, Margin};
+use aegis_core::tidy_code;
+use eframe::egui::{self, text::CCursor, text::CCursorRange, FontId, Margin};
+use zeroize::Zeroizing;
 
 use crate::pin_rules::PIN_LEN;
 
@@ -17,6 +19,12 @@ pub(super) const CURRENT_PIN_ID: &str = "current_pin";
 pub(super) const PIN_MASTER_ID: &str = "pin_master";
 pub(super) const NEW_PIN_ID: &str = "new_pin";
 pub(super) const NEW_PIN_CONFIRM_ID: &str = "new_pin_confirm";
+/// Notfallcode im Sperrbildschirm und beim Wiederherstellen.
+pub(super) const UNLOCK_CODE_ID: &str = "unlock_code";
+pub(super) const EXTRA_KEY_MASTER_ID: &str = "extra_key_master";
+pub(super) const EXTRA_KEY_PIN_ID: &str = "extra_key_pin";
+/// Abtippen des neuen Notfallcodes.
+pub(super) const EXTRA_KEY_CODE_ID: &str = "extra_key_code";
 
 /// Passwortfeld wie im Entwurf: 44 px hoch, Punkte in Monospace.
 /// Die feste `id` erlaubt, den Zustand des Felds später mit [`forget_text_edits`] zu löschen.
@@ -37,6 +45,62 @@ pub(super) fn pin_input<'t>(text: &'t mut String, id: &str) -> egui::TextEdit<'t
 /// Entfernt alles außer Ziffern (z. B. eingefügter Text mit Leerzeichen).
 pub(super) fn keep_digits(text: &mut String) {
     text.retain(|c| c.is_ascii_digit());
+}
+
+const GROUP: usize = 4;
+const GROUPS_PER_LINE: usize = 4;
+
+/// Notfallcode in zwei Zeilen zu vier Gruppen, so wie er auch angezeigt wird.
+pub(super) fn grouped_code(code: &str) -> Zeroizing<String> {
+    let mut text = Zeroizing::new(String::with_capacity(code.len() + code.len() / GROUP));
+    for (i, c) in code.chars().enumerate() {
+        if i > 0 && i % GROUP == 0 {
+            text.push(if i % (GROUP * GROUPS_PER_LINE) == 0 { '\n' } else { ' ' });
+        }
+        text.push(c);
+    }
+    text
+}
+
+/// Feld für den Notfallcode. Die Eingabe wird beim Tippen in Gruppen aufgeteilt. Sie bleibt lesbar, damit
+/// man sie mit dem Zettel vergleichen kann, lässt sich aber nicht kopieren; ohne `paste` auch nicht
+/// einfügen, weil nur Abtippen zeigt, dass der Zettel stimmt. `true`, wenn Enter gedrückt wurde.
+pub(super) fn code_field(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    text: &mut Zeroizing<String>,
+    id: &str,
+    paste: bool,
+) -> bool {
+    let id = egui::Id::new(id);
+    let mut enter = false;
+    if ui.memory(|m| m.has_focus(id)) {
+        ui.input_mut(|i| {
+            i.events.retain(|event| match event {
+                egui::Event::Copy | egui::Event::Cut => false,
+                egui::Event::Paste(_) => paste,
+                _ => true,
+            });
+            enter = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
+        });
+    }
+    let field = egui::TextEdit::multiline(&mut **text)
+        .id(id)
+        .font(FontId::monospace(15.0))
+        .margin(Margin::symmetric(14.0, 12.0))
+        .desired_rows(2)
+        .desired_width(f32::INFINITY);
+    let mut output = ui.add_enabled_ui(enabled, |ui| field.show(ui)).inner;
+    if output.response.changed() {
+        let cursor = output.cursor_range.map_or(usize::MAX, |range| range.primary.ccursor.index);
+        let before = tidy_code(&Zeroizing::new(text.chars().take(cursor).collect::<String>())).len();
+        *text = grouped_code(&tidy_code(text));
+        // Der Cursor bleibt hinter demselben Zeichen, auch wenn davor eine Lücke dazugekommen ist.
+        let at = CCursor::new(before + before.saturating_sub(1) / GROUP);
+        output.state.cursor.set_char_range(Some(CCursorRange::one(at)));
+        output.state.store(ui.ctx(), id);
+    }
+    enter && enabled
 }
 
 /// Löscht den gespeicherten egui-Zustand dieser Textfelder. Er enthält den Undo-Verlauf mit
@@ -63,5 +127,14 @@ mod tests {
         let mut s = String::from(" 48-29 15x");
         keep_digits(&mut s);
         assert_eq!(s, "482915");
+    }
+
+    #[test]
+    fn code_is_grouped_in_two_lines() {
+        assert_eq!(grouped_code("").as_str(), "");
+        assert_eq!(grouped_code("ABCD").as_str(), "ABCD");
+        assert_eq!(grouped_code("ABCDE").as_str(), "ABCD E");
+        let text = grouped_code("0123456789ABCDEFGHJKMNPQRSTVWXYZ");
+        assert_eq!(text.as_str(), "0123 4567 89AB CDEF\nGHJK MNPQ RSTV WXYZ");
     }
 }

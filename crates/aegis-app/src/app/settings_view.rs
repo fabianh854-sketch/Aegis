@@ -8,6 +8,7 @@ use eframe::egui::{self, RichText};
 use zeroize::Zeroize;
 
 use super::{
+    extra_key::extra_key_problem,
     pin::PinProof,
     secret_fields::{
         forget_text_edits, keep_digits, password_input, pin_input, CURRENT_MASTER_ID, CURRENT_PIN_ID,
@@ -160,6 +161,8 @@ impl AegisApp {
                 ui.add_space(8.0);
             });
 
+            self.extra_key_row(ui);
+
             let shown = match &self.files {
                 Ok(files) => files.vault.display().to_string(),
                 Err(problem) => problem.clone(),
@@ -176,7 +179,9 @@ impl AegisApp {
                 ui.label(
                     RichText::new("Argon2id zur Schlüsselableitung, XChaCha20-Poly1305 zur Verschlüsselung").size(14.0),
                 );
-                ui.label(theme::muted("vault.aegis · AEGS · v1", 13.0).monospace());
+                let extra_key = self.session.as_ref().is_some_and(|s| s.extra_key_start().is_some());
+                let format = if extra_key { "vault.aegis · AEGS · v2" } else { "vault.aegis · AEGS · v1" };
+                ui.label(theme::muted(format, 13.0).monospace());
             });
         });
 
@@ -297,7 +302,9 @@ impl AegisApp {
                     ),
                 }
             }
-            Err(AegisError::WrongPassword) => self.set_status(AegisError::WrongPassword.to_string(), true),
+            Err(e @ (AegisError::WrongPassword | AegisError::ExtraKeyMissing { .. })) => {
+                self.set_status(extra_key_problem(&e), true)
+            }
             Err(e) => self.warn("Speichern fehlgeschlagen", format!("Speichern fehlgeschlagen: {e}")),
         }
     }

@@ -2,6 +2,7 @@
 //! Jede Ansicht steht in einem eigenen Untermodul.
 
 mod entries;
+mod extra_key;
 mod generator_view;
 mod messages;
 mod pin;
@@ -29,6 +30,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use self::{
     entries::Editor,
+    extra_key::ExtraKeyForm,
     messages::{mark_center, Level, Messages, MARK_WIDTH},
     restore::Gate,
     secret_fields::forget_all_text_edits,
@@ -123,6 +125,11 @@ pub struct AegisApp {
     pin_lock: Option<PinLock>,
     /// Baut `pin_lock` im Hintergrund (Argon2), solange der Tresor offen ist.
     pin_wrap: Option<Task<PinLock>>,
+    /// Notfallcode im Sperrbildschirm und beim Wiederherstellen.
+    code: Zeroizing<String>,
+    /// Die Zusatznummer der Tresordatei (oder des gewählten Backups) fehlt auf diesem PC: So beginnt der
+    /// Notfallcode, der dann nötig ist.
+    code_start: Option<String>,
     /// Falsche PINs seit dem letzten Entsperren und ihre Wartezeiten.
     pin_guard: PinGuard,
     /// Falsche Master-Passwörter seit dem letzten Entsperren; bleiben über einen Neustart erhalten.
@@ -201,6 +208,7 @@ pub struct AegisApp {
     /// Neue PIN: in den Einstellungen und bei der Ersteinrichtung der PIN.
     new_pin: Zeroizing<String>,
     new_pin_confirm: Zeroizing<String>,
+    extra_key: ExtraKeyForm,
     // Updates
     updater: Option<PathBuf>,
     update_poll: Option<UpdatePoll>,
@@ -215,7 +223,7 @@ pub struct AegisApp {
     install_failure: Option<String>,
 }
 
-/// Tresor unter `%APPDATA%`, gemerkter Stand getrennt davon unter `%LOCALAPPDATA%`.
+/// Tresor unter `%APPDATA%`, gemerkter Stand und Zusatznummer getrennt davon unter `%LOCALAPPDATA%`.
 /// Kein Rückfall auf das aktuelle Verzeichnis: der Tresor soll nie an einem zufälligen Ort landen.
 fn default_files() -> Result<VaultFiles, String> {
     let dir = |name: &str| {
@@ -224,7 +232,12 @@ fn default_files() -> Result<VaultFiles, String> {
             .map(|base| PathBuf::from(base).join("Aegis"))
             .ok_or_else(|| format!("{name} nicht gesetzt – Speicherort unbekannt"))
     };
-    Ok(VaultFiles { vault: dir("APPDATA")?.join("vault.aegis"), state: dir("LOCALAPPDATA")?.join("vault-state.dat") })
+    let local = dir("LOCALAPPDATA")?;
+    Ok(VaultFiles {
+        vault: dir("APPDATA")?.join("vault.aegis"),
+        state: local.join("vault-state.dat"),
+        key: local.join("vault-key.dat"),
+    })
 }
 
 impl Default for AegisApp {
@@ -240,6 +253,8 @@ impl Default for AegisApp {
             pin: Zeroizing::default(),
             pin_lock: None,
             pin_wrap: None,
+            code: Zeroizing::default(),
+            code_start: None,
             pin_guard: PinGuard::default(),
             master_attempts: MasterAttempts::default(),
             restore_attempts: MasterAttempts::default(),
@@ -289,6 +304,7 @@ impl Default for AegisApp {
             pin_master: Zeroizing::default(),
             new_pin: Zeroizing::default(),
             new_pin_confirm: Zeroizing::default(),
+            extra_key: ExtraKeyForm::default(),
             updater: None,
             update_poll: None,
             update_status: None,
@@ -306,6 +322,7 @@ impl AegisApp {
         let mut app = Self { settings_path: settings::path(), ..Self::default() };
         app.reload_persisted();
         app.load_master_attempts();
+        app.check_extra_key();
         app.updater = updates::updater_path();
         updates::sync_registered_version();
         // Genau einmal und vor der Startprüfung lesen: Diese überschreibt update.json gleich.
@@ -381,6 +398,7 @@ impl AegisApp {
         self.poll_update_status(ctx, now);
         self.advance_splash(ctx, now);
         self.poll_unlock_tasks(ctx, now);
+        self.poll_extra_key(ctx);
 
         // Ein Fenster ohne Windows-Rahmen: eigener Rand mit Radius 12 und eigene Titelleiste.
         let window = egui::Frame::none()
@@ -434,6 +452,10 @@ impl AegisApp {
             let mut content_ui = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
             let ui = &mut content_ui;
             let page = self.current_page();
+            // Ein Notfallcode bleibt nur stehen, solange man die Einstellungen ansieht.
+            if page != Page::Overview(Nav::Settings) && !matches!(self.extra_key.panel, extra_key::Panel::Closed) {
+                self.close_extra_key(ctx);
+            }
             if page.is_locked() {
                 // Ohne Seitenleiste steht das Update-Symbol dort, wo sonst „Sperren“ ist.
                 let left_bottom = content.left_bottom() + egui::vec2(10.0, -PAGE_MARGIN);
@@ -644,6 +666,8 @@ impl AegisApp {
         self.new_master.zeroize();
         self.new_master_confirm.zeroize();
         self.pin.zeroize();
+        self.code.zeroize();
+        self.extra_key = ExtraKeyForm::default();
         self.current_pin.zeroize();
         self.pin_master.zeroize();
         self.new_pin.zeroize();
@@ -663,6 +687,7 @@ impl AegisApp {
         self.show_master_form = false;
         self.show_pin_form = false;
         self.pin_forgotten = false;
+        self.check_extra_key();
         self.status.clear();
         self.messages.lock();
         self.update_open = false;

@@ -1,0 +1,67 @@
+# Freiwillige Zusatznummer – Design
+
+Stand: 2026-12-23 · Basis: v0.4.0 (`372116a`), geplant für v0.5.0
+
+## Absicht
+
+Wer `vault.aegis` kopiert, kann auf dem eigenen PC beliebig viele Master-Passwörter ausprobieren. Mit der
+Zusatznummer nützt die Datei allein nichts mehr: In den Schlüssel gehen zusätzlich 128 Bit Zufall ein, die
+nur auf dem PC des Nutzers und auf seinem Zettel stehen.
+
+## Vorgaben
+
+- Freiwillig, standardmäßig aus, mit deutlicher Warnung (Entscheidung Fabian).
+- Der Notfallcode ist nur zum Aufschreiben da: keine Datei, kein Knopf zum Kopieren (Entscheidung Fabian).
+- Er lässt sich später mit Master-Passwort und PIN noch einmal anzeigen (Entscheidung Fabian).
+- Die Verschlüsselung wird an keiner Stelle schwächer. Tresore ohne Zusatznummer bleiben unverändert.
+- Weder ein Absturz noch ein Vertipper darf den Tresor kosten.
+
+## Lösung
+
+1. **Schlüssel:** Argon2id mit denselben Parametern wie bisher. Die Nummer ist der geheime Zusatz (Parameter K
+   aus RFC 9106). Ein leerer Zusatz ergäbe denselben Schlüssel wie keiner, deshalb hat die Nummer einen Typ mit
+   fester Länge.
+2. **Dateiformat 2:** wie Format 1, der Kopf ist um eine Kennung (20 Bit Zufall) länger. Der ganze Kopf ist
+   Associated Data. Nur Tresore mit Zusatznummer haben Format 2.
+3. **Notfallcode:** 32 Zeichen Crockford Base32 aus Kennung (20 Bit), Nummer (128 Bit) und Prüfsumme (12 Bit).
+   Die ersten vier Zeichen sind die Kennung: So sagt Aegis, welcher Zettel zu einer Datei gehört.
+4. **Ablage:** `%LOCALAPPDATA%\Aegis\vault-key.dat`, mit DPAPI für das Windows-Konto geschützt und an einen
+   eigenen Zweck gebunden. Getrennt vom Tresor, damit eine Kopie des Tresorordners die Nummer nicht enthält.
+
+## Umstellen
+
+| Schritt | `vault-key.dat` | Tresor |
+|---|---|---|
+| vorher | bisherige Nummer (oder keine) | bisheriger Schlüssel |
+| 1. neue Nummer sichern | bisherige + neue „Wechsel läuft“ | bisheriger Schlüssel |
+| 2. Tresor schreiben und zur Probe öffnen | wie 1 | neuer Schlüssel |
+| 3. `.bak` ersetzen, `.old` löschen | wie 1 | neuer Schlüssel |
+| 4. aufräumen | nur die neue | neuer Schlüssel |
+
+Nach jedem Schritt passt eine gespeicherte Nummer zur Datei. Nach einem Absturz entscheidet die Kennung im
+Dateikopf, welche gilt; das nächste Öffnen holt Schritt 3 und 4 nach. Beim Ausschalten steht die bisherige
+Nummer auf „Wechsel läuft“, bis der Tresor ohne sie geschrieben ist.
+
+## Entscheidungen im Detail
+
+- **Datei ohne Zusatznummer** wird abgelehnt, wenn der PC eine aktive Nummer hat. Sonst ließe sich der Schutz
+  mit einer Datei von vorher umgehen. Als Backup kann der Nutzer sie zurückholen; geschrieben wird dann mit Nummer.
+- **Fehlende Nummer, Vertipper, falscher Zettel** stehen fest, bevor das Passwort geprüft wird, und sind nie ein
+  Fehlversuch. Sonst könnte „Tresor löschen nach 5“ zuschlagen, weil Windows die Nummer verloren hat.
+- **Einschalten, Wechseln, Ausschalten, Anzeigen** verlangen das Master-Passwort und zählen Fehlversuche mit den
+  üblichen Wartezeiten. Der Tresor wird dabei nie gelöscht.
+- **Zwischenablage:** Der angezeigte Code ist nicht markierbar, aus dem Eingabefeld lässt sich nichts kopieren. Beim
+  Abtippen nach dem Einschalten ist auch Einfügen gesperrt: Nur Abtippen zeigt, dass der Zettel stimmt.
+- **Arbeitsspeicher:** Nummer und Schlüssel liegen auf dem Heap und werden vor der Freigabe überschrieben. Argon2
+  und die Prüfsumme rechnen auf einem eigenen Stack, den Windows danach freigibt. Die offene Sitzung hält die Nummer
+  nicht; gebraucht wird sie nur kurz. Beim Sperren und beim Verlassen der Einstellungen ist der Code weg.
+- **Neuer Tresor** nach einem gelöschten beginnt ohne Zusatznummer; eine übrig gebliebene wird gelöscht.
+
+## Grenzen
+
+- Schadsoftware im Windows-Konto des Nutzers kann die Nummer lesen, wie auch alles andere in Aegis.
+- Kopien von vor dem Einschalten bleiben allein mit dem Master-Passwort lesbar.
+- Ohne Notfallcode und ohne den bisherigen PC ist der Tresor verloren.
+- Setzt ein Administrator das Windows-Passwort zurück, kann Windows den Kontoschutz verlieren. Dann hilft der Notfallcode.
+- Die Prüfsumme bemerkt nicht jeden Vertipper (im Mittel rutscht einer von 4096 durch). Das zählt dann als falsches
+  Master-Passwort.

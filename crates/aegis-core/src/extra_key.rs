@@ -90,7 +90,7 @@ impl ExtraKey {
         let check = self.check()?;
         let halves = self.tag.0.iter().chain(self.number.iter()).flat_map(|b| [b >> 4, b & 15]).skip(1);
         for (i, half) in halves.chain(check).enumerate() {
-            bytes[i / 2] |= if i % 2 == 0 { half << 4 } else { half };
+            bytes[i / 2] |= if i.is_multiple_of(2) { half << 4 } else { half };
         }
         let mut code = Zeroizing::new(String::with_capacity(CODE_LEN));
         for i in 0..CODE_LEN {
@@ -116,7 +116,7 @@ impl ExtraKey {
         if count != CODE_LEN {
             return Err(AegisError::CodeTypo);
         }
-        let half = |i: usize| bytes[i / 2] >> (if i % 2 == 0 { 4 } else { 0 }) & 15;
+        let half = |i: usize| bytes[i / 2] >> (if i.is_multiple_of(2) { 4 } else { 0 }) & 15;
         let mut key = ExtraKey::zero(KeyTag([half(0), half(1) << 4 | half(2), half(3) << 4 | half(4)]));
         for (i, byte) in key.number.iter_mut().enumerate() {
             *byte = half(5 + 2 * i) << 4 | half(6 + 2 * i);
@@ -156,6 +156,16 @@ fn code_value(c: char) -> Option<u8> {
         c => c,
     };
     ALPHABET.iter().position(|&a| char::from(a) == c).and_then(|i| u8::try_from(i).ok())
+}
+
+/// Was von einer Eingabe zum Notfallcode gehört, in seiner Schreibweise und höchstens [`CODE_LEN`] Zeichen.
+/// Alles andere fällt weg.
+pub fn tidy_code(text: &str) -> Zeroizing<String> {
+    let mut code = Zeroizing::new(String::with_capacity(CODE_LEN));
+    for value in text.chars().filter_map(code_value).take(CODE_LEN) {
+        code.push(char::from(ALPHABET[usize::from(value)]));
+    }
+    code
 }
 
 #[cfg(test)]
@@ -245,5 +255,11 @@ mod tests {
         for _ in 0..50 {
             assert!(KeyTag::parse(ExtraKey::random().unwrap().tag().bytes()).is_some());
         }
+    }
+
+    #[test]
+    fn tidy_code_keeps_only_what_belongs_to_a_code() {
+        assert_eq!(tidy_code(" nf6y-o1Il\nu?ä ").as_str(), "NF6Y0111");
+        assert_eq!(tidy_code(&"A".repeat(40)).len(), CODE_LEN);
     }
 }

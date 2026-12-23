@@ -14,7 +14,7 @@ mod vault;
 pub use alloc::ZeroizingAlloc;
 pub use crypto::KdfParams;
 pub use error::AegisError;
-pub use extra_key::{ExtraKey, CODE_LEN};
+pub use extra_key::{tidy_code, ExtraKey, CODE_LEN};
 pub use freshness::VaultFiles;
 pub use pin::{PinKey, PinLock};
 pub use session::{

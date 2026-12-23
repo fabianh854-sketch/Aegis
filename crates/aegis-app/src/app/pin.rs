@@ -8,6 +8,7 @@ use eframe::egui;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
+    extra_key::extra_key_problem,
     restore::attempts_key,
     secret_fields::{
         forget_text_edits, keep_digits, pin_input, CURRENT_PIN_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, PIN_MASTER_ID,
@@ -242,7 +243,7 @@ impl AegisApp {
             Err(AegisError::WrongPassword) => self.set_restore_failure("Falsches Master-Passwort"),
             Err(e) => {
                 self.restore_attempts.cancel(&key);
-                self.set_status(e.to_string(), true);
+                self.set_status(extra_key_problem(&e), true);
             }
         }
         false

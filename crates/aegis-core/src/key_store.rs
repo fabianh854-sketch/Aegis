@@ -67,11 +67,11 @@ impl Stored {
 pub(crate) fn load(path: &Path) -> Vec<Stored> {
     let read = || {
         let data = user_protect::unprotect(&fs::read(path).ok()?, Purpose::ExtraKey).ok()?;
-        let items = data.strip_prefix(&[VERSION])?;
-        if items.len() % ITEM_LEN != 0 || items.len() > MAX_ITEMS * ITEM_LEN {
+        let (items, rest) = data.strip_prefix(&[VERSION])?.as_chunks::<ITEM_LEN>();
+        if !rest.is_empty() || items.len() > MAX_ITEMS {
             return None;
         }
-        items.chunks_exact(ITEM_LEN).map(Stored::read).collect()
+        items.iter().map(|item| Stored::read(item)).collect()
     };
     read().unwrap_or_default()
 }
