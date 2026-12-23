@@ -195,17 +195,36 @@ impl AegisApp {
     }
 
     /// „Automatisch sperren“: Schalter und links daneben die Zeit. Ausgeschaltet ist sie blass und fest.
+    /// Ein Klick auf eine Zeit wählt sie nur vor; der Hinweis nennt bis „Übernehmen“ die geltende.
     fn auto_lock_row(&mut self, ui: &mut egui::Ui) {
-        let mut chosen = self.persisted.lock_after;
-        let hint = format!("Nach {} Inaktivität", chosen.text());
-        setting_row(ui, "Automatisch sperren", Some(&hint), 72.0, |ui| {
+        if self.page_is_new(ui.ctx()) || !self.settings.auto_lock {
+            self.picked_lock_after = None;
+        }
+        let current = self.persisted.lock_after;
+        let mut picked = self.picked_lock_after.unwrap_or(current);
+        let hint = format!("Nach {} Inaktivität", current.text());
+        let apply = setting_row(ui, "Automatisch sperren", Some(&hint), 72.0, |ui| {
             toggle(ui, &mut self.settings.auto_lock);
             ui.add_space(16.0);
-            lock_time_choice(ui, &mut chosen, self.settings.auto_lock);
+            lock_time_choice(ui, &mut picked, self.settings.auto_lock);
+            let changed = picked != current && self.settings.auto_lock;
+            let shown = motion::switch(ui.ctx(), egui::Id::new("apply_lock_time"), changed);
+            if shown <= 0.0 {
+                return false;
+            }
+            ui.scope(|ui| {
+                ui.multiply_opacity(shown);
+                ui.add_enabled(changed, theme::accent_button("Übernehmen")).clicked()
+            })
+            .inner
         });
-        if chosen != self.persisted.lock_after {
-            self.persisted.lock_after = chosen;
-            self.save_persisted();
+        self.picked_lock_after = (picked != current).then_some(picked);
+        if apply {
+            self.picked_lock_after = None;
+            self.persisted.lock_after = picked;
+            if self.save_persisted() {
+                self.set_status(format!("Sperrt jetzt nach {}", picked.text()), false);
+            }
         }
     }
 
@@ -236,15 +255,17 @@ impl AegisApp {
         });
     }
 
-    /// Speichert die dauerhaften Einstellungen sofort; Fehler erscheinen rot in der Titelleiste.
-    fn save_persisted(&mut self) {
+    /// Speichert die dauerhaften Einstellungen sofort und sagt, ob das ging; Fehler erscheinen rot in der
+    /// Titelleiste.
+    fn save_persisted(&mut self) -> bool {
         let result = match &self.settings_path {
             Some(path) => settings::save(path, &self.persisted).map_err(|e| e.to_string()),
             None => Err("APPDATA nicht gesetzt".to_string()),
         };
-        if let Err(e) = result {
+        if let Err(e) = &result {
             self.warn("Einstellung nicht gespeichert", format!("Einstellung konnte nicht gespeichert werden: {e}"));
         }
+        result.is_ok()
     }
 
     pub(super) fn change_master(&mut self, ctx: &egui::Context) {

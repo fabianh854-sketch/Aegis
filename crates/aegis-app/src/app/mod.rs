@@ -183,6 +183,8 @@ pub struct AegisApp {
     persisted: settings::Persisted,
     /// Ort von `settings.json`; `None`, wenn er nicht bestimmt werden kann.
     settings_path: Option<PathBuf>,
+    /// Vorausgewählte Zeit bis zum automatischen Sperren. Sie gilt erst nach „Übernehmen“.
+    picked_lock_after: Option<settings::LockAfter>,
     /// Warnung vor dem Einschalten von „Tresor löschen“ ist offen.
     confirm_delete_vault: bool,
     show_master_form: bool,
@@ -269,6 +271,7 @@ impl Default for AegisApp {
             settings: Settings { auto_lock: true, clear_clipboard: true },
             persisted: settings::Persisted::default(),
             settings_path: None,
+            picked_lock_after: None,
             confirm_delete_vault: false,
             show_master_form: false,
             current_master: Zeroizing::default(),
@@ -642,6 +645,7 @@ impl AegisApp {
         self.pin_wrap = None;
         self.use_master = false;
         self.focus_pin = true;
+        self.picked_lock_after = None;
         self.confirm_delete_vault = false;
         self.show_master_form = false;
         self.show_pin_form = false;
