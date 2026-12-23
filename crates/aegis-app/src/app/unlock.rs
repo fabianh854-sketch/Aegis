@@ -12,7 +12,10 @@ use zeroize::Zeroize;
 
 use super::{
     secret_fields::{forget_text_edits, password_input, UNLOCK_CONFIRM_ID, UNLOCK_PASSWORD_ID, UNLOCK_PIN_ID},
-    widgets::{lock_column, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP, LOCK_MESSAGE_GAP, LOCK_TOP},
+    widgets::{
+        field_label, lock_column, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP, LOCK_MESSAGE_GAP,
+        LOCK_TOP,
+    },
     AegisApp, Nav, NOT_REMEMBERED,
 };
 use crate::{
@@ -71,7 +74,7 @@ impl AegisApp {
         ui.add_space(LOCK_FORM_GAP);
 
         let label = if first_start { "Master-Passwort (mind. 12 Zeichen)" } else { "Master-Passwort" };
-        ui.label(theme::muted(label, 13.0));
+        field_label(&mut ui, label);
         let shake = self.error_shake(ui.ctx());
         let first = motion::shifted(&mut ui, 1.0, shake, |ui| {
             ui.add_enabled(enabled, password_input(&mut self.password, UNLOCK_PASSWORD_ID))
@@ -80,7 +83,7 @@ impl AegisApp {
 
         if first_start {
             ui.add_space(LOCK_FIELD_GAP);
-            ui.label(theme::muted("Passwort bestätigen", 13.0));
+            field_label(&mut ui, "Passwort bestätigen");
             let second = ui.add_enabled(!busy, password_input(&mut self.confirm, UNLOCK_CONFIRM_ID));
             enter |= second.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         }
@@ -98,25 +101,20 @@ impl AegisApp {
         ui.add_space(LOCK_BUTTON_GAP);
 
         // Kam der Nutzer über „PIN vergessen?“ hierher, kann er zurück zur PIN.
-        if self.pin_lock.is_some() && !busy {
-            ui.vertical_centered(|ui| {
-                if ui.add(theme::link_button("Zurück zur PIN-Eingabe", theme::ACCENT, 13.0)).clicked() {
-                    self.use_master = false;
-                    self.focus_pin = true;
-                    self.password.zeroize();
-                    forget_text_edits(ui.ctx(), &[UNLOCK_PASSWORD_ID]);
-                    self.status.clear();
-                }
-            });
+        let back = theme::link_button("Zurück zur PIN-Eingabe", theme::ACCENT, 13.0);
+        if self.pin_lock.is_some() && !busy && ui.add(back).clicked() {
+            self.use_master = false;
+            self.focus_pin = true;
+            self.password.zeroize();
+            forget_text_edits(ui.ctx(), &[UNLOCK_PASSWORD_ID]);
+            self.status.clear();
         }
 
         if !busy {
-            ui.vertical_centered(|ui| {
-                let label = if first_start { "Vorhandenen Tresor importieren" } else { "Backup wiederherstellen" };
-                if ui.add(theme::link_button(label, theme::MUTED, 13.0)).clicked() {
-                    self.open_restore(ui.ctx());
-                }
-            });
+            let label = if first_start { "Vorhandenen Tresor importieren" } else { "Backup wiederherstellen" };
+            if ui.add(theme::link_button(label, theme::MUTED, 13.0)).clicked() {
+                self.open_restore(ui.ctx());
+            }
         }
 
         if let Err(problem) = &self.files {

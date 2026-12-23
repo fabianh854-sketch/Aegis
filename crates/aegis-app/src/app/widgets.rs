@@ -24,11 +24,12 @@ pub(super) const LOCK_BUTTON_GAP: f32 = 8.0;
 pub(super) const LOCK_MESSAGE_GAP: f32 = 4.0;
 
 /// Spalte eines Sperrbildschirms, 320 px breit und waagerecht mittig, mit ihrer Überschrift.
+/// Auch alles darunter steht mittig; nur Feldnamen beginnen links, siehe [`field_label`].
 pub(super) fn lock_column(ui: &mut egui::Ui, top: f32, title: &str) -> egui::Ui {
     let area = ui.max_rect();
     let min = egui::pos2(area.center().x - 160.0, area.top() + top);
     let column = Rect::from_min_max(min, egui::pos2(min.x + 320.0, area.bottom()));
-    let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Min)));
+    let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Center)));
     ui.spacing_mut().item_spacing.y = 8.0;
     // Eigener, breiterer Bereich: „Master-Passwort festlegen“ ist etwas breiter als die Spalte.
     let (line, _) = ui.allocate_exact_size(egui::vec2(320.0, HEADER_HEIGHT), Sense::hover());
@@ -36,6 +37,11 @@ pub(super) fn lock_column(ui: &mut egui::Ui, top: f32, title: &str) -> egui::Ui 
     ui.new_child(wide).label(theme::page_title(title));
     ui.add_space(4.0);
     ui
+}
+
+/// Name eines Eingabefelds auf einem Sperrbildschirm, linksbündig über seinem Feld.
+pub(super) fn field_label(ui: &mut egui::Ui, text: &str) {
+    ui.with_layout(Layout::top_down(Align::Min), |ui| ui.label(theme::muted(text, 13.0)));
 }
 
 #[derive(Clone, Copy)]

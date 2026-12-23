@@ -1635,3 +1635,61 @@ fn restore_form_leaves_room_for_the_message() {
     let message = place(&drawn(&mut app, &ctx), text);
     assert!(message.bottom() <= 552.0, "{message:?}");
 }
+
+/// Zeilen auf einem Sperrbildschirm, die nicht auf der Mitte des Fensters stehen. Geprüft wird jede Zeile
+/// einzeln: Ein umbrochener Absatz kann als Ganzes mittig sein, obwohl seine Zeilen links beginnen.
+fn off_center(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+    let texts = shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.pos.y > TITLE_BAR_HEIGHT => Some(t),
+        _ => None,
+    });
+    let rows = texts.flat_map(|t| {
+        t.galley
+            .rows
+            .iter()
+            .filter(|r| !r.glyphs.is_empty())
+            .map(|row| (t.pos.x + row.rect.center().x, row.glyphs.iter()))
+    });
+    rows.filter(|(x, _)| (x - 440.0).abs() > 3.0).map(|(_, glyphs)| glyphs.map(|g| g.chr).collect()).collect()
+}
+
+/// Alles auf den Sperrbildschirmen steht mittig unter der Überschrift; nur die Beschriftung eines Feldes
+/// beginnt links an ihrem Feld.
+#[test]
+fn lock_screens_are_centered_except_for_field_labels() {
+    let wrong = "Falsches Master-Passwort oder beschädigte Datei – noch 4 Versuche, dann 60 Sekunden Wartezeit";
+    let (mut first, ctx) = app("center-first");
+    theme::install_fonts(&ctx);
+    assert_eq!(off_center(&drawn(&mut first, &ctx)), ["Master-Passwort (mind. 12 Zeichen)", "Passwort bestätigen"]);
+
+    let (mut app, ctx, copy) = with_copy("center");
+    app.set_status("Falsche PIN – noch 4 Versuche, dann 60 Sekunden Wartezeit", true);
+    assert_eq!(off_center(&drawn(&mut app, &ctx)), ["PIN"]);
+    app.use_master = true;
+    app.set_status(wrong, true);
+    assert_eq!(off_center(&drawn(&mut app, &ctx)), ["Master-Passwort"]);
+
+    app.open_restore(&ctx);
+    app.set_status(wrong, true);
+    assert_eq!(off_center(&drawn(&mut app, &ctx)), ["Master-Passwort", "PIN"]);
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), Instant::now());
+    assert!(matches!(app.gate, Some(Gate::Backup { .. })));
+    assert_eq!(off_center(&drawn(&mut app, &ctx)), [""; 0]);
+    app.close_gate(&ctx);
+
+    // Ohne gemerkten Stand fragt Aegis nach, ob das der richtige Tresor ist.
+    fs::remove_file(&app.files.as_ref().unwrap().state).unwrap();
+    app.pin_lock = None;
+    master(&mut app, &ctx, MASTER);
+    assert!(matches!(app.gate, Some(Gate::Unconfirmed { .. })));
+    assert_eq!(off_center(&drawn(&mut app, &ctx)), ["PIN"]);
+}
+
+#[test]
+fn pin_setup_is_centered_except_for_field_labels() {
+    let (mut app, ctx) = app("center-pin");
+    theme::install_fonts(&ctx);
+    master(&mut app, &ctx, MASTER);
+    assert!(app.needs_pin());
+    assert_eq!(off_center(&drawn(&mut app, &ctx)), ["PIN (6 Ziffern)", "PIN bestätigen"]);
+}

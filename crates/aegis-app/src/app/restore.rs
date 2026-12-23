@@ -15,7 +15,10 @@ use zeroize::Zeroize;
 use super::{
     secret_fields::{forget_text_edits, keep_digits, password_input, pin_input, UNLOCK_PASSWORD_ID, UNLOCK_PIN_ID},
     unlock::{retry_text, wait_notice, UnlockKind, Unlocked},
-    widgets::{lock_column, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP, LOCK_MESSAGE_GAP, LOCK_TOP},
+    widgets::{
+        field_label, lock_column, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP, LOCK_MESSAGE_GAP,
+        LOCK_TOP,
+    },
     AegisApp, AUTO_LOCK_AFTER,
 };
 use crate::{attempts::MasterFailure, local_time, task::Task};
@@ -288,10 +291,10 @@ impl AegisApp {
         }
         ui.add_space(LOCK_FIELD_GAP);
 
-        ui.label(theme::muted("Master-Passwort", 13.0));
+        field_label(ui, "Master-Passwort");
         let first = ui.add_enabled(enabled, password_input(&mut self.password, UNLOCK_PASSWORD_ID));
         ui.add_space(LOCK_FIELD_GAP);
-        ui.label(theme::muted("PIN", 13.0));
+        field_label(ui, "PIN");
         let second = ui.add_enabled(enabled, pin_input(&mut self.pin, UNLOCK_PIN_ID));
         if second.changed() {
             keep_digits(&mut self.pin);
@@ -349,7 +352,7 @@ impl AegisApp {
 
         let mut enter = false;
         if needs_pin {
-            ui.label(theme::muted("PIN", 13.0));
+            field_label(ui, "PIN");
             let field = ui.add_enabled(waiting.is_none(), pin_input(&mut self.pin, UNLOCK_PIN_ID));
             if field.changed() {
                 keep_digits(&mut self.pin);
@@ -368,11 +371,9 @@ impl AegisApp {
 
     fn back_link(&mut self, ui: &mut egui::Ui, label: &str) {
         ui.add_space(LOCK_BUTTON_GAP);
-        ui.vertical_centered(|ui| {
-            if ui.add(theme::link_button(label, theme::ACCENT, 13.0)).clicked() {
-                self.close_gate(ui.ctx());
-            }
-        });
+        if ui.add(theme::link_button(label, theme::ACCENT, 13.0)).clicked() {
+            self.close_gate(ui.ctx());
+        }
     }
 }
 
