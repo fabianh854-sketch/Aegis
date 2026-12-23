@@ -454,13 +454,21 @@ fn title(ui: &mut egui::Ui, text: &str, color: Color32) {
     ui.label(theme::medium(text, 15.0).color(color));
 }
 
-/// Notfallcode groß und in Gruppen. Nicht markierbar, damit er nicht in die Zwischenablage kommt.
+/// Notfallcode groß und in Gruppen. Gemalt statt als Textfeld: So lässt er sich nicht markieren und kopieren,
+/// und andere Programme können ihn nicht auslesen. Windows legte für sie Kopien an, die liegen bleiben.
 fn code_box(ui: &mut egui::Ui, code: &str) {
     theme::plain_card(theme::PANEL).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.vertical_centered(|ui| {
             let text = RichText::new(grouped_code(code).as_str()).monospace().size(22.0).line_height(Some(34.0));
-            ui.add(egui::Label::new(text).selectable(false).extend());
+            let wrap = Some(egui::TextWrapMode::Extend);
+            let galley = egui::WidgetText::from(text).into_galley(ui, wrap, f32::INFINITY, egui::TextStyle::Body);
+            let (rect, response) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+            ui.painter().galley(rect.min, galley, theme::TEXT);
+            response.widget_info(|| {
+                let text = "Der Notfallcode wird aus Sicherheitsgründen nicht vorgelesen";
+                egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text)
+            });
         });
     });
 }
