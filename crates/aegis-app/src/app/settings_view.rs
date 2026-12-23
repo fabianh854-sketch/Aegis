@@ -14,7 +14,7 @@ use super::{
         NEW_MASTER_CONFIRM_ID, NEW_MASTER_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, PIN_MASTER_ID,
     },
     unlock::validate_new_master,
-    widgets::{lock_time_choice, setting_row, text_button, toggle, toggle_row, BUTTON_ROW_HEIGHT},
+    widgets::{encryption_card, lock_time_choice, setting_row, text_button, toggle, toggle_row, BUTTON_ROW_HEIGHT},
     AegisApp,
 };
 use crate::{settings, updates};
@@ -169,15 +169,7 @@ impl AegisApp {
             });
             ui.add_space(16.0);
 
-            theme::plain_card(theme::SURFACE).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 8.0;
-                ui.label(theme::muted("Verschlüsselung", 13.0));
-                ui.label(
-                    RichText::new("Argon2id zur Schlüsselableitung, XChaCha20-Poly1305 zur Verschlüsselung").size(14.0),
-                );
-                ui.label(theme::muted("vault.aegis · AEGS · v1", 13.0).monospace());
-            });
+            encryption_card(ui, "vault.aegis · v1");
         });
 
         if change_master {

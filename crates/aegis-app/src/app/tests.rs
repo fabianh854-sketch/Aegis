@@ -2000,6 +2000,39 @@ fn place(shapes: &[egui::epaint::ClippedShape], text: &str) -> Rect {
     line
 }
 
+#[test]
+fn the_encryption_card_is_as_flat_as_its_icon() {
+    let (mut app, ctx) = ready_to_draw("encryption-card");
+    app.nav = Nav::Settings;
+    // Höher als das echte Fenster, damit die ganze Seite ohne Scrollen zu sehen ist.
+    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 1000.0)));
+    let mut shapes = Vec::new();
+    for _ in 0..2 {
+        let input = egui::RawInput { screen_rect, ..Default::default() };
+        shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
+    }
+    let texts = ["Dein Tresor ist verschlüsselt", "vault.aegis · v1", "Argon2id", "XChaCha20-Poly1305"];
+    let [title, file, kdf, cipher] = texts.map(|text| place(&shapes, text));
+    let card = shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.fill == theme::SURFACE && r.rect.contains_rect(title) => Some(r.rect),
+        _ => None,
+    });
+    let card = card.expect("Karte");
+    assert_eq!(card.height(), 72.0, "Symbol mit 40 px und zweimal 16 px Rand");
+    assert!((title.top() - card.top() - (card.bottom() - file.bottom())).abs() < 1.5, "{title:?} {file:?} {card:?}");
+    for tag in [kdf, cipher] {
+        assert!((tag.center().y - card.center().y).abs() < 1.0, "{tag:?} {card:?}");
+        let border = tag.expand2(egui::vec2(10.0, (26.0 - tag.height()) / 2.0));
+        let drawn = shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Rect(r) => r.rect.min.distance(border.min) < 1.0 && r.rect.max.distance(border.max) < 1.0,
+            _ => false,
+        });
+        assert!(drawn, "Rahmen {border:?}");
+    }
+    // 16 px Rand der Karte und 10 px im Schild.
+    assert!((card.right() - cipher.right() - 26.0).abs() < 1.0 && kdf.right() < cipher.left(), "{kdf:?} {cipher:?}");
+}
+
 /// Findet die Prüfung genau beim Klick auf „Überspringen“ ein Update, darf es nicht starten.
 #[test]
 fn a_late_click_on_skip_never_starts_the_update() {
