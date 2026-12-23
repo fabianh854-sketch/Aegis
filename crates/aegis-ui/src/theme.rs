@@ -1,14 +1,15 @@
 //! Farben, Schriften und Stil nach dem ursprünglichen Design-Entwurf (nur noch im Git-Verlauf).
-//! Die Farbwerte sind aus den oklch-Angaben des Entwurfs nach sRGB umgerechnet.
+//! Die Farbwerte sind aus oklch-Angaben nach sRGB umgerechnet. Hintergrund und Flächen sind ein
+//! dezentes Dunkelgrau, etwas heller als im Entwurf.
 
 use eframe::egui::{self, Color32, FontFamily, FontId, Margin, RichText, Rounding, Stroke, TextStyle, Vec2};
 
 use crate::motion;
 
-pub const PANEL: Color32 = Color32::from_rgb(0x0c, 0x0d, 0x0f); // oklch(0.16 …) Fenster, Seitenleiste
-pub const SURFACE: Color32 = Color32::from_rgb(0x14, 0x16, 0x19); // oklch(0.20 …) Felder, Listen
-pub const SURFACE_HI: Color32 = Color32::from_rgb(0x1e, 0x21, 0x24); // oklch(0.245 …) Auswahl, Karten
-pub const BORDER: Color32 = Color32::from_rgb(0x30, 0x33, 0x37);
+pub const PANEL: Color32 = Color32::from_rgb(0x16, 0x17, 0x19); // oklch(0.205 …) Fenster, Seitenleiste
+pub const SURFACE: Color32 = Color32::from_rgb(0x1f, 0x21, 0x23); // oklch(0.245 …) Felder, Listen
+pub const SURFACE_HI: Color32 = Color32::from_rgb(0x29, 0x2c, 0x2f); // oklch(0.29 …) Auswahl, Karten
+pub const BORDER: Color32 = Color32::from_rgb(0x3c, 0x3f, 0x43);
 pub const TEXT: Color32 = Color32::from_rgb(0xf0, 0xf2, 0xf4);
 pub const MUTED: Color32 = Color32::from_rgb(0xa7, 0xab, 0xb1);
 pub const ACCENT: Color32 = Color32::from_rgb(0x61, 0xda, 0x92);
