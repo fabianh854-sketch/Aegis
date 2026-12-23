@@ -22,11 +22,13 @@ const ROW_HEIGHT: f32 = 62.0;
 /// Abstand zwischen zwei Feldern.
 const ROW_GAP: f32 = 6.0;
 /// Von einem Feld zum nächsten. Eine Raste des Mausrads rollt die Liste genau so weit.
-pub(super) const ROW_PITCH: f32 = ROW_HEIGHT + ROW_GAP;
+const ROW_PITCH: f32 = ROW_HEIGHT + ROW_GAP;
 /// So viel später als das vorige erscheint jedes Feld auf einer neuen Seite, in Sekunden.
 const ROW_DELAY: f32 = 0.035;
 /// Ab diesem Feld kommen alle gleichzeitig, damit eine lange Liste nicht warten lässt.
 const LAST_DELAYED_ROW: usize = 8;
+/// So weit läuft ein Feld nach, während es beim Scrollen am Rand der Liste erscheint.
+const EDGE_SHIFT: f32 = 10.0;
 /// Breite des aufgeklappten Suchfelds; zugeklappt ist es so groß wie die Lupe.
 const SEARCH_WIDTH: f32 = 220.0;
 
@@ -122,7 +124,7 @@ impl AegisApp {
             let visible = ((area.height() + ROW_GAP) / ROW_PITCH).floor().max(1.0);
             area.set_height(visible * ROW_PITCH - ROW_GAP);
             let mut list = ui.new_child(UiBuilder::new().max_rect(area));
-            theme::scroll_area(&mut list, |ui| {
+            theme::snapping_scroll_area(&mut list, ROW_PITCH, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 // Abstand nur zwischen den Feldern: Unter dem letzten würde er den Scrollbalken zu früh
                 // zeigen. Er klappt mit den Feldern zu, damit beim Suchen nichts springt.
@@ -133,7 +135,7 @@ impl AegisApp {
                     let delay = motion::duration(ui.ctx(), ROW_DELAY * n.min(LAST_DELAYED_ROW) as f32);
                     let since = self.page_since + f64::from(delay);
                     let arrived = motion::progress(ui.ctx(), since, motion::APPEAR);
-                    match entry_row(ui, row, arrived) {
+                    match entry_row(ui, row, arrived, area) {
                         Some(RowClick::Details) => open_index = Some(row.index),
                         Some(RowClick::Star) => toggle_index = Some(row.index),
                         None => {}
@@ -455,8 +457,9 @@ fn field_with_copy(ui: &mut egui::Ui, label: &str, empty: bool, done: f32, field
 }
 
 /// Zeichnet einen Eintrag als eigenes Feld und meldet einen Klick auf Stern oder „Details“. `arrived`
-/// geht von 0 bis 1, während das Feld auf einer neuen Seite von unten an seinen Platz gleitet.
-fn entry_row(ui: &mut egui::Ui, row: &Row, arrived: f32) -> Option<RowClick> {
+/// geht von 0 bis 1, während das Feld auf einer neuen Seite von unten an seinen Platz gleitet. `area` ist
+/// der sichtbare Teil der Liste: Beim Scrollen erscheinen und verschwinden die Felder an seinem Rand.
+fn entry_row(ui: &mut egui::Ui, row: &Row, arrived: f32, area: Rect) -> Option<RowClick> {
     let top = ui.cursor().min;
     let full = Rect::from_min_size(top, egui::vec2(ui.available_width(), ROW_HEIGHT));
     let rect = full.with_max_y(top.y + ROW_HEIGHT * row.shown);
@@ -468,8 +471,12 @@ fn entry_row(ui: &mut egui::Ui, row: &Row, arrived: f32) -> Option<RowClick> {
     }
     ui.advance_cursor_after_rect(rect);
 
-    let offset = egui::vec2(0.0, 14.0 * (1.0 - arrived));
-    let click = motion::shifted(&mut ui_row, arrived, offset, |ui| {
+    // Wie weit das Feld über den Rand der Liste hinausragt, von 0 bis 1.
+    let above = ((area.top() - rect.top()) / ROW_HEIGHT).clamp(0.0, 1.0);
+    let below = ((rect.bottom() - area.bottom()) / ROW_HEIGHT).clamp(0.0, 1.0);
+    let edge = egui::emath::easing::cubic_out(1.0 - above.max(below));
+    let offset = egui::vec2(0.0, 14.0 * (1.0 - arrived) + EDGE_SHIFT * (below - above));
+    let click = motion::shifted(&mut ui_row, arrived * edge, offset, |ui| {
         let pointed = row.matches && ui.rect_contains_pointer(rect);
         let over = motion::hover(ui.ctx(), Id::new(("row_hover", row.index)), pointed);
         let fill = motion::mix(theme::SURFACE, theme::SURFACE_HI, over);

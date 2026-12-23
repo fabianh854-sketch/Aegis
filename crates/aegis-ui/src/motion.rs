@@ -14,6 +14,11 @@ const SWITCH: f32 = 0.2;
 const MORPH: f32 = 0.3;
 /// Erscheinen eines neuen Inhalts.
 pub const APPEAR: f32 = 0.22;
+/// Einrasten einer Liste nach dem Scrollen.
+const SETTLE: f32 = 0.24;
+/// So lange muss die Liste stillstehen, bevor sie einrastet. Gilt auch ohne Bewegungen, sonst würde
+/// sie schon zwischen zwei Schritten des Mausrads zurückspringen.
+const SETTLE_PAUSE: f64 = 0.1;
 /// Wackeln nach einer falschen Eingabe.
 const SHAKE: f32 = 0.35;
 
@@ -68,6 +73,55 @@ pub fn glide(ctx: &egui::Context, id: Id, target: f32) -> f32 {
     value(glide)
 }
 
+/// Zuletzt gesehener Stand einer Liste, seit wann (egui-Zeit) sie dort steht und ihre laufende Bewegung.
+#[derive(Clone, Copy)]
+struct Settle {
+    offset: f32,
+    since: f64,
+    glide: Option<Glide>,
+    /// Die Bewegung kommt vom Mausrad: Sie beginnt sofort, statt erst langsam anzulaufen.
+    wheel: bool,
+}
+
+/// Rollt eine Liste gleich hoher Felder. Das Mausrad bewegt sie weich um `wheel`; bleibt sie danach oder
+/// nach dem Ziehen zwischen zwei Feldern stehen, gleitet sie auf das nächste ganze Feld. Bekommt ihren
+/// Stand `offset` und gibt den neuen zurück. Verschiebt etwas anderes die Liste oder gilt `held`
+/// (Maustaste gedrückt), bricht die Bewegung ab.
+pub(crate) fn settle(ctx: &egui::Context, id: Id, offset: f32, max: f32, pitch: f32, wheel: f32, held: bool) -> f32 {
+    let id = id.with("settle");
+    let now = ctx.input(|i| i.time);
+    let seen = ctx.data(|d| d.get_temp::<Settle>(id)).filter(|s| s.offset == offset && !held);
+    let mut state = seen.unwrap_or(Settle { offset, since: now, glide: None, wheel: false });
+    let nearest = ((offset / pitch).round() * pitch).clamp(0.0, max);
+    if wheel != 0.0 {
+        // Vom Ziel aus weiter, damit bei schnellem Drehen keine Raste verloren geht.
+        let to = (state.glide.map_or(offset, |g| g.to) + wheel).clamp(0.0, max);
+        state.glide = Some(Glide { from: offset, to, since: now });
+        state.wheel = true;
+    } else if state.glide.is_none() && (offset - nearest).abs() > 0.05 && !held {
+        let left = SETTLE_PAUSE - (now - state.since);
+        if left > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        } else {
+            state.glide = Some(Glide { from: offset, to: nearest, since: now });
+            state.wheel = false;
+        }
+    }
+    if let Some(glide) = state.glide {
+        let t = linear(ctx, glide.since, SETTLE);
+        let ease = if state.wheel { egui::emath::easing::cubic_out } else { egui::emath::easing::cubic_in_out };
+        state.offset = egui::lerp(glide.from..=glide.to, ease(t));
+        if t >= 1.0 {
+            state = Settle { offset: glide.to, since: now, glide: None, wheel: false };
+        }
+        if state.offset != offset {
+            ctx.request_repaint();
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(id, state));
+    state.offset
+}
+
 /// Farbe zwischen `from` und `to`.
 pub fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
     from.lerp_to_gamma(to, t)
@@ -96,6 +150,7 @@ pub fn forget_all(ctx: &egui::Context) {
     ctx.data_mut(|data| {
         data.remove_by_type::<Glide>();
         data.remove_by_type::<Known>();
+        data.remove_by_type::<Settle>();
     });
 }
 

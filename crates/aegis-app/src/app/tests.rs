@@ -1549,6 +1549,83 @@ fn list_never_rests_on_a_cut_off_entry() {
     }
 }
 
+/// Rollt wie ein Touchpad ohne Rasten und gibt danach die Lage von `text` in jedem weiteren Bild zurück.
+fn touchpad(app: &mut AegisApp, ctx: &egui::Context, steps: usize, text: &str) -> Vec<f32> {
+    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+    let frame = |app: &mut AegisApp, events| {
+        let input = egui::RawInput { screen_rect, events, ..Default::default() };
+        ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes
+    };
+    for _ in 0..steps {
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -5.0),
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(app, vec![egui::Event::PointerMoved(egui::pos2(400.0, 300.0)), wheel]);
+    }
+    (0..60).map(|_| place(&frame(app, vec![]), text).top()).collect()
+}
+
+#[test]
+fn mouse_wheel_rolls_softly_from_entry_to_entry() {
+    let (mut app, ctx) = ready_to_animate("wheel");
+    for n in 1..=12 {
+        save_entry(&mut app, &format!("Eintrag {n}"));
+    }
+    play(&mut app, &ctx, 1.0);
+    let start = place(&drawn(&mut app, &ctx), "Eintrag 5").top();
+    // Schnell hintereinander gedreht zählt jede Raste.
+    wheel_down(&mut app, &ctx, 3);
+    let end = place(&drawn(&mut app, &ctx), "Eintrag 5").top();
+    assert!((start - end - 3.0 * 68.0).abs() < 0.1, "{start} {end}");
+
+    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, 1.0),
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut events = vec![wheel];
+    let way: Vec<f32> = (0..30)
+        .map(|_| {
+            let input = egui::RawInput { screen_rect, events: std::mem::take(&mut events), ..Default::default() };
+            place(&ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes, "Eintrag 7").top()
+        })
+        .collect();
+    assert!((way[29] - way[0] - 68.0).abs() < 0.1, "{way:?}");
+    assert!(way.windows(2).all(|w| w[1] >= w[0] - 0.01 && w[1] - w[0] < 16.0), "gleitet ohne Sprung: {way:?}");
+}
+
+#[test]
+fn list_glides_softly_onto_whole_entries() {
+    let (mut app, ctx) = ready_to_animate("settle");
+    for n in 1..=9 {
+        save_entry(&mut app, &format!("Eintrag {n}"));
+    }
+    play(&mut app, &ctx, 1.0);
+    let start = place(&drawn(&mut app, &ctx), "Eintrag 5").top();
+    // 45 px sind näher am zweiten Feld, 20 px näher am ersten: Es geht zum jeweils nächsten.
+    for (steps, moved) in [(9, 68.0), (4, 68.0), (12, 136.0)] {
+        let way = touchpad(&mut app, &ctx, steps, "Eintrag 5");
+        let end = *way.last().unwrap();
+        assert!((start - moved - end).abs() < 0.1, "{steps} Schritte: {way:?}");
+        let jump = way.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+        assert!(jump > 0.1 && jump < 6.0, "weich statt gesprungen: {jump}");
+        assert_eq!(way[0], way[3], "erst nach einer kurzen Pause");
+    }
+    // Danach ist Ruhe: kein ständiges Neuzeichnen.
+    app.status.clear(); // „Gespeichert“ blendet nach der echten Uhr ein
+    play(&mut app, &ctx, 0.1);
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0))),
+        ..Default::default()
+    };
+    let out = ctx.run(input, |ctx| app.frame(ctx, Instant::now()));
+    let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert!(delay >= Duration::from_secs(5), "nächstes Bild schon nach {delay:?}");
+}
+
 #[test]
 fn filtered_rows_fold_away_and_come_back() {
     let (mut app, ctx) = ready_to_animate("rows");
