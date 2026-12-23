@@ -15,8 +15,8 @@ use super::{
     },
     unlock::{wait_notice, UnlockKind, Unlocked},
     widgets::{
-        field_label, lock_column, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP, LOCK_MESSAGE_GAP,
-        LOCK_TOP,
+        field_label, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
+        LOCK_MESSAGE_GAP, LOCK_TOP,
     },
     AegisApp,
 };
@@ -32,7 +32,7 @@ impl AegisApp {
         let waiting = self.pin_guard.waiting(now);
         let enabled = !busy && waiting.is_none();
         let mut ui = lock_column(ui, LOCK_TOP, "Tresor entsperren");
-        ui.label(theme::muted("Gib deine 6-stellige PIN ein.", 14.0));
+        lock_text(&mut ui, "Gib deine 6-stellige PIN ein.", 14.0, theme::MUTED);
         ui.add_space(LOCK_FORM_GAP);
 
         field_label(&mut ui, "PIN");
@@ -156,11 +156,11 @@ impl AegisApp {
                 "Deine bisherige PIN ist zu leicht zu erraten ({reason}) und nicht mehr erlaubt. \
                  Bitte lege eine neue fest."
             ),
-            None => "Mit dieser 6-stelligen PIN entsperrst du Aegis, nachdem es gesperrt wurde. Beim Start \
-                     der App und nach 8 Stunden brauchst du dein Master-Passwort."
+            None => "Damit entsperrst du Aegis nach dem Sperren. Beim Start und nach 8 Stunden brauchst du dein \
+                     Master-Passwort."
                 .to_string(),
         };
-        ui.label(theme::muted(intro, 14.0));
+        lock_text(&mut ui, &intro, 14.0, theme::MUTED);
         ui.add_space(LOCK_FORM_GAP);
 
         field_label(&mut ui, "PIN (6 Ziffern)");

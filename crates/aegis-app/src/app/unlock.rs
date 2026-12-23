@@ -7,14 +7,14 @@ use std::{
 
 use aegis_core::{AegisError, Backup, Opened, Session};
 use aegis_ui::{motion, theme};
-use eframe::egui::{self, Align2, FontId, RichText, Rounding, Sense, Stroke};
+use eframe::egui::{self, Align2, FontId, Rounding, Sense, Stroke};
 use zeroize::Zeroize;
 
 use super::{
     secret_fields::{forget_text_edits, password_input, UNLOCK_CONFIRM_ID, UNLOCK_PASSWORD_ID, UNLOCK_PIN_ID},
     widgets::{
-        field_label, lock_column, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP, LOCK_MESSAGE_GAP,
-        LOCK_TOP,
+        field_label, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
+        LOCK_MESSAGE_GAP, LOCK_TOP,
     },
     AegisApp, Nav, NOT_REMEMBERED,
 };
@@ -70,7 +70,7 @@ impl AegisApp {
         } else {
             "Dein Master-Passwort öffnet den Tresor. Er bleibt lokal auf diesem Gerät."
         };
-        ui.label(theme::muted(intro, 14.0));
+        lock_text(&mut ui, intro, 14.0, theme::MUTED);
         ui.add_space(LOCK_FORM_GAP);
 
         let label = if first_start { "Master-Passwort (mind. 12 Zeichen)" } else { "Master-Passwort" };
@@ -119,13 +119,13 @@ impl AegisApp {
 
         if let Err(problem) = &self.files {
             ui.add_space(LOCK_MESSAGE_GAP);
-            ui.label(RichText::new(problem).size(13.0).color(theme::DANGER));
+            lock_text(&mut ui, problem, 13.0, theme::DANGER);
         } else if !self.status.is_empty() {
             ui.add_space(LOCK_MESSAGE_GAP);
             self.lock_message(&mut ui, &self.status, self.status_error);
         } else if let Some(text) = self.earlier_failures().filter(|_| !busy && !first_start) {
             ui.add_space(LOCK_MESSAGE_GAP);
-            ui.label(RichText::new(text).size(13.0).color(theme::DANGER));
+            lock_text(&mut ui, &text, 13.0, theme::DANGER);
         }
     }
 

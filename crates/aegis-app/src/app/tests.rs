@@ -1636,60 +1636,89 @@ fn restore_form_leaves_room_for_the_message() {
     assert!(message.bottom() <= 552.0, "{message:?}");
 }
 
-/// Zeilen auf einem Sperrbildschirm, die nicht auf der Mitte des Fensters stehen. Geprüft wird jede Zeile
+/// Texte auf einem Sperrbildschirm, die nicht auf der Mitte des Fensters stehen. Geprüft wird jede Zeile
 /// einzeln: Ein umbrochener Absatz kann als Ganzes mittig sein, obwohl seine Zeilen links beginnen.
-fn off_center(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
-    let texts = shapes.iter().filter_map(|s| match &s.shape {
-        egui::Shape::Text(t) if t.pos.y > TITLE_BAR_HEIGHT => Some(t),
-        _ => None,
-    });
-    let rows = texts.flat_map(|t| {
-        t.galley
-            .rows
-            .iter()
-            .filter(|r| !r.glyphs.is_empty())
-            .map(|row| (t.pos.x + row.rect.center().x, row.glyphs.iter()))
-    });
-    rows.filter(|(x, _)| (x - 440.0).abs() > 3.0).map(|(_, glyphs)| glyphs.map(|g| g.chr).collect()).collect()
+/// Mittige Texte haben höchstens zwei Zeilen, ohne ein einzelnes kurzes Wort am Ende.
+fn off_center(app: &mut AegisApp, ctx: &egui::Context) -> Vec<String> {
+    let mut off = Vec::new();
+    for shape in drawn(app, ctx) {
+        let egui::Shape::Text(t) = &shape.shape else { continue };
+        if t.pos.y < TITLE_BAR_HEIGHT || t.galley.text().is_empty() {
+            continue;
+        }
+        let text = t.galley.text().to_owned();
+        let rect = t.visual_bounding_rect();
+        assert!(rect.bottom() <= 552.0 && shape.clip_rect.contains_rect(rect), "„{text}“ ist abgeschnitten");
+        if t.galley.rows.iter().any(|row| (t.pos.x + row.rect.center().x - 440.0).abs() > 3.0) {
+            off.push(text);
+            continue;
+        }
+        let widths: Vec<f32> = t.galley.rows.iter().map(|row| row.rect.width()).collect();
+        assert!(widths.len() <= 2 && widths[widths.len() - 1] > widths[0] / 2.0, "„{text}“: {widths:?}");
+    }
+    off
 }
 
-/// Alles auf den Sperrbildschirmen steht mittig unter der Überschrift; nur die Beschriftung eines Feldes
-/// beginnt links an ihrem Feld.
+/// Zwei Zeilen trennen sich dort, wo der Satz ohnehin eine Pause hat.
 #[test]
-fn lock_screens_are_centered_except_for_field_labels() {
+fn lock_texts_break_after_punctuation() {
+    let (mut app, ctx) = ready_to_draw("break");
+    app.lock(&ctx);
+    app.use_master = true;
+    app.set_status("Falsches Master-Passwort – noch 4 Versuche, dann 60 Sekunden Wartezeit", true);
+    let mut first_lines = Vec::new();
+    for shape in drawn(&mut app, &ctx) {
+        match &shape.shape {
+            egui::Shape::Text(t) if t.galley.rows.len() == 2 => {
+                first_lines.push(t.galley.rows[0].text().trim_end().to_owned())
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(first_lines, ["Dein Master-Passwort öffnet den Tresor.", "Falsches Master-Passwort – noch 4 Versuche,"]);
+}
+
+/// Alles auf den Sperrbildschirmen steht mittig unter der Überschrift. Links beginnen nur die Namen der
+/// Felder und längere Texte in ihrer Karte.
+#[test]
+fn lock_screens_are_centered_except_for_field_labels_and_cards() {
     let wrong = "Falsches Master-Passwort oder beschädigte Datei – noch 4 Versuche, dann 60 Sekunden Wartezeit";
     let (mut first, ctx) = app("center-first");
     theme::install_fonts(&ctx);
-    assert_eq!(off_center(&drawn(&mut first, &ctx)), ["Master-Passwort (mind. 12 Zeichen)", "Passwort bestätigen"]);
+    assert_eq!(off_center(&mut first, &ctx), ["Master-Passwort (mind. 12 Zeichen)", "Passwort bestätigen"]);
+    master(&mut first, &ctx, MASTER);
+    assert!(first.needs_pin());
+    assert_eq!(off_center(&mut first, &ctx), ["PIN (6 Ziffern)", "PIN bestätigen"]);
 
     let (mut app, ctx, copy) = with_copy("center");
     app.set_status("Falsche PIN – noch 4 Versuche, dann 60 Sekunden Wartezeit", true);
-    assert_eq!(off_center(&drawn(&mut app, &ctx)), ["PIN"]);
+    assert_eq!(off_center(&mut app, &ctx), ["PIN"]);
     app.use_master = true;
     app.set_status(wrong, true);
-    assert_eq!(off_center(&drawn(&mut app, &ctx)), ["Master-Passwort"]);
+    assert_eq!(off_center(&mut app, &ctx), ["Master-Passwort"]);
 
     app.open_restore(&ctx);
     app.set_status(wrong, true);
-    assert_eq!(off_center(&drawn(&mut app, &ctx)), ["Master-Passwort", "PIN"]);
+    assert_eq!(off_center(&mut app, &ctx), ["Master-Passwort", "PIN"]);
     check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), Instant::now());
-    assert!(matches!(app.gate, Some(Gate::Backup { .. })));
-    assert_eq!(off_center(&drawn(&mut app, &ctx)), [""; 0]);
+    let card = off_center(&mut app, &ctx);
+    assert!(matches!(&card[..], [stand, text] if stand.starts_with("Stand: ") && text.starts_with("Dein jetziger")));
     app.close_gate(&ctx);
+
+    // Eine Meldung mit mehreren Zeilen steht als Ganzes links in einer Karte.
+    let current = fs::read(vault_path(&app)).unwrap();
+    fs::copy(&copy, vault_path(&app)).unwrap();
+    pin(&mut app, &ctx, "482915");
+    let refused = off_center(&mut app, &ctx);
+    assert!(refused.iter().any(|t| t.contains("Letzter Stand hier")), "{refused:?}");
+    fs::write(vault_path(&app), current).unwrap();
 
     // Ohne gemerkten Stand fragt Aegis nach, ob das der richtige Tresor ist.
     fs::remove_file(&app.files.as_ref().unwrap().state).unwrap();
     app.pin_lock = None;
     master(&mut app, &ctx, MASTER);
     assert!(matches!(app.gate, Some(Gate::Unconfirmed { .. })));
-    assert_eq!(off_center(&drawn(&mut app, &ctx)), ["PIN"]);
-}
-
-#[test]
-fn pin_setup_is_centered_except_for_field_labels() {
-    let (mut app, ctx) = app("center-pin");
-    theme::install_fonts(&ctx);
-    master(&mut app, &ctx, MASTER);
-    assert!(app.needs_pin());
-    assert_eq!(off_center(&drawn(&mut app, &ctx)), ["PIN (6 Ziffern)", "PIN bestätigen"]);
+    app.set_status("Falsche PIN – noch 4 Versuche, dann 60 Sekunden Wartezeit", true);
+    let card = off_center(&mut app, &ctx);
+    assert!(matches!(&card[..], [stand, _, pin] if stand.starts_with("Stand: ") && pin == "PIN"), "{card:?}");
 }
