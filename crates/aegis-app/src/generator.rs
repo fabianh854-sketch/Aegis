@@ -1,4 +1,4 @@
-//! Passwortgenerator und Stärkeanzeige. Der Zufall kommt vom Betriebssystem (getrandom).
+//! Passwortgenerator und Stärkeanzeige. Der Zufall kommt aus [`aegis_core::fill_random`].
 
 const LOWER: &str = "abcdefghijklmnopqrstuvwxyz";
 const UPPER: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -48,7 +48,7 @@ fn random_below(n: u32) -> Option<u32> {
     let zone = u32::MAX - (u32::MAX % n);
     loop {
         let mut buf = [0u8; 4];
-        getrandom::getrandom(&mut buf).ok()?;
+        aegis_core::fill_random(&mut buf).ok()?;
         let x = u32::from_le_bytes(buf);
         if x < zone {
             return Some(x % n);

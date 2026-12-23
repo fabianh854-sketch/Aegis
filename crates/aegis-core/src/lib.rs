@@ -10,7 +10,7 @@ mod user_protect;
 mod vault;
 
 pub use alloc::ZeroizingAlloc;
-pub use crypto::KdfParams;
+pub use crypto::{fill_random, KdfParams};
 pub use error::AegisError;
 pub use freshness::VaultFiles;
 pub use pin::{PinKey, PinLock};
