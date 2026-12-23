@@ -59,9 +59,12 @@ Nummer auf „Wechsel läuft“, bis der Tresor ohne sie geschrieben ist.
 - **Arbeitsspeicher:** Nummer und Schlüssel liegen auf dem Heap und werden vor der Freigabe überschrieben. Argon2
   und die Prüfsumme rechnen auf einem eigenen Stack, den Windows danach freigibt. Die offene Sitzung hält die Nummer
   nicht; gebraucht wird sie nur kurz. Beim Sperren und beim Verlassen der Einstellungen ist der Code weg.
-- **DPAPI bekommt die Nummer nie zu sehen.** Im Durchlauf auf echtem Windows lag nach dem Speichern einmal eine halbe
-  Nummer im Arbeitsspeicher, außerhalb der Blöcke, die Aegis überschreibt. Bleibt jetzt etwas liegen, ist es der
-  Zufallsschlüssel. Er nützt nur zusammen mit `vault-key.dat`, und die kann im selben Windows-Konto ohnehin jeder öffnen.
+- **Ausgabe des Zufallsgenerators.** Im Durchlauf auf echtem Windows lag die frische Nummer manchmal noch fast ganz im
+  Vorrat, den der Generator von Windows im Programm anlegt. Aegis kommt dort nicht zum Löschen heran. Deshalb holt
+  `fill_random` jetzt 1024 Byte und leitet das Geheimnis über Blake2b daraus ab. Das gilt für allen Zufall in Aegis, auch
+  für erzeugte Passwörter.
+- **DPAPI bekommt die Nummer nie zu sehen**, als Vorsorge: Bleibt in den Zwischenspeichern von Windows etwas liegen, ist es
+  der Zufallsschlüssel. Er nützt nur zusammen mit `vault-key.dat`, und die kann im selben Windows-Konto ohnehin jeder öffnen.
 - **Neuer Tresor** nach einem gelöschten beginnt ohne Zusatznummer; eine übrig gebliebene wird gelöscht.
 
 ## Grenzen
