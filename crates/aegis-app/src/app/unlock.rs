@@ -7,12 +7,12 @@ use std::{
 
 use aegis_core::{AegisError, Backup, Opened, Session};
 use aegis_ui::{motion, theme};
-use eframe::egui::{self, Align, Align2, FontId, Layout, Rect, RichText, Rounding, Sense, Stroke, UiBuilder};
+use eframe::egui::{self, Align2, FontId, RichText, Rounding, Sense, Stroke};
 use zeroize::Zeroize;
 
 use super::{
     secret_fields::{forget_text_edits, password_input, UNLOCK_CONFIRM_ID, UNLOCK_PASSWORD_ID, UNLOCK_PIN_ID},
-    widgets::unlock_button,
+    widgets::{lock_column, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP, LOCK_MESSAGE_GAP, LOCK_TOP},
     AegisApp, Nav, NOT_REMEMBERED,
 };
 use crate::{
@@ -61,24 +61,14 @@ impl AegisApp {
         let enabled = !busy && waiting.is_none();
         let texts = unlock_texts(first_start, busy);
 
-        // Spalte 320 px breit, senkrecht und waagerecht mittig.
-        let height = if first_start { 440.0 } else { 340.0 } + if self.pin_lock.is_some() { 30.0 } else { 0.0 };
-        let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, height));
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Min)));
-        ui.spacing_mut().item_spacing.y = 8.0;
-
-        ui.vertical_centered(|ui| {
-            // Der längere Titel der Ersteinrichtung passt sonst nicht in die 320 px.
-            ui.label(theme::heading(texts.title, if first_start { 27.0 } else { 34.0 }));
-        });
-        ui.add_space(12.0);
+        let mut ui = lock_column(ui, LOCK_TOP, texts.title);
         let intro = if first_start {
             "Willkommen bei Aegis. Dieses Passwort öffnet deinen Tresor und lässt sich nicht wiederherstellen."
         } else {
             "Dein Master-Passwort öffnet den Tresor. Er bleibt lokal auf diesem Gerät."
         };
-        ui.label(RichText::new(intro).size(14.0).color(theme::MUTED));
-        ui.add_space(16.0);
+        ui.label(theme::muted(intro, 14.0));
+        ui.add_space(LOCK_FORM_GAP);
 
         let label = if first_start { "Master-Passwort (mind. 12 Zeichen)" } else { "Master-Passwort" };
         ui.label(theme::muted(label, 13.0));
@@ -89,12 +79,12 @@ impl AegisApp {
         let mut enter = first.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
         if first_start {
-            ui.add_space(4.0);
+            ui.add_space(LOCK_FIELD_GAP);
             ui.label(theme::muted("Passwort bestätigen", 13.0));
             let second = ui.add_enabled(!busy, password_input(&mut self.confirm, UNLOCK_CONFIRM_ID));
             enter |= second.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         }
-        ui.add_space(12.0);
+        ui.add_space(LOCK_BUTTON_GAP);
 
         if let Some(left) = waiting {
             wait_notice(&mut ui, left);
@@ -105,7 +95,7 @@ impl AegisApp {
                 self.unlock(first_start, ctx, now);
             }
         }
-        ui.add_space(12.0);
+        ui.add_space(LOCK_BUTTON_GAP);
 
         // Kam der Nutzer über „PIN vergessen?“ hierher, kann er zurück zur PIN.
         if self.pin_lock.is_some() && !busy {
@@ -130,13 +120,13 @@ impl AegisApp {
         }
 
         if let Err(problem) = &self.files {
-            ui.add_space(4.0);
+            ui.add_space(LOCK_MESSAGE_GAP);
             ui.label(RichText::new(problem).size(13.0).color(theme::DANGER));
         } else if !self.status.is_empty() {
-            ui.add_space(4.0);
+            ui.add_space(LOCK_MESSAGE_GAP);
             self.lock_message(&mut ui, &self.status, self.status_error);
         } else if let Some(text) = self.earlier_failures().filter(|_| !busy && !first_start) {
-            ui.add_space(4.0);
+            ui.add_space(LOCK_MESSAGE_GAP);
             ui.label(RichText::new(text).size(13.0).color(theme::DANGER));
         }
     }
@@ -413,7 +403,7 @@ fn wrong_masters_text(count: u32) -> String {
 
 /// Steht während einer Wartezeit an der Stelle des Entsperren-Knopfs, gleich hoch.
 pub(super) fn wait_notice(ui: &mut egui::Ui, left: Duration) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(320.0, 44.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(320.0, theme::FIELD_HEIGHT), Sense::hover());
     ui.painter().rect(rect, Rounding::same(8.0), theme::SURFACE, Stroke::new(1.0_f32, theme::BORDER));
     let text = format!("Nächster Versuch in {}", countdown(left));
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(15.0), theme::MUTED);

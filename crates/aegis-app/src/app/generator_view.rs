@@ -1,11 +1,11 @@
 //! Ansicht „Passwortgenerator“.
 
 use aegis_ui::{motion, theme};
-use eframe::egui::{self, Align, Layout, Margin, RichText};
+use eframe::egui::{self, Align, Layout, RichText};
 use zeroize::Zeroizing;
 
 use super::{
-    widgets::{length_slider, strength_bars, toggle_row},
+    widgets::{length_slider, strength_bars, toggle_row, HEADER_GAP, STRENGTH_HEIGHT},
     AegisApp,
 };
 use crate::generator;
@@ -18,13 +18,12 @@ impl AegisApp {
     pub(super) fn generator_view(&mut self, ui: &mut egui::Ui) {
         let mut regenerate = false;
         let mut copy = false;
-        ui.label(theme::heading("Passwortgenerator", 28.0));
-        ui.add_space(4.0);
+        ui.label(theme::page_title("Passwortgenerator"));
+        ui.add_space(HEADER_GAP);
 
         // Passwort und Länge stehen fest, nur die übrigen Einstellungen darunter scrollen.
-        theme::plain_card(theme::SURFACE_HI, Margin::symmetric(18.0, 14.0)).show(ui, |ui| {
+        theme::plain_card(theme::SURFACE_HI).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 10.0;
             let shown = if self.gen_password.is_empty() {
                 "Mindestens eine Zeichengruppe wählen".to_string()
             } else {
@@ -38,8 +37,8 @@ impl AegisApp {
             ui.horizontal(|ui| {
                 // Balken auf Höhe der 36 px hohen Buttons.
                 ui.vertical(|ui| {
-                    ui.add_space(16.0);
-                    strength_bars(ui, &self.gen_password, 40.0);
+                    ui.add_space((36.0 - STRENGTH_HEIGHT) / 2.0);
+                    strength_bars(ui, &self.gen_password);
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;

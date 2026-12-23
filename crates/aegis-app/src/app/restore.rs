@@ -9,13 +9,13 @@ use std::{
 
 use aegis_core::{AegisError, Backup, Unconfirmed, VaultFiles, VaultInfo};
 use aegis_ui::theme;
-use eframe::egui::{self, Align, Layout, Rect, RichText, UiBuilder};
+use eframe::egui::{self, RichText};
 use zeroize::Zeroize;
 
 use super::{
     secret_fields::{forget_text_edits, keep_digits, password_input, pin_input, UNLOCK_PASSWORD_ID, UNLOCK_PIN_ID},
     unlock::{retry_text, wait_notice, UnlockKind, Unlocked},
-    widgets::unlock_button,
+    widgets::{lock_column, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP, LOCK_MESSAGE_GAP, LOCK_TOP},
     AegisApp, AUTO_LOCK_AFTER,
 };
 use crate::{attempts::MasterFailure, local_time, task::Task};
@@ -243,14 +243,13 @@ impl AegisApp {
     }
 
     pub(super) fn gate_view(&mut self, ui: &mut egui::Ui, now: Instant) {
-        let height = match &self.gate {
-            Some(Gate::Unconfirmed { vault, .. }) if vault.needs_pin() => 400.0,
-            Some(Gate::Unconfirmed { .. } | Gate::Backup { .. }) => 310.0,
-            _ => 480.0,
+        let (top, title) = match &self.gate {
+            // Das längste Formular beginnt höher, sonst passt die Meldung darunter nicht ins Fenster.
+            Some(Gate::Form(_)) => (20.0, "Backup wiederherstellen"),
+            Some(Gate::Backup { .. }) => (LOCK_TOP, "Dieses Backup nehmen?"),
+            _ => (LOCK_TOP, "Ist das dein Tresor?"),
         };
-        let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, height));
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Min)));
-        ui.spacing_mut().item_spacing.y = 8.0;
+        let mut ui = lock_column(ui, top, title);
         match &self.gate {
             Some(Gate::Form(_)) => self.form_view(&mut ui, now),
             Some(Gate::Backup { .. }) => self.backup_view(&mut ui, now),
@@ -264,6 +263,7 @@ impl AegisApp {
         };
         let shown = if self.status.is_empty() { warning } else { Some(self.status.clone()) };
         if let Some(text) = shown.filter(|_| self.session.is_none()) {
+            ui.add_space(LOCK_MESSAGE_GAP);
             self.lock_message(&mut ui, text, self.status_error || self.status.is_empty());
         }
     }
@@ -278,28 +278,26 @@ impl AegisApp {
             _ => "Noch keine Datei gewählt".to_string(),
         };
 
-        ui.vertical_centered(|ui| ui.label(theme::heading("Backup wiederherstellen", 27.0)));
-        ui.add_space(4.0);
-        let intro = "Du brauchst das Master-Passwort und die PIN des Backups. Bevor etwas ersetzt wird, siehst du \
-                     den Stand und kannst abbrechen.";
-        ui.label(RichText::new(intro).size(14.0).color(theme::MUTED));
-        ui.add_space(4.0);
+        let intro = "Du brauchst Master-Passwort und PIN des Backups. Vor dem Ersetzen siehst du den Stand.";
+        ui.label(theme::muted(intro, 14.0));
+        ui.add_space(LOCK_FORM_GAP);
 
         ui.label(RichText::new(chosen).size(14.0));
         if ui.add_enabled(!busy, theme::secondary_button("Andere Datei wählen…")).clicked() {
             self.browse = true;
         }
-        ui.add_space(4.0);
+        ui.add_space(LOCK_FIELD_GAP);
 
         ui.label(theme::muted("Master-Passwort", 13.0));
         let first = ui.add_enabled(enabled, password_input(&mut self.password, UNLOCK_PASSWORD_ID));
+        ui.add_space(LOCK_FIELD_GAP);
         ui.label(theme::muted("PIN", 13.0));
         let second = ui.add_enabled(enabled, pin_input(&mut self.pin, UNLOCK_PIN_ID));
         if second.changed() {
             keep_digits(&mut self.pin);
         }
         let enter = (first.lost_focus() || second.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        ui.add_space(4.0);
+        ui.add_space(LOCK_BUTTON_GAP);
 
         if let Some(left) = waiting {
             wait_notice(ui, left);
@@ -318,8 +316,6 @@ impl AegisApp {
     fn backup_view(&mut self, ui: &mut egui::Ui, now: Instant) {
         let Some(Gate::Backup { stand, .. }) = &self.gate else { return };
         let replaces = self.files.as_ref().is_ok_and(|f| f.vault.exists());
-        ui.vertical_centered(|ui| ui.label(theme::heading("Dieses Backup nehmen?", 27.0)));
-        ui.add_space(8.0);
         ui.label(theme::medium(stand.as_str(), 15.0));
         let text = if replaces {
             "Dein jetziger Tresor wird ersetzt. Alles, was du nach diesem Stand gespeichert hast, fehlt danach. \
@@ -327,8 +323,8 @@ impl AegisApp {
         } else {
             "Der Tresor wird auf diesem PC eingerichtet. Es gelten Master-Passwort und PIN aus dem Backup."
         };
-        ui.label(RichText::new(text).size(14.0).color(theme::MUTED));
-        ui.add_space(12.0);
+        ui.label(theme::muted(text, 14.0));
+        ui.add_space(LOCK_FORM_GAP);
         if unlock_button(ui, "Wiederherstellen", false).clicked() {
             self.restore_backup(ui.ctx(), now);
             return;
@@ -340,8 +336,6 @@ impl AegisApp {
         let Some(Gate::Unconfirmed { vault, stand }) = &self.gate else { return };
         let (needs_pin, numbered) = (vault.needs_pin(), vault.info().saved_at.is_some());
         let waiting = self.restore_attempts.waiting(now).filter(|_| needs_pin);
-        ui.vertical_centered(|ui| ui.label(theme::heading("Ist das dein Tresor?", 27.0)));
-        ui.add_space(8.0);
         ui.label(theme::medium(stand.as_str(), 15.0));
         let text = if numbered {
             "Auf diesem PC ist für diesen Tresor kein Stand gemerkt. Nach einem PC-Wechsel oder einer \
@@ -351,7 +345,7 @@ impl AegisApp {
              diese Datei. Erscheint diese Frage später noch einmal, könnte jemand eine ältere Datei eingespielt haben."
         };
         ui.label(RichText::new(text).size(14.0).color(if numbered { theme::DANGER } else { theme::MUTED }));
-        ui.add_space(8.0);
+        ui.add_space(LOCK_FORM_GAP);
 
         let mut enter = false;
         if needs_pin {
@@ -361,7 +355,7 @@ impl AegisApp {
                 keep_digits(&mut self.pin);
             }
             enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            ui.add_space(4.0);
+            ui.add_space(LOCK_BUTTON_GAP);
         }
         if let Some(left) = waiting {
             wait_notice(ui, left);
@@ -373,6 +367,7 @@ impl AegisApp {
     }
 
     fn back_link(&mut self, ui: &mut egui::Ui, label: &str) {
+        ui.add_space(LOCK_BUTTON_GAP);
         ui.vertical_centered(|ui| {
             if ui.add(theme::link_button(label, theme::ACCENT, 13.0)).clicked() {
                 self.close_gate(ui.ctx());

@@ -116,6 +116,11 @@ pub fn heading(text: impl Into<String>, size: f32) -> RichText {
     RichText::new(text).size(size).family(serif())
 }
 
+/// Überschrift einer Seite, in App und Installer überall gleich groß.
+pub fn page_title(text: impl Into<String>) -> RichText {
+    heading(text, 28.0)
+}
+
 /// Text in IBM Plex Sans Medium.
 pub fn medium(text: impl Into<String>, size: f32) -> RichText {
     RichText::new(text).size(size).family(sans_medium())
@@ -215,9 +220,12 @@ pub fn link_button(text: impl Into<String>, color: Color32, size: f32) -> Button
 
 // ---- Flächen und Felder --------------------------------------------------
 
+/// Innenabstand aller Karten.
+pub const CARD_PADDING: f32 = 16.0;
+
 /// Fläche ohne Rahmen mit Radius 12 (Generator-Karte, Verschlüsselungs-Hinweis).
-pub fn plain_card(fill: Color32, margin: Margin) -> egui::Frame {
-    egui::Frame::none().fill(fill).rounding(Rounding::same(12.0)).inner_margin(margin)
+pub fn plain_card(fill: Color32) -> egui::Frame {
+    egui::Frame::none().fill(fill).rounding(Rounding::same(12.0)).inner_margin(Margin::same(CARD_PADDING))
 }
 
 /// Kleine Karte mit Rahmen, z. B. für das Formular „Master-Passwort ändern“.
@@ -226,7 +234,7 @@ pub fn card() -> egui::Frame {
         .fill(SURFACE)
         .stroke(Stroke::new(1.0_f32, BORDER))
         .rounding(Rounding::same(12.0))
-        .inner_margin(Margin::same(16.0))
+        .inner_margin(Margin::same(CARD_PADDING))
 }
 
 /// Breite des Scrollbalkens.
@@ -278,6 +286,9 @@ pub fn scroll_area<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui
     ui.advance_cursor_after_rect(outer.min_rect().intersect(rect));
     inner
 }
+
+/// Höhe aller einzeiligen Eingabefelder und der großen Knöpfe daneben oder darunter.
+pub const FIELD_HEIGHT: f32 = 44.0;
 
 /// Einzeiliges Eingabefeld wie im Entwurf: 44 px hoch, 15 px Schrift, 14 px Innenabstand.
 pub fn input(text: &mut String) -> egui::TextEdit<'_> {

@@ -2,9 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use aegis_ui::theme;
+use aegis_ui::{motion, theme};
 use aegis_update::UpdateStatus;
-use eframe::egui::{self, Align, Layout, Rect, RichText, UiBuilder, ViewportCommand};
+use eframe::egui::{self, Align, Layout, Rect, UiBuilder, ViewportCommand};
 
 use super::{title_bar::app_version, widgets::unlock_button, AegisApp};
 use crate::updates;
@@ -99,6 +99,8 @@ impl AegisApp {
 
     /// Startbildschirm: Schild, Name, Version und Stand der Update-Prüfung.
     /// Ist ein Update da, wird es hier angeboten; sonst geht es von allein zum Entsperren.
+    /// Schild und Name bleiben dabei stehen, und „Später“ erscheint genau dort, wo „Überspringen“ war:
+    /// Ein Klick im falschen Moment darf nie das Update starten.
     pub(super) fn splash_view(&mut self, ui: &mut egui::Ui) -> Option<BannerAction> {
         let logo = self
             .logo
@@ -108,8 +110,8 @@ impl AegisApp {
             .id();
         let offer = self.offered_update();
 
-        let height = if offer.is_some() { 420.0 } else { 300.0 };
-        let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, height));
+        let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, 420.0));
+        let link = Rect::from_min_size(egui::pos2(column.left(), column.top() + 356.0), egui::vec2(320.0, 17.0));
         let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Center)));
         ui.spacing_mut().item_spacing.y = 8.0;
 
@@ -119,18 +121,23 @@ impl AegisApp {
         ui.label(theme::muted(app_version(), 13.0).monospace());
         ui.add_space(20.0);
 
+        // Nur was sich ändert, blendet sich neu ein.
+        let opacity = motion::appear(ui.ctx(), egui::Id::new("splash_offer"), offer.is_some());
+        ui.multiply_opacity(opacity);
         let mut action = None;
         match offer {
             None => {
+                let text = "Suche nach Updates…";
                 ui.horizontal(|ui| {
                     // Spinner und Text zusammen mittig: Breite vorher bekannt machen.
-                    let text_width = 140.0;
-                    ui.add_space((ui.available_width() - text_width - 22.0) / 2.0);
+                    let font = egui::FontId::proportional(13.0);
+                    let text_width = ui.painter().layout_no_wrap(text.to_owned(), font, theme::MUTED).size().x;
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.add_space((ui.available_width() - text_width - 14.0 - 8.0) / 2.0);
                     ui.add(egui::Spinner::new().size(14.0).color(theme::MUTED));
-                    ui.label(theme::muted("Suche nach Updates…", 13.0));
+                    ui.label(theme::muted(text, 13.0));
                 });
-                ui.add_space(16.0);
-                if ui.add(theme::link_button("Überspringen", theme::MUTED, 13.0)).clicked() {
+                if splash_link(&mut ui, link, "Überspringen") {
                     action = Some(BannerAction::Continue);
                 }
             }
@@ -146,13 +153,12 @@ impl AegisApp {
                 } else {
                     "Aegis wird kurz geschlossen, aktualisiert und danach neu gestartet."
                 };
-                ui.label(RichText::new(text).size(14.0).color(theme::MUTED));
+                ui.label(theme::muted(text, 14.0));
                 ui.add_space(12.0);
                 if unlock_button(&mut ui, "Jetzt aktualisieren", false).clicked() {
                     action = Some(BannerAction::Install);
                 }
-                ui.add_space(6.0);
-                if ui.add(theme::link_button("Später", theme::MUTED, 13.0)).clicked() {
+                if splash_link(&mut ui, link, "Später") {
                     action = Some(BannerAction::Later);
                 }
             }
@@ -230,6 +236,14 @@ impl AegisApp {
             Err(e) => self.set_status(format!("Updater konnte nicht gestartet werden: {e}"), true),
         }
     }
+}
+
+/// Link unten auf dem Startbildschirm, immer an derselben Stelle `rect`. Eigene Id: egui verbindet
+/// Drücken und Loslassen darüber, und „Jetzt aktualisieren“ darf nie die Id von „Überspringen“ erben.
+fn splash_link(ui: &mut egui::Ui, rect: Rect, label: &str) -> bool {
+    let builder = UiBuilder::new().id_salt("splash_link").max_rect(rect).layout(Layout::top_down(Align::Center));
+    let mut ui = ui.new_child(builder);
+    ui.add(theme::link_button(label, theme::MUTED, 13.0)).clicked()
 }
 
 /// Großes Schild für den Startbildschirm, aus `assets/icon/aegis-256.png`.

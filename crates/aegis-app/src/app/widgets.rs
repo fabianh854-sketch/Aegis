@@ -1,14 +1,42 @@
 //! Kleine Bausteine der Oberfläche: Symbole, Knöpfe, Schalter und Regler.
 
 use aegis_ui::{motion, theme};
-use eframe::egui::{self, Align, Align2, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke};
+use eframe::egui::{self, Align, Align2, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, UiBuilder};
 
 use crate::generator;
 
 /// Stärke der Linien in allen gezeichneten Symbolen.
 pub(super) const ICON_STROKE: f32 = 1.25;
-/// Höhe einer Zeile mit 34-px-Button: 16 px Abstand oben und unten.
-pub(super) const BUTTON_ROW_HEIGHT: f32 = 34.0 + 32.0;
+/// Höhe einer Einstellungszeile mit 36-px-Button: 16 px Abstand oben und unten.
+pub(super) const BUTTON_ROW_HEIGHT: f32 = 36.0 + 32.0;
+/// Höhe der Kopfzeile jeder Ansicht: Überschrift und Knöpfe daneben stehen auf derselben Mitte.
+pub(super) const HEADER_HEIGHT: f32 = 38.0;
+/// Zusätzlicher Abstand unter der Kopfzeile, mit dem normalen Zeilenabstand 20 px bis zum Inhalt.
+pub(super) const HEADER_GAP: f32 = 12.0;
+
+/// Abstand der Überschrift eines Sperrbildschirms zur Titelleiste. Überall gleich, damit beim Wechsel
+/// zwischen PIN, Master-Passwort und Rückfragen nichts springt.
+pub(super) const LOCK_TOP: f32 = 80.0;
+/// Abstände der Sperrbildschirme, jeweils zusätzlich zum Zeilenabstand von 8 px.
+pub(super) const LOCK_FORM_GAP: f32 = 12.0;
+pub(super) const LOCK_FIELD_GAP: f32 = 4.0;
+pub(super) const LOCK_BUTTON_GAP: f32 = 8.0;
+pub(super) const LOCK_MESSAGE_GAP: f32 = 4.0;
+
+/// Spalte eines Sperrbildschirms, 320 px breit und waagerecht mittig, mit ihrer Überschrift.
+pub(super) fn lock_column(ui: &mut egui::Ui, top: f32, title: &str) -> egui::Ui {
+    let area = ui.max_rect();
+    let min = egui::pos2(area.center().x - 160.0, area.top() + top);
+    let column = Rect::from_min_max(min, egui::pos2(min.x + 320.0, area.bottom()));
+    let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Min)));
+    ui.spacing_mut().item_spacing.y = 8.0;
+    // Eigener, breiterer Bereich: „Master-Passwort festlegen“ ist etwas breiter als die Spalte.
+    let (line, _) = ui.allocate_exact_size(egui::vec2(320.0, HEADER_HEIGHT), Sense::hover());
+    let wide = UiBuilder::new().max_rect(line.expand2(egui::vec2(40.0, 0.0))).layout(Layout::top_down(Align::Center));
+    ui.new_child(wide).label(theme::page_title(title));
+    ui.add_space(4.0);
+    ui
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
@@ -239,27 +267,30 @@ pub(super) fn avatar(ui: &mut egui::Ui, title: &str) {
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, letter, FontId::new(17.0, theme::serif()), theme::TEXT);
 }
 
+/// Höhe der Balken für die Passwortstärke.
+pub(super) const STRENGTH_HEIGHT: f32 = 4.0;
+
 /// Vier Balken für die Passwortstärke, ohne Beschriftung (wie im Entwurf).
-pub(super) fn strength_bars(ui: &mut egui::Ui, pw: &str, bar_width: f32) {
+pub(super) fn strength_bars(ui: &mut egui::Ui, pw: &str) {
+    const WIDTH: f32 = 44.0;
+    const GAP: f32 = 4.0;
     let level = generator::strength(pw);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for i in 0..4 {
-            let (rect, bar) = ui.allocate_exact_size(egui::vec2(bar_width, 4.0), Sense::hover());
-            ui.painter().rect_filled(rect, 2.0, theme::BORDER);
-            // Füllt sich von links und leert sich dorthin.
-            let filled = motion::switch(ui.ctx(), bar.id.with("filled"), i < level);
-            if filled > 0.0 {
-                let part = rect.with_max_x(rect.left() + bar_width * filled);
-                ui.painter().rect_filled(part, 2.0, theme::ACCENT);
-            }
+    let (row, response) = ui.allocate_exact_size(egui::vec2(4.0 * WIDTH + 3.0 * GAP, STRENGTH_HEIGHT), Sense::hover());
+    for i in 0..4 {
+        let left = row.left() + i as f32 * (WIDTH + GAP);
+        let bar = Rect::from_min_size(egui::pos2(left, row.top()), egui::vec2(WIDTH, STRENGTH_HEIGHT));
+        ui.painter().rect_filled(bar, 2.0, theme::BORDER);
+        // Füllt sich von links und leert sich dorthin.
+        let filled = motion::switch(ui.ctx(), response.id.with(i), i < level);
+        if filled > 0.0 {
+            ui.painter().rect_filled(bar.with_max_x(left + WIDTH * filled), 2.0, theme::ACCENT);
         }
-    });
+    }
 }
 
 /// Großer Akzent-Button der Sperrbildschirme, 320 × 44; dreht beim Rechnen einen Kreis.
 pub(super) fn unlock_button(ui: &mut egui::Ui, label: &str, busy: bool) -> egui::Response {
-    let button = theme::Button::filled(label, 15.0, theme::ACCENT).min_size(egui::vec2(320.0, 44.0));
+    let button = theme::Button::filled(label, 15.0, theme::ACCENT).min_size(egui::vec2(320.0, theme::FIELD_HEIGHT));
     // Text mittig: egui richtet Button-Text nach dem Layout aus.
     let response = ui.vertical_centered_justified(|ui| ui.add_enabled(!busy, button)).inner;
     if busy {
@@ -293,7 +324,7 @@ pub(super) fn toggle(ui: &mut egui::Ui, value: &mut bool) -> egui::Response {
 
 /// Zeile der Einstellungen wie im Entwurf: Text links (15 px, optional Hinweis 13 px darunter),
 /// rechts ein Bedienelement, beides senkrecht mittig. Ohne Hinweis 52 px hoch, mit Hinweis 72 px
-/// (jeweils 16 px Abstand oben und unten); `min_height` hebt das an, z. B. für 34-px-Buttons.
+/// (jeweils 16 px Abstand oben und unten); `min_height` hebt das an, z. B. für 36-px-Buttons.
 pub(super) fn setting_row<R>(
     ui: &mut egui::Ui,
     label: &str,
@@ -321,11 +352,6 @@ pub(super) fn setting_row<R>(
 /// Zeile mit Schalter rechts. Gibt `true` zurück, wenn er umgelegt wurde.
 pub(super) fn toggle_row(ui: &mut egui::Ui, label: &str, hint: Option<&str>, value: &mut bool, height: f32) -> bool {
     setting_row(ui, label, hint, height, |ui| toggle(ui, value).changed())
-}
-
-/// Button in einer Einstellungszeile, 34 px hoch wie im Entwurf.
-pub(super) fn row_button(text: &str) -> theme::Button {
-    theme::secondary_button(text).min_size(egui::vec2(0.0, 34.0))
 }
 
 /// Längen-Regler in einer Zeile: „Länge“, grüne Spur, Zahl als Griff, 12 und 32 an den Enden.

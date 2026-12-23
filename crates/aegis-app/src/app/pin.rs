@@ -4,7 +4,7 @@ use std::time::{Instant, SystemTime};
 
 use aegis_core::{AegisError, Opened};
 use aegis_ui::{motion, theme};
-use eframe::egui::{self, Align, Layout, Rect, RichText, UiBuilder};
+use eframe::egui;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
@@ -14,7 +14,7 @@ use super::{
         UNLOCK_PIN_ID,
     },
     unlock::{wait_notice, UnlockKind, Unlocked},
-    widgets::unlock_button,
+    widgets::{lock_column, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP, LOCK_MESSAGE_GAP, LOCK_TOP},
     AegisApp,
 };
 use crate::{
@@ -28,14 +28,9 @@ impl AegisApp {
         let busy = self.pending.is_some();
         let waiting = self.pin_guard.waiting(now);
         let enabled = !busy && waiting.is_none();
-        let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, 360.0));
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Min)));
-        ui.spacing_mut().item_spacing.y = 8.0;
-
-        ui.vertical_centered(|ui| ui.label(theme::heading("Tresor entsperren", 34.0)));
-        ui.add_space(12.0);
-        ui.label(RichText::new("Gib deine 6-stellige PIN ein.").size(14.0).color(theme::MUTED));
-        ui.add_space(16.0);
+        let mut ui = lock_column(ui, LOCK_TOP, "Tresor entsperren");
+        ui.label(theme::muted("Gib deine 6-stellige PIN ein.", 14.0));
+        ui.add_space(LOCK_FORM_GAP);
 
         ui.label(theme::muted("PIN", 13.0));
         let shake = self.error_shake(ui.ctx());
@@ -51,7 +46,7 @@ impl AegisApp {
         // Mit der sechsten Ziffer geht es ohne Klick los.
         let complete = field.changed() && self.pin.len() == PIN_LEN;
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        ui.add_space(12.0);
+        ui.add_space(LOCK_BUTTON_GAP);
 
         let label = if busy { "Wird entsperrt…" } else { "Entsperren" };
         if let Some(left) = waiting {
@@ -63,7 +58,7 @@ impl AegisApp {
                 self.unlock_with_pin(ctx, now);
             }
         }
-        ui.add_space(12.0);
+        ui.add_space(LOCK_BUTTON_GAP);
 
         if !busy {
             ui.vertical_centered(|ui| {
@@ -82,7 +77,7 @@ impl AegisApp {
         }
 
         if !self.status.is_empty() {
-            ui.add_space(4.0);
+            ui.add_space(LOCK_MESSAGE_GAP);
             self.lock_message(&mut ui, &self.status, self.status_error);
         }
     }
@@ -153,12 +148,7 @@ impl AegisApp {
     }
 
     pub(super) fn pin_setup_view(&mut self, ui: &mut egui::Ui) {
-        let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, 400.0));
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Min)));
-        ui.spacing_mut().item_spacing.y = 8.0;
-
-        ui.vertical_centered(|ui| ui.label(theme::heading("PIN festlegen", 34.0)));
-        ui.add_space(12.0);
+        let mut ui = lock_column(ui, LOCK_TOP, "PIN festlegen");
         let forbidden = self.session.as_ref().and_then(|s| s.vault().pin.as_deref().and_then(pin_rules::weakness));
         let intro = match forbidden {
             Some(reason) => format!(
@@ -169,22 +159,22 @@ impl AegisApp {
                      der App und nach 8 Stunden brauchst du dein Master-Passwort."
                 .to_string(),
         };
-        ui.label(RichText::new(intro).size(14.0).color(theme::MUTED));
-        ui.add_space(16.0);
+        ui.label(theme::muted(intro, 14.0));
+        ui.add_space(LOCK_FORM_GAP);
 
         ui.label(theme::muted("PIN (6 Ziffern)", 13.0));
         let first = ui.add(pin_input(&mut self.new_pin, NEW_PIN_ID));
         if first.changed() {
             keep_digits(&mut self.new_pin);
         }
-        ui.add_space(4.0);
+        ui.add_space(LOCK_FIELD_GAP);
         ui.label(theme::muted("PIN bestätigen", 13.0));
         let second = ui.add(pin_input(&mut self.new_pin_confirm, NEW_PIN_CONFIRM_ID));
         if second.changed() {
             keep_digits(&mut self.new_pin_confirm);
         }
         let enter = second.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        ui.add_space(12.0);
+        ui.add_space(LOCK_BUTTON_GAP);
 
         let response = unlock_button(&mut ui, "PIN speichern", false);
         if response.clicked() || enter {
