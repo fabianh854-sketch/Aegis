@@ -22,6 +22,9 @@ use super::{
 };
 use crate::{attempts::countdown, pin_rules, task::Task};
 
+/// Meldung für eine Eingabe, die gar keine PIN sein kann. Sie kostet keinen Versuch.
+pub(super) const WRONG_PIN_LENGTH: &str = "Eine PIN hat 6 bis 12 Ziffern";
+
 impl AegisApp {
     pub(super) fn pin_unlock_view(&mut self, ui: &mut egui::Ui, now: Instant) {
         let busy = self.pending.is_some();
@@ -87,7 +90,7 @@ impl AegisApp {
         self.expire_pin(&ctx, now);
         let Some(lock) = self.pin_lock.clone() else { return };
         if !pin_rules::is_well_formed(&self.pin) {
-            self.set_status("Eine PIN hat 6 bis 12 Ziffern", true);
+            self.set_status(WRONG_PIN_LENGTH, true);
             self.focus_pin = true;
             return;
         }

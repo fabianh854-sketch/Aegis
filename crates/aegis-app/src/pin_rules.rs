@@ -2,9 +2,9 @@
 //! solche PINs lehnt Aegis deshalb ab.
 
 /// So viele Ziffern braucht eine PIN mindestens.
-pub const PIN_MIN: usize = 6;
+const PIN_MIN: usize = 6;
 /// So viele Ziffern darf eine PIN höchstens haben.
-pub const PIN_MAX: usize = 12;
+const PIN_MAX: usize = 12;
 
 /// Häufig gewählte Zahlen mit 6 Ziffern, die keine der Regeln unten erfasst.
 const WELL_KNOWN: [&str; 14] = [

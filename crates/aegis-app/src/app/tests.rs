@@ -382,11 +382,90 @@ fn long_pin_is_typed_completely_and_confirmed_with_enter() {
     assert_eq!(app.status, "PIN geändert");
     app.lock(&ctx);
     frame(&mut app, &ctx, Instant::now(), vec![]);
-    type_text(&mut app, &ctx, "7391642085179");
+    type_text(&mut app, &ctx, "739164208517");
     assert!(app.pending.is_none(), "beim Tippen startet nichts");
-    assert_eq!(app.pin.as_str(), "739164208517", "nach zwölf Ziffern ist Schluss");
     press(&mut app, &ctx, egui::Key::Enter);
     settle(&mut app, &ctx);
+    assert!(app.session.is_some(), "{}", app.status);
+}
+
+/// Fügt `text` in das Feld mit dieser Id ein, wie mit Strg+V.
+fn paste(app: &mut AegisApp, ctx: &egui::Context, id: &str, text: &str) {
+    ctx.memory_mut(|m| m.request_focus(egui::Id::new(id)));
+    frame(app, ctx, Instant::now(), vec![]);
+    frame(app, ctx, Instant::now(), vec![egui::Event::Paste(text.into())]);
+}
+
+/// Eine eingefügte PIN wird nie still gekürzt: Der Nutzer wüsste sonst nicht, welche PIN gilt.
+#[test]
+fn pasted_pin_is_saved_completely_or_not_at_all() {
+    let (mut app, ctx) = app("paste-setup");
+    theme::install_fonts(&ctx);
+    master(&mut app, &ctx, MASTER);
+    for id in ["new_pin", "new_pin_confirm"] {
+        paste(&mut app, &ctx, id, "4829 1573 9164 5");
+    }
+    app.save_pin(&ctx, PinProof::FirstSetup, Instant::now());
+    assert_eq!(app.status, "Die PIN muss aus 6 bis 12 Ziffern bestehen");
+    assert!(app.needs_pin());
+
+    app.new_pin.clear();
+    app.new_pin_confirm.clear();
+    for id in ["new_pin", "new_pin_confirm"] {
+        paste(&mut app, &ctx, id, " 4829 1573 9164 ");
+    }
+    app.save_pin(&ctx, PinProof::FirstSetup, Instant::now());
+    settle(&mut app, &ctx);
+    assert_eq!(app.session.as_ref().unwrap().vault().pin.as_deref(), Some("482915739164"));
+    assert_eq!(text_edit_states(&ctx), 0, "kein Rest im Undo-Verlauf");
+
+    app.nav = Nav::Settings;
+    app.show_pin_form = true;
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    for (id, text) in
+        [("current_pin", "4829 1573 9164"), ("new_pin", "7391-6420-8517"), ("new_pin_confirm", "7391-6420-8517")]
+    {
+        paste(&mut app, &ctx, id, text);
+    }
+    app.save_pin(&ctx, PinProof::CurrentPin, Instant::now());
+    settle(&mut app, &ctx);
+    assert_eq!(app.session.as_ref().unwrap().vault().pin.as_deref(), Some("739164208517"));
+
+    app.lock(&ctx);
+    paste(&mut app, &ctx, "unlock_pin", "7391 6420 8517");
+    press(&mut app, &ctx, egui::Key::Enter);
+    settle(&mut app, &ctx);
+    assert!(app.session.is_some(), "{}", app.status);
+}
+
+/// Eine PIN mit falscher Länge kann nicht stimmen und kostet deshalb nirgends einen Versuch.
+#[test]
+fn too_long_pin_is_refused_without_an_attempt() {
+    let long = "4829 1573 9164 5";
+    let (mut app, ctx, copy) = with_copy("long-paste");
+    theme::install_fonts(&ctx);
+    paste(&mut app, &ctx, "unlock_pin", long);
+    press(&mut app, &ctx, egui::Key::Enter);
+    assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern");
+    assert!(app.pending.is_none());
+    assert_eq!(app.pin_guard.failures(), 0);
+
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "4829157391645"), Instant::now());
+    assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern");
+    assert_eq!((app.master_attempts.count(), app.restore_attempts.count()), (0, 0));
+    app.close_gate(&ctx);
+
+    fs::remove_file(&app.files.as_ref().unwrap().state).unwrap();
+    app.pin_lock = None;
+    master(&mut app, &ctx, MASTER);
+    assert!(matches!(app.gate, Some(Gate::Unconfirmed { .. })));
+    paste(&mut app, &ctx, "unlock_pin", long);
+    app.confirm_vault(&ctx, Instant::now());
+    assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern");
+    assert_eq!(app.restore_attempts.count(), 0);
+    app.pin.clear();
+    paste(&mut app, &ctx, "unlock_pin", "4829 15");
+    app.confirm_vault(&ctx, Instant::now());
     assert!(app.session.is_some(), "{}", app.status);
 }
 

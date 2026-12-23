@@ -13,6 +13,7 @@ use eframe::egui;
 use zeroize::Zeroize;
 
 use super::{
+    pin::WRONG_PIN_LENGTH,
     secret_fields::{forget_text_edits, keep_digits, password_input, pin_input, UNLOCK_PASSWORD_ID, UNLOCK_PIN_ID},
     unlock::{retry_text, wait_notice, UnlockKind, Unlocked},
     widgets::{
@@ -21,7 +22,7 @@ use super::{
     },
     AegisApp,
 };
-use crate::{attempts::MasterFailure, local_time, settings::LockAfter, task::Task};
+use crate::{attempts::MasterFailure, local_time, pin_rules, settings::LockAfter, task::Task};
 
 /// Steht an der Stelle des Sperrbildschirms, bis der Nutzer zurückgeht oder bestätigt.
 pub(super) enum Gate {
@@ -123,6 +124,9 @@ impl AegisApp {
             self.set_status("Bitte das Master-Passwort des Backups eingeben", true);
             return;
         }
+        if self.wrong_pin_length() {
+            return;
+        }
         // Wie beim Entsperren vor der Prüfung zählen: Beenden der App spart keinen Versuch.
         if shared {
             self.master_attempts.begin(&files.vault, now, clock);
@@ -163,6 +167,15 @@ impl AegisApp {
             }
             e => self.unlock_problem(kind, e.to_string()),
         }
+    }
+
+    /// Meldet eine PIN mit falscher Länge. Ohne PIN geht es weiter: Sehr alte Backups haben keine.
+    fn wrong_pin_length(&mut self) -> bool {
+        let wrong = !self.pin.is_empty() && !pin_rules::is_well_formed(&self.pin);
+        if wrong {
+            self.set_status(WRONG_PIN_LENGTH, true);
+        }
+        wrong
     }
 
     fn wrong_restore_pin(&mut self, ctx: &egui::Context, now: Instant) {
@@ -215,6 +228,9 @@ impl AegisApp {
     }
 
     pub(super) fn confirm_vault(&mut self, ctx: &egui::Context, now: Instant) {
+        if self.wrong_pin_length() {
+            return;
+        }
         let (Ok(files), Some(Gate::Unconfirmed { vault, .. })) = (&self.files, &self.gate) else { return };
         if vault.needs_pin() {
             self.restore_attempts.refresh(&attempts_key(files), now, SystemTime::now());
