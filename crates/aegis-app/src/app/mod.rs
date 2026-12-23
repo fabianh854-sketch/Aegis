@@ -13,6 +13,7 @@ mod tests;
 mod title_bar;
 mod unlock;
 mod update_check;
+mod update_symbol;
 mod widgets;
 
 use std::{
@@ -31,12 +32,10 @@ use self::{
     messages::{mark_center, Level, Messages, MARK_WIDTH},
     restore::Gate,
     secret_fields::forget_all_text_edits,
-    title_bar::{
-        repeats_badge, title_bar, title_mark_image, title_notices, update_badge, StatusLine, UpdateBadge,
-        TITLE_BAR_HEIGHT,
-    },
+    title_bar::{title_bar, title_mark_image, title_status, StatusLine, TITLE_BAR_HEIGHT},
     unlock::{UnlockKind, UnlockResult},
     update_check::{BannerAction, Splash, UpdatePoll},
+    update_symbol::{UpdateBadge, SYMBOL_SIZE},
     widgets::{lock_text, nav_button, Icon, HEADER_HEIGHT},
 };
 use crate::{
@@ -87,6 +86,11 @@ enum Page {
 }
 
 impl Page {
+    /// Sperrbildschirme: Es gibt keine Seitenleiste, und der Tresor ist zu.
+    fn is_locked(self) -> bool {
+        matches!(self, Page::Unlock | Page::PinUnlock | Page::RestoreForm | Page::RestoreConfirm)
+    }
+
     /// Von wo die Seite hereinkommt: Einträge von rechts und zurück von links, in der Seitenleiste je
     /// nach Richtung von unten oder oben, alles andere leicht von unten.
     fn entry_offset(self, previous: Option<Page>) -> Vec2 {
@@ -204,6 +208,10 @@ pub struct AegisApp {
     update_status: Option<UpdateStatus>,
     /// „Später“ gilt nur für diese Sitzung der App.
     update_dismissed: bool,
+    /// Die Karte neben dem Update-Symbol ist offen.
+    update_open: bool,
+    /// Wo das Update-Symbol in diesem Durchlauf steht, falls es eins gibt.
+    update_spot: Option<Rect>,
     /// Fehler der letzten Installation (beim Start einmal aus `update.json` gelesen), bis er geschlossen wird.
     install_failure: Option<String>,
 }
@@ -285,6 +293,8 @@ impl Default for AegisApp {
             update_poll: None,
             update_status: None,
             update_dismissed: false,
+            update_open: false,
+            update_spot: None,
             install_failure: None,
         }
     }
@@ -389,26 +399,21 @@ impl AegisApp {
                 self.sidebar_open = !self.sidebar_open;
             }
 
-            // Update-Hinweis und Meldungen rechts in der Titelleiste, links neben den Fensterknöpfen.
-            // Auf dem Startbildschirm zeigt dieser selbst den Stand der Prüfung.
             let banner = updates::select_banner(self.install_failure.as_deref(), self.update_status.as_ref(), false);
-            let badge = if self.splash.is_some() {
-                UpdateBadge::None
-            } else {
-                update_badge(&banner, self.update_poll.is_some(), self.update_status.as_ref(), self.update_dismissed)
-            };
-            // Sonst stünde z. B. „Suche nach Updates…“ zweimal da.
-            if repeats_badge(&self.status, &badge) {
+            let status = self.update_status.as_ref();
+            let badge = UpdateBadge::new(&banner, self.update_poll.is_some(), status, self.update_dismissed);
+            // Beim Formular des Sperrbildschirms muss nicht stehen, was das Symbol schon zeigt.
+            if !unlocked && badge.says(&self.status) {
                 self.status.clear();
             }
-            // Meldungen des Sperrbildschirms stehen dort beim Formular, nicht in der Titelleiste.
+            // Meldungen rechts in der Titelleiste, links neben den Fensterknöpfen. Die des Sperrbildschirms
+            // stehen dort beim Formular.
             let text = if unlocked && !self.status.is_empty() { self.status_short.as_str() } else { "" };
             let mark_width = if unlocked { MARK_WIDTH } else { 0.0 };
             let notices = Rect::from_min_max(
                 egui::pos2(left_end + 16.0, title_rect.top()),
                 egui::pos2(title_rect.right() - window_buttons::WIDTH - mark_width - 10.0, title_rect.bottom()),
             );
-            let detail = updates::banner_text(&banner);
             let line = StatusLine {
                 text,
                 error: self.status_error,
@@ -416,7 +421,7 @@ impl AegisApp {
                 leaving: egui::emath::easing::cubic_in_out(self.status_leaving(ctx, now)),
                 goal: mark_center(title_rect),
             };
-            let mut banner_action = title_notices(ui, notices, &badge, detail.as_deref(), line);
+            title_status(ui, notices, line);
             if unlocked {
                 self.messages_mark(ui, title_rect, now);
             }
@@ -424,17 +429,24 @@ impl AegisApp {
             let content = Rect::from_min_max(egui::pos2(app_rect.left(), title_rect.bottom()), app_rect.max);
             let mut content_ui = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
             let ui = &mut content_ui;
-            match self.current_page() {
-                Page::Splash => {
-                    banner_action = banner_action.or(self.enter_page(ui, |app, ui| app.splash_view(ui)));
-                }
+            let page = self.current_page();
+            if page.is_locked() {
+                // Ohne Seitenleiste steht das Update-Symbol dort, wo sonst „Sperren“ ist.
+                let left_bottom = content.left_bottom() + egui::vec2(10.0, -PAGE_MARGIN);
+                let spot = Rect::from_min_size(left_bottom - egui::vec2(0.0, SYMBOL_SIZE), Vec2::splat(SYMBOL_SIZE));
+                self.update_symbol(ui, spot, &badge);
+            }
+            let mut banner_action = None;
+            match page {
+                Page::Splash => banner_action = self.enter_page(ui, |app, ui| app.splash_view(ui)),
                 Page::PinSetup => self.enter_page(ui, |app, ui| app.pin_setup_view(ui)),
-                Page::Overview(_) | Page::Entry => self.main_view(ui),
+                Page::Overview(_) | Page::Entry => self.main_view(ui, &badge),
                 Page::RestoreForm | Page::RestoreConfirm => self.enter_page(ui, |app, ui| app.gate_view(ui, now)),
                 Page::PinUnlock => self.enter_page(ui, |app, ui| app.pin_unlock_view(ui, now)),
                 Page::Unlock => self.enter_page(ui, |app, ui| app.unlock_view(ui, now)),
             }
 
+            banner_action = banner_action.or(self.update_card(ctx, &badge, &banner));
             match banner_action {
                 Some(BannerAction::Install) => self.install_update(ctx),
                 Some(BannerAction::Later) => {
@@ -521,7 +533,7 @@ impl AegisApp {
         (moving.as_secs_f32() / total).min(1.0)
     }
 
-    fn main_view(&mut self, ui: &mut egui::Ui) {
+    fn main_view(&mut self, ui: &mut egui::Ui, badge: &UpdateBadge) {
         let rect = ui.max_rect();
         // Der Eintrag hat keine Seitenleiste, die Übersichten schon. Sie gleitet hinaus und wieder herein.
         let editing = self.editor.is_some();
@@ -537,7 +549,7 @@ impl AegisApp {
         let mut side_ui = ui.new_child(builder);
         if shown > 0.0 {
             let offset = egui::vec2(-SIDEBAR_CLOSED_WIDTH * (1.0 - shown), 0.0);
-            motion::shifted(&mut side_ui, shown, offset, |ui| self.sidebar(ui, open));
+            motion::shifted(&mut side_ui, shown, offset, |ui| self.sidebar(ui, open, badge));
         }
 
         let left = if editing { 0.0 } else { sidebar_width };
@@ -568,7 +580,7 @@ impl AegisApp {
     }
 
     /// Seitenleiste. `open` geht von 0 (eingeklappt, nur Symbole) bis 1 (aufgeklappt mit Text).
-    fn sidebar(&mut self, ui: &mut egui::Ui, open: f32) {
+    fn sidebar(&mut self, ui: &mut egui::Ui, open: f32, badge: &UpdateBadge) {
         let outer = ui.max_rect();
         let left = outer.left() + lerp(10.0..=14.0, open);
         let width = outer.right() - lerp(10.0..=14.0, open) - left;
@@ -605,7 +617,11 @@ impl AegisApp {
             }
         }
 
-        if nav_button(ui, row(outer.bottom() - PAGE_MARGIN - 36.0), false, Icon::Exit, "Sperren", open) {
+        let lock_row = row(outer.bottom() - PAGE_MARGIN - 36.0);
+        // Auch in der aufgeklappten Leiste nur das Symbol, ohne Text.
+        let above = lock_row.min - egui::vec2(0.0, pitch);
+        self.update_symbol(ui, Rect::from_min_size(above, Vec2::splat(SYMBOL_SIZE)), badge);
+        if nav_button(ui, lock_row, false, Icon::Exit, "Sperren", open) {
             self.lock(ui.ctx());
         }
     }
@@ -645,6 +661,7 @@ impl AegisApp {
         self.pin_forgotten = false;
         self.status.clear();
         self.messages.lock();
+        self.update_open = false;
         self.nav = Nav::Entries;
     }
 

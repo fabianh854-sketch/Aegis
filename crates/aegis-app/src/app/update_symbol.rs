@@ -1,0 +1,320 @@
+//! Update-Symbol in der Seitenleiste über „Sperren“ und die Karte, die es beim Klick zeigt.
+//! Das Symbol zeigt nur den Stand. Eine Installation startet erst der Knopf in der Karte.
+
+use aegis_ui::{motion, theme};
+use aegis_update::UpdateStatus;
+use eframe::egui::{
+    self, epaint::Shadow, Align2, Color32, FontId, Id, Order, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke,
+};
+
+use super::{title_bar::app_version, update_check::BannerAction, widgets::ICON_STROKE, AegisApp};
+use crate::{
+    local_time,
+    updates::{self, Banner},
+};
+
+/// Seitenlänge des Knopfs, so hoch wie die Einträge der Seitenleiste.
+pub(super) const SYMBOL_SIZE: f32 = 36.0;
+const CARD_WIDTH: f32 = 312.0;
+
+/// Was das Symbol über Updates zeigt.
+#[derive(Debug, Hash, PartialEq)]
+pub(super) enum UpdateBadge {
+    /// Nicht gesucht oder keine Antwort.
+    Unknown,
+    CheckFailed,
+    Checking,
+    UpToDate,
+    Update {
+        version: String,
+        dismissed: bool,
+    },
+    Security {
+        version: String,
+    },
+    Stale,
+    Rejected,
+    InstallFailed,
+}
+
+impl UpdateBadge {
+    /// Leitet den Stand aus Update-Hinweis, laufender Prüfung und letztem Ergebnis ab.
+    /// Eine laufende Prüfung verdeckt nie ein gefundenes Update.
+    pub(super) fn new(banner: &Banner, checking: bool, status: Option<&UpdateStatus>, dismissed: bool) -> Self {
+        match banner {
+            Banner::InstallFailed { .. } => Self::InstallFailed,
+            Banner::Security { version } => Self::Security { version: version.clone() },
+            Banner::Update { version } => Self::Update { version: version.clone(), dismissed },
+            Banner::Rejected { .. } => Self::Rejected,
+            Banner::Stale { .. } | Banner::Unconfirmed => Self::Stale,
+            Banner::Hidden if checking => Self::Checking,
+            Banner::Hidden => match status {
+                Some(UpdateStatus::None { .. }) => Self::UpToDate,
+                Some(UpdateStatus::Error { .. }) => Self::CheckFailed,
+                _ => Self::Unknown,
+            },
+        }
+    }
+
+    /// Sagt die Meldung dasselbe wie das Symbol? Im Sperrbildschirm reicht dann das Symbol.
+    pub(super) fn says(&self, status: &str) -> bool {
+        match self {
+            Self::Checking => status == updates::CHECKING_NOTICE,
+            Self::UpToDate => status == updates::NO_UPDATE_NOTICE,
+            _ => false,
+        }
+    }
+
+    /// Überschrift der Karte.
+    fn title(&self) -> &'static str {
+        match self {
+            Self::Unknown => "Update-Stand unbekannt",
+            Self::CheckFailed => updates::CHECK_FAILED,
+            Self::Checking => updates::CHECKING_NOTICE,
+            Self::UpToDate => "Aegis ist aktuell",
+            Self::Update { .. } => "Update verfügbar",
+            Self::Security { .. } => "Sicherheitsupdate verfügbar",
+            Self::Stale => "Update-Status nicht bestätigt",
+            Self::Rejected => "Update nicht verifiziert",
+            Self::InstallFailed => "Update fehlgeschlagen",
+        }
+    }
+
+    /// Hinweistext beim Überfahren.
+    fn summary(&self) -> String {
+        match self {
+            Self::Update { version, .. } => format!("Update auf v{version} verfügbar"),
+            Self::Security { version } => format!("Sicherheitsupdate v{version} verfügbar"),
+            _ => self.title().to_string(),
+        }
+    }
+}
+
+impl AegisApp {
+    /// Das Symbol an der Stelle `spot`; ein Klick öffnet oder schließt die Karte.
+    pub(super) fn update_symbol(&mut self, ui: &mut egui::Ui, spot: Rect, badge: &UpdateBadge) {
+        let response = ui.interact(spot, Id::new("update_symbol"), Sense::click());
+        let enabled = ui.is_enabled();
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, format!("Updates: {}", badge.summary()))
+        });
+        let over = motion::hover_of(ui, &response);
+        let lit = over.max(motion::switch(ui.ctx(), response.id.with("open"), self.update_open));
+        let color = match badge {
+            UpdateBadge::Update { .. } => theme::ACCENT,
+            UpdateBadge::Security { .. } => theme::DANGER,
+            _ => motion::mix(theme::MUTED, theme::TEXT, lit),
+        };
+        // Ein neues Update fällt durch eine farbige Fläche auf, nach „Später“ nur noch durch die Farbe.
+        let calls = matches!(badge, UpdateBadge::Update { dismissed: false, .. } | UpdateBadge::Security { .. });
+
+        // Ein neuer Stand blendet sich ein, statt aufzublitzen.
+        let opacity = motion::appear(ui.ctx(), response.id.with("badge"), badge);
+        let mut painter = ui.painter().clone();
+        painter.rect_filled(spot, 8.0, theme::SURFACE_HI.gamma_multiply(lit));
+        painter.multiply_opacity(opacity);
+        if calls {
+            painter.rect_filled(spot, 8.0, color.gamma_multiply(0.18));
+        }
+        let turn = if *badge == UpdateBadge::Checking {
+            ui.ctx().request_repaint();
+            (ui.input(|i| i.time) * 4.0 % std::f64::consts::TAU) as f32
+        } else {
+            0.0
+        };
+        draw_symbol(&painter, spot.center(), badge, color, turn);
+
+        if enabled {
+            self.update_spot = Some(spot);
+        }
+        if response.clicked() {
+            self.update_open = !self.update_open;
+        }
+        if !self.update_open {
+            response.on_hover_text(badge.summary());
+        }
+    }
+
+    /// Die Karte neben dem Symbol. Sie wächst weich aus ihm heraus und schrumpft wieder hinein.
+    pub(super) fn update_card(
+        &mut self,
+        ctx: &egui::Context,
+        badge: &UpdateBadge,
+        banner: &Banner,
+    ) -> Option<BannerAction> {
+        let Some(spot) = self.update_spot.take() else {
+            self.update_open = false; // hier gibt es kein Symbol, z. B. im geöffneten Eintrag
+            return None;
+        };
+        let t = motion::switch(ctx, Id::new("update_card"), self.update_open);
+        if t == 0.0 {
+            return None;
+        }
+        let area = egui::Area::new(Id::new("update_area"))
+            .order(Order::Foreground)
+            .pivot(Align2::LEFT_BOTTOM)
+            .fixed_pos(spot.right_bottom() + egui::vec2(14.0, 0.0))
+            .fade_in(false)
+            .enabled(self.update_open);
+        let card = area
+            .show(ctx, |ui| {
+                motion::toward(ui, t, 0.75 + 0.25 * t, spot.center(), |ui| self.update_card_content(ui, badge, banner))
+            })
+            .inner;
+
+        let pointer = ctx.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.any_pressed()));
+        let outside = pointer.is_some_and(|p| !card.response.rect.contains(p) && !spot.contains(p));
+        let escape = self.update_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if outside || escape || card.inner.is_some() {
+            self.update_open = false;
+        }
+        card.inner
+    }
+
+    fn update_card_content(
+        &self,
+        ui: &mut egui::Ui,
+        badge: &UpdateBadge,
+        banner: &Banner,
+    ) -> egui::InnerResponse<Option<BannerAction>> {
+        let shadow =
+            Shadow { offset: egui::vec2(0.0, 6.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(140) };
+        theme::card().shadow(shadow).show(ui, |ui| {
+            ui.set_width(CARD_WIDTH - 2.0 * theme::CARD_PADDING);
+            ui.spacing_mut().item_spacing.y = 4.0;
+            let alarming =
+                matches!(badge, UpdateBadge::Security { .. } | UpdateBadge::Rejected | UpdateBadge::InstallFailed);
+            let color = if alarming { theme::DANGER } else { theme::TEXT };
+            ui.label(theme::medium(badge.title(), 15.0).color(color));
+
+            if let UpdateBadge::Update { version, .. } | UpdateBadge::Security { version } = badge {
+                versions(ui, version);
+            }
+            let text = match (updates::banner_note(banner), &self.update_status) {
+                (Some(note), _) => note,
+                (None, Some(UpdateStatus::Error { message, .. })) if *badge == UpdateBadge::CheckFailed => {
+                    message.clone()
+                }
+                (None, _) if *badge == UpdateBadge::Unknown => {
+                    "In den Einstellungen kannst du nach Updates suchen.".to_string()
+                }
+                (None, _) => format!("Installiert ist {}.", app_version()),
+            };
+            ui.label(theme::muted(text, 13.0));
+
+            match badge {
+                UpdateBadge::Update { .. } | UpdateBadge::Security { .. } => {
+                    ui.add_space(12.0);
+                    let later = matches!(badge, UpdateBadge::Update { dismissed: false, .. });
+                    return ui.horizontal(|ui| offer(ui, later)).inner;
+                }
+                UpdateBadge::InstallFailed => {
+                    ui.add_space(12.0);
+                    let read = ui.add(theme::secondary_button("Verstanden")).clicked();
+                    return read.then_some(BannerAction::DismissInstallFailure);
+                }
+                UpdateBadge::Checking | UpdateBadge::Unknown => {}
+                UpdateBadge::UpToDate | UpdateBadge::CheckFailed | UpdateBadge::Stale | UpdateBadge::Rejected => {
+                    let checked = self.update_status.as_ref().and_then(|s| local_time::local(s.checked_at()));
+                    if let Some(at) = checked {
+                        ui.label(theme::muted(format!("Zuletzt geprüft: {at}"), 13.0));
+                    }
+                }
+            }
+            None
+        })
+    }
+}
+
+fn offer(ui: &mut egui::Ui, later: bool) -> Option<BannerAction> {
+    ui.spacing_mut().item_spacing.x = 16.0;
+    if ui.add(theme::accent_button("Jetzt aktualisieren")).clicked() {
+        return Some(BannerAction::Install);
+    }
+    let later = later && ui.add(theme::link_button("Später", theme::MUTED, 14.0)).clicked();
+    later.then_some(BannerAction::Later)
+}
+
+/// Installierte und neue Version mit einem Pfeil dazwischen.
+fn versions(ui: &mut egui::Ui, new: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let version = |text: String, color| RichText::new(text).monospace().size(13.0).color(color);
+        ui.label(version(app_version(), theme::MUTED));
+        let (spot, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+        let p = |dx: f32, dy: f32| spot.center() + egui::vec2(dx, dy);
+        let stroke = Stroke::new(ICON_STROKE, theme::MUTED);
+        ui.painter().line_segment([p(-5.5, 0.0), p(5.5, 0.0)], stroke);
+        ui.painter().add(Shape::line(vec![p(2.5, -3.0), p(5.5, 0.0), p(2.5, 3.0)], stroke));
+        ui.label(version(format!("v{new}"), theme::TEXT));
+    });
+    ui.add_space(4.0);
+}
+
+/// Bei einem Update ein Pfeil in eine Ablage, sonst ein Pfeil im Kreis mit einer kleinen Marke unten rechts.
+/// `turn` dreht den Kreis, solange gesucht wird.
+fn draw_symbol(painter: &Painter, c: Pos2, badge: &UpdateBadge, color: Color32, turn: f32) {
+    let stroke = Stroke::new(ICON_STROKE, color);
+    let p = |dx: f32, dy: f32| c + egui::vec2(dx, dy);
+    if matches!(badge, UpdateBadge::Update { .. } | UpdateBadge::Security { .. }) {
+        painter.line_segment([p(0.0, -6.0), p(0.0, 2.0)], stroke);
+        painter.add(Shape::line(vec![p(-3.25, -1.25), p(0.0, 2.0), p(3.25, -1.25)], stroke));
+        let tray = [(-6.0, 2.5), (-6.0, 4.5), (-5.0, 5.5), (5.0, 5.5), (6.0, 4.5), (6.0, 2.5)];
+        painter.add(Shape::line(tray.map(|(x, y)| p(x, y)).to_vec(), stroke));
+        return;
+    }
+
+    const RADIUS: f32 = 5.6;
+    let (sin, cos) = turn.sin_cos();
+    let turned = |x: f32, y: f32| p(x * cos - y * sin, x * sin + y * cos);
+    // Unten rechts endet der Kreis früher und lässt Platz für die Marke.
+    let marked = !matches!(badge, UpdateBadge::Unknown | UpdateBadge::CheckFailed | UpdateBadge::Checking);
+    let (from, to) = (if marked { 1.5 } else { 0.34 }, std::f32::consts::TAU - 0.8);
+    let arc = (0..=32).map(|k| egui::lerp(from..=to, k as f32 / 32.0));
+    let tip = turned(6.5, -1.5);
+    let circle = arc.map(|a| turned(RADIUS * a.cos(), RADIUS * a.sin())).chain([tip]);
+    painter.add(Shape::line(circle.collect(), stroke));
+    painter.add(Shape::line(vec![turned(6.5, -5.5), tip, turned(2.5, -1.5)], stroke));
+
+    let disc = |text: &str, fill: Color32| {
+        painter.circle_filled(p(6.5, 6.5), 5.0, fill);
+        let font = FontId::new(9.0, theme::sans_medium());
+        painter.text(p(6.5, 6.5), Align2::CENTER_CENTER, text, font, theme::PANEL);
+    };
+    match badge {
+        UpdateBadge::UpToDate => {
+            let check = vec![p(3.0, 5.75), p(5.5, 8.25), p(10.0, 3.0)];
+            painter.add(Shape::line(check, Stroke::new(1.75_f32, theme::ACCENT)));
+        }
+        UpdateBadge::Stale => disc("?", theme::MUTED),
+        UpdateBadge::Rejected | UpdateBadge::InstallFailed => disc("!", theme::DANGER),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_badge_states() {
+        let none = UpdateStatus::None { checked_at: 1 };
+        let update = Banner::Update { version: "0.9.0".into() };
+        assert_eq!(UpdateBadge::new(&Banner::Hidden, false, None, false), UpdateBadge::Unknown);
+        assert_eq!(UpdateBadge::new(&Banner::Hidden, true, None, false), UpdateBadge::Checking);
+        assert_eq!(UpdateBadge::new(&Banner::Hidden, false, Some(&none), false), UpdateBadge::UpToDate);
+        assert_eq!(UpdateBadge::new(&Banner::Hidden, true, Some(&none), false), UpdateBadge::Checking);
+        // Ein gefundenes Update bleibt sichtbar, auch während erneut geprüft wird.
+        for (checking, dismissed) in [(true, false), (false, true)] {
+            let expected = UpdateBadge::Update { version: "0.9.0".into(), dismissed };
+            assert_eq!(UpdateBadge::new(&update, checking, None, dismissed), expected);
+        }
+        // Ohne sicheres Ergebnis steht dort nie „aktuell“.
+        let unconfirmed = UpdateStatus::Unconfirmed { checked_at: 1 };
+        assert_eq!(UpdateBadge::new(&Banner::Unconfirmed, false, Some(&unconfirmed), false), UpdateBadge::Stale);
+        let error = UpdateStatus::Error { checked_at: 1, message: "offline".into(), during_install: false };
+        assert_eq!(UpdateBadge::new(&Banner::Hidden, false, Some(&error), false), UpdateBadge::CheckFailed);
+        let failed = Banner::InstallFailed { message: "x".into() };
+        assert_eq!(UpdateBadge::new(&failed, true, None, false), UpdateBadge::InstallFailed);
+    }
+}

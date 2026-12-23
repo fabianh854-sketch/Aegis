@@ -951,6 +951,22 @@ fn all_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
     texts.collect()
 }
 
+/// Mitte des Update-Symbols, eingeklappt über „Sperren“ und im Sperrbildschirm unten links.
+const UPDATE_SYMBOL: Pos2 = egui::pos2(28.0, 468.0);
+const UPDATE_SYMBOL_LOCKED: Pos2 = egui::pos2(28.0, 514.0);
+
+fn has(texts: &[String], text: &str) -> bool {
+    texts.iter().any(|t| t == text)
+}
+
+fn text_center(app: &mut AegisApp, ctx: &egui::Context, text: &str) -> Pos2 {
+    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+    let input = egui::RawInput { screen_rect, ..Default::default() };
+    let shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
+    let (rect, _) = *visible_text(&shapes, text).first().unwrap_or_else(|| panic!("„{text}“ fehlt"));
+    rect.center()
+}
+
 #[test]
 fn update_check_is_announced_only_once() {
     let (mut app, ctx) = ready_to_draw("update-once");
@@ -960,44 +976,96 @@ fn update_check_is_announced_only_once() {
         app.update_poll = Some(UpdatePoll::start(1, true));
     };
 
-    // Wie der Klick auf „Jetzt suchen“: ein Text mit Ladekreis.
-    search(&mut app);
-    let texts = drawn_texts(&mut app, &ctx);
-    assert_eq!(count(&texts, updates::CHECKING_NOTICE), 1, "{texts:?}");
-
-    // Kein Update: nur „Aktuell“, nicht dazu noch „Kein Update verfügbar“.
-    app.finish_check(UpdateStatus::None { checked_at: 1 }, true);
-    let texts = drawn_texts(&mut app, &ctx);
-    assert_eq!((count(&texts, "Aktuell"), count(&texts, updates::NO_UPDATE_NOTICE)), (1, 0), "{texts:?}");
-
-    // Zwischendurch gesperrt: Auch beim Formular des Sperrbildschirms steht es nicht noch einmal.
-    search(&mut app);
-    app.lock(&ctx);
-    app.finish_check(UpdateStatus::None { checked_at: 1 }, true);
-    let texts = drawn_texts(&mut app, &ctx);
-    assert_eq!((count(&texts, "Aktuell"), count(&texts, updates::NO_UPDATE_NOTICE)), (1, 0), "{texts:?}");
-    let (mut app, ctx) = ready_to_draw("update-once-open");
-
-    // Update gefunden oder Status unbestätigt: „Suche nach Updates…“ bleibt nicht daneben stehen.
-    let version = "9.9.9".parse().unwrap();
-    for status in [
-        UpdateStatus::Available { checked_at: 1, version, security: false },
-        UpdateStatus::Unconfirmed { checked_at: 1 },
-    ] {
-        search(&mut app);
-        app.finish_check(status, true);
-        let texts = drawn_texts(&mut app, &ctx);
-        assert_eq!(count(&texts, updates::CHECKING_NOTICE), 0, "{texts:?}");
-    }
-
-    // Verdeckt ein anderer Hinweis das Abzeichen, bleibt die Meldung die einzige Rückmeldung.
-    app.install_failure = Some("x".into());
+    // Wie der Klick auf „Jetzt suchen“: Das Symbol dreht sich nur, der Text steht in der Titelleiste.
     search(&mut app);
     let texts = drawn_texts(&mut app, &ctx);
     assert_eq!(count(&texts, updates::CHECKING_NOTICE), 1, "{texts:?}");
     app.finish_check(UpdateStatus::None { checked_at: 1 }, true);
     let texts = drawn_texts(&mut app, &ctx);
     assert_eq!(count(&texts, updates::NO_UPDATE_NOTICE), 1, "{texts:?}");
+    assert!(!app.update_open, "die Antwort steht schon da");
+
+    // Zwischendurch gesperrt: Beim Formular des Sperrbildschirms reicht das Symbol.
+    search(&mut app);
+    app.lock(&ctx);
+    app.finish_check(UpdateStatus::None { checked_at: 1 }, true);
+    let texts = drawn_texts(&mut app, &ctx);
+    assert_eq!(count(&texts, updates::NO_UPDATE_NOTICE), 0, "{texts:?}");
+    let (mut app, ctx) = ready_to_draw("update-once-open");
+
+    // Update gefunden oder Status unbestätigt: „Suche nach Updates…“ bleibt nicht daneben stehen, und die
+    // Karte zeigt das Ergebnis der ausdrücklichen Suche von selbst.
+    let version = "9.9.9".parse().unwrap();
+    for (status, title) in [
+        (UpdateStatus::Available { checked_at: 1, version, security: false }, "Update verfügbar"),
+        (UpdateStatus::Unconfirmed { checked_at: 1 }, "Update-Status nicht bestätigt"),
+    ] {
+        search(&mut app);
+        app.finish_check(status, true);
+        drawn_texts(&mut app, &ctx); // im ersten Durchlauf misst egui die Karte nur
+        let texts = drawn_texts(&mut app, &ctx);
+        assert_eq!(count(&texts, updates::CHECKING_NOTICE), 0, "{texts:?}");
+        assert_eq!(count(&texts, title), 1, "{texts:?}");
+        app.update_open = false;
+    }
+}
+
+#[test]
+fn update_symbol_only_shows_the_update_and_the_card_installs_it() {
+    let (mut app, ctx) = ready_to_draw("update-symbol");
+    let version = "9.9.9".parse().unwrap();
+    app.finish_check(UpdateStatus::Available { checked_at: 1, version, security: false }, false);
+    assert!(!has(&drawn_texts(&mut app, &ctx), "Update verfügbar"), "beim Start öffnet sich nichts von selbst");
+    app.status.clear();
+
+    click(&mut app, &ctx, UPDATE_SYMBOL);
+    let texts = drawn_texts(&mut app, &ctx);
+    assert!(has(&texts, "Update verfügbar") && has(&texts, "v9.9.9"), "{texts:?}");
+    assert!(app.status.is_empty() && app.session.is_some(), "der Klick auf das Symbol installiert nichts");
+
+    // „Später“ schließt die Karte, das Update bleibt über das Symbol erreichbar.
+    let later = text_center(&mut app, &ctx, "Später");
+    click(&mut app, &ctx, later);
+    assert!(app.update_dismissed && !app.update_open);
+    click(&mut app, &ctx, UPDATE_SYMBOL);
+    assert!(!has(&drawn_texts(&mut app, &ctx), "Später"));
+
+    // Der Test hat keinen Updater: Der Versuch, ihn zu starten, zeigt sich an der Meldung.
+    let install = text_center(&mut app, &ctx, "Jetzt aktualisieren");
+    click(&mut app, &ctx, install);
+    assert!(app.status.starts_with("Updater konnte nicht gestartet werden"), "{}", app.status);
+}
+
+#[test]
+fn update_card_closes_by_click_escape_and_lock() {
+    let (mut app, ctx) = ready_to_draw("update-card");
+    app.finish_check(UpdateStatus::None { checked_at: 1 }, false);
+    let title = "Aegis ist aktuell";
+    click(&mut app, &ctx, UPDATE_SYMBOL);
+    assert!(has(&drawn_texts(&mut app, &ctx), title));
+    click(&mut app, &ctx, UPDATE_SYMBOL);
+    assert!(!has(&drawn_texts(&mut app, &ctx), title), "zweiter Klick auf das Symbol");
+    click(&mut app, &ctx, UPDATE_SYMBOL);
+    press(&mut app, &ctx, egui::Key::Escape);
+    assert!(!has(&drawn_texts(&mut app, &ctx), title), "Escape");
+    click(&mut app, &ctx, UPDATE_SYMBOL);
+    click(&mut app, &ctx, egui::pos2(500.0, 86.0));
+    assert!(!has(&drawn_texts(&mut app, &ctx), title), "Klick daneben");
+
+    click(&mut app, &ctx, UPDATE_SYMBOL);
+    app.lock(&ctx);
+    assert!(!has(&drawn_texts(&mut app, &ctx), title), "Sperren");
+
+    // Im Sperrbildschirm steht das Symbol in der Ecke, im geöffneten Eintrag nirgends.
+    click(&mut app, &ctx, UPDATE_SYMBOL_LOCKED);
+    assert!(has(&drawn_texts(&mut app, &ctx), title));
+    let (mut app, ctx) = ready_to_draw("update-card-entry");
+    app.open_editor(None);
+    drawn_texts(&mut app, &ctx);
+    for pos in [UPDATE_SYMBOL, UPDATE_SYMBOL_LOCKED] {
+        click(&mut app, &ctx, pos);
+        assert!(!app.update_open);
+    }
 }
 
 #[test]
