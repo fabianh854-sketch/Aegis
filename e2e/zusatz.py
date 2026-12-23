@@ -42,7 +42,8 @@ def scan(needles):
             if k.ReadProcessMemory(h,ctypes.c_void_p(a),b,ctypes.c_size_t(m.Size),ctypes.byref(got)):
                 d=b.raw; tot+=len(d)
                 for n,v in needles.items():
-                    if d.find(v)>=0: hits.setdefault(n,[]).append(hex(a))
+                    p=d.find(v)
+                    if p>=0: hits.setdefault(n,[]).append((hex(a+p),hex(m.AllocBase or 0),hex(m.Type),hex(m.Protect),d[max(0,p-32):p+32].hex(" ",8)))
             else: lost+=m.Size
         a=(m.Base or 0)+m.Size
         if a>=0x7fffffff0000: break
@@ -61,6 +62,10 @@ def clean(name, code, k):
 def down():
     r=win(A).rectangle(); mouse.move(coords=(r.left+450,r.top+350)); time.sleep(.3)
     for _ in range(12): mouse.scroll(coords=(r.left+450,r.top+350), wheel_dist=-1); time.sleep(.05)
+    time.sleep(1.5)
+def up():
+    r=win(A).rectangle(); mouse.move(coords=(r.left+450,r.top+350)); time.sleep(.3)
+    for _ in range(14): mouse.scroll(coords=(r.left+450,r.top+350), wheel_dist=1); time.sleep(.05)
     time.sleep(1.5)
 def panel(button):
     nav("list"); nav("set"); time.sleep(.6); down(); click(A,button,exact=True,ctype="Button"); time.sleep(1.2)
@@ -106,20 +111,20 @@ def z3_neustart():
     schliessen(); start_app(); skip_splash(); find(A,"Tresor entsperren",15); ok("Start fragt nur nach dem Master-Passwort", len(edits(A))==1 and "Notfallcode" not in alltext(), alltext()); ok("Master-Passwort öffnet", not oeffnen(MASTER) and has(A,"Testkonto",20), alltext())
     click(A,"Details",ctype="Button"); put(A,1,"nach-zusatz"); click(A,"Speichern",ctype="Button"); ok("Speichern geht", has(A,"nach-zusatz",8) and fmt()==2)
 def z4_anzeigen_und_auto_sperre():
-    code=CODES[-1]; nav("set"); time.sleep(.6); r=win(A).rectangle(); mouse.scroll(coords=(r.left+450,r.top+350), wheel_dist=20); time.sleep(1.5); click(A,"Nach 1 Minute sperren",exact=True); click(A,"Übernehmen",ctype="Button"); panel("Verwalten"); shot("verwalten"); click(A,"Notfallcode anzeigen",exact=True,ctype="Button"); time.sleep(1.2); visible("Anzeigen"); shot("anzeigen")
-    put(A,0,MASTER); put(A,1,"840217"); click(A,"Anzeigen",exact=True,ctype="Button"); ok("falsche PIN zeigt nichts", has(A,"Falsche PIN",15) and "Dein Notfallcode" not in alltext(), alltext()[-200:])
-    put(A,0,"falsches-wort-1"); put(A,1,PIN); click(A,"Anzeigen",exact=True,ctype="Button"); ok("falsches Master-Passwort zeigt nichts", has(A,"Falsches Master-Passwort",15) and "Dein Notfallcode" not in alltext(), alltext()[-200:])
+    code=CODES[-1]; nav("set"); time.sleep(.6); up(); click(A,"Nach 1 Minute sperren",exact=True); click(A,"Übernehmen",ctype="Button"); panel("Verwalten"); shot("verwalten"); click(A,"Notfallcode anzeigen",exact=True,ctype="Button"); time.sleep(1.2); visible("Anzeigen"); shot("anzeigen")
+    put(A,0,MASTER); put(A,1,"840217"); click(A,"Anzeigen",exact=True,ctype="Button"); ok("falsche PIN zeigt nichts", has(A,"Falsche PIN",15) and "nicht vorgelesen" not in alltext(), alltext()[-200:])
+    put(A,0,"falsches-wort-1"); put(A,1,PIN); click(A,"Anzeigen",exact=True,ctype="Button"); ok("falsches Master-Passwort zeigt nichts", has(A,"Falsches Master-Passwort",15) and "nicht vorgelesen" not in alltext(), alltext()[-200:])
     put(A,0,MASTER); put(A,1,PIN); click(A,"Anzeigen",exact=True,ctype="Button"); ok("derselbe Code wird wieder gezeigt", shown()==code); shot("code"); t=time.time()
-    nav("list"); time.sleep(1.5); h,i=scan(needles(code)); ok("Einstellungen verlassen: Code ist weg", not h, (i,h)); nav("set"); time.sleep(1); ok("und steht nicht mehr da", "Dein Notfallcode" not in alltext())
+    nav("list"); time.sleep(1.5); h,i=scan(needles(code)); ok("Einstellungen verlassen: Code ist weg", not h, (i,h)); nav("set"); time.sleep(1); ok("und steht nicht mehr da", "nicht vorgelesen" not in alltext())
     panel("Verwalten"); click(A,"Notfallcode anzeigen",exact=True,ctype="Button"); time.sleep(1); put(A,0,MASTER); put(A,1,PIN); click(A,"Anzeigen",exact=True,ctype="Button"); shown(); t=time.time()
     ok("sperrt auch mit angezeigtem Code nach 1 Minute", wait(lambda: "6-stellige PIN" in alltext(),75), f"{time.time()-t:.0f} s"); clean("automatisch gesperrt, während der Code zu sehen war",code,key(MASTER,code)); unlock()
-    nav("set"); time.sleep(.6); r=win(A).rectangle(); mouse.scroll(coords=(r.left+450,r.top+350), wheel_dist=20); time.sleep(1.5); click(A,"Nach 5 Minuten sperren",exact=True); click(A,"Übernehmen",ctype="Button")
+    nav("set"); time.sleep(.6); up(); click(A,"Nach 5 Minuten sperren",exact=True); click(A,"Übernehmen",ctype="Button")
 def z5_altes_aegis():
     schliessen(); before=(sha(DATA/"vault.aegis"),sha(KEYF)); subprocess.Popen([r"C:\old\aegis.exe"]); win(A,40); skip_splash(); click(A,"Später",6,ctype="Button") if find(A,"Später",6,ctype="Button") else None
     put(A,0,MASTER); keyboard.send_keys("{ENTER}"); ok("v0.4.0 öffnet den Tresor nicht und sagt warum", has(A,"Format-Version",20), alltext()); shot("altes-aegis"); schliessen(); ok("v0.4.0 ändert nichts", before==(sha(DATA/"vault.aegis"),sha(KEYF)))
     start_app(); ok("neue Version öffnet danach wie immer", not oeffnen(MASTER) and has(A,"Testkonto",20))
 PS=r'''Add-Type -AssemblyName System.Security
-try { $d=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes('C:\t\share\vault-key.dat'),[Text.Encoding]::ASCII.GetBytes('ZWECK'),'CurrentUser'); $r='OK '+[BitConverter]::ToString($d) } catch { $r='FEHLER '+$_.Exception.Message }
+try { $b=[IO.File]::ReadAllBytes('C:\t\share\vault-key.dat'); $n=[BitConverter]::ToUInt16($b,25); $d=[Security.Cryptography.ProtectedData]::Unprotect([byte[]]$b[27..(26+$n)],[Text.Encoding]::ASCII.GetBytes('ZWECK'),'CurrentUser'); $r='OK '+[BitConverter]::ToString($d) } catch { $r='FEHLER '+$_.Exception.Message }
 [IO.File]::WriteAllText('AUS',"$env:USERNAME $r")'''
 def z6_fremdes_konto():
     sh=Path(r"C:\t\share"); sh.mkdir(exist_ok=True); shutil.copy(KEYF,sh/"vault-key.dat"); subprocess.run(["icacls",str(sh),"/grant","*S-1-1-0:(OI)(CI)F","/T"],capture_output=True)
@@ -128,7 +133,8 @@ def z6_fremdes_konto():
         if other: subprocess.run(["powershell","-NoProfile","-Command",f"$c=New-Object Management.Automation.PSCredential('.\\fremd',(ConvertTo-SecureString 'Fremd-Konto-77!x' -AsPlainText -Force)); Start-Process powershell -Credential $c -WorkingDirectory C:\\ -LoadUserProfile -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File {sh/(name+'.ps1')}'"])
         else: subprocess.run(cmd)
         f=sh/out; return f.read_text("utf-8") if f.exists() else "keine Ausgabe"
-    own=run("a","aegis-extra-key-v1","a.txt",False); num="-".join(f"{b:02X}" for b in number(CODES[-1])); ok("Gegenprobe: eigenes Konto kann vault-key.dat lesen", " OK " in own and num in own, own[:40])
+    own=run("a","aegis-extra-key-v1","a.txt",False); f=KEYF.read_bytes(); n=int.from_bytes(f[25:27],"little"); num=number(CODES[-1]); ok("Gegenprobe: eigenes Konto kann den Schlüssel in vault-key.dat lesen", " OK " in own, own[:40])
+    import nacl.bindings as nb; k=bytes.fromhex(own.split(" OK ")[1].strip().replace("-","")); items=nb.crypto_aead_xchacha20poly1305_ietf_decrypt(f[27+n:],f[:1],f[1:25],k); ok("Windows bekommt nur einen Zufallsschlüssel, erst damit kommt die Nummer heraus", len(k)==32 and num not in f+k and num[:8] not in k and items[-16:]==num and len(items)==20)
     w=run("b","aegis-vault-state-v1","b.txt",False); ok("anderer Zweck: nicht lesbar", " FEHLER " in w, w)
     print(subprocess.run(["net","user","fremd","Fremd-Konto-77!x","/add"],capture_output=True,text=True)); f=run("c","aegis-extra-key-v1","c.txt",True); ok("anderes Windows-Konto kann vault-key.dat nicht lesen", f.startswith("fremd FEHLER"), f)
 def z7_wechseln():
@@ -161,3 +167,10 @@ def n4_tresor_loeschen():
     ok("Löschen nach 5 falschen Master-Passwörtern löscht auch die Zusatznummer", not list(DATA.glob("vault.aegis*")) and not KEYF.exists(), [p.name for p in KEYF.parent.iterdir()]); schliessen()
     for a,b in ((keep/"r",DATA),(keep/"l",KEYF.parent)): shutil.copytree(a,b,dirs_exist_ok=True)
 def n5_alles_loeschen(): start_app(); schliessen(); uninstall(all_=True); ok("„Alles löschen“ entfernt auch die Zusatznummer", not DATA.exists() and not KEYF.exists())
+
+def w1_oft_wiederholen():
+    for i in range(6):
+        old=CODES[-1]; panel("Verwalten"); click(A,"Neuen Notfallcode erzeugen",exact=True,ctype="Button"); time.sleep(1.2); visible("Weiter"); put(A,0,MASTER); click(A,"Weiter",exact=True,ctype="Button"); code=shown(); visible("Ich habe ihn aufgeschrieben"); click(A,"Ich habe ihn",ctype="Button"); time.sleep(1); keyboard.send_keys(code,pause=.03); time.sleep(.5); click(A,"Code wechseln",exact=True,ctype="Button"); ok(f"Wechsel {i+1}", has(A,"Neuer Notfallcode gilt",15)); CODES.append(code)
+        locked(); clean(f"Wechsel {i+1}, neuer Code",code,key(MASTER,code)); clean(f"Wechsel {i+1}, alter Code",old,None); unlock()
+    for i in range(4):
+        code=CODES[-1]; schliessen(); KEYF.unlink(); start_app(); skip_splash(); find(A,"Tresor entsperren",15); put(A,0,MASTER); typecode(1,code); keyboard.send_keys("{ENTER}"); ok(f"mit Code entsperrt {i+1}", has(A,"Testkonto",30)); locked(); clean(f"mit Code entsperrt {i+1}",code,key(MASTER,code)); unlock()

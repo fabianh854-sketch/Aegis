@@ -1,3 +1,5 @@
+#[cfg(all(test, windows))]
+mod ram_probe;
 mod alloc;
 mod crypto;
 mod error;

@@ -275,7 +275,9 @@ def u1_neuer_updater_holt_echtes_039():
 from zusatz import *
 PARTS={"main":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,s5_grundfunktionen,s5a_favoriten,s5b_alte_datei,s5c_backup_wiederherstellen,s5d_stand_fehlt,s5e_pin_vergessen,s6_pin_sperre],
  "rest":[l1_einrichten,s8_neustart_und_einstellungen,s9_tresor_loeschen,s10_deinstallieren_mit_tresor_behalten,s11_neu_installieren_und_alter_tresor,s12_alles_loeschen],
- "zusatz":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,z1_update_aendert_nichts,z2_einschalten,z3_neustart,z4_anzeigen_und_auto_sperre,z5_altes_aegis,z6_fremdes_konto,z7_wechseln,z8_datei_ohne_nummer,z9_ausschalten],
+ "zusatz":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,z1_update_aendert_nichts,z2_einschalten,z3_neustart,z4_anzeigen_und_auto_sperre],
+ "zusatz2":[l1_einrichten,z2_einschalten,z5_altes_aegis,z6_fremdes_konto,z7_wechseln,z8_datei_ohne_nummer,z9_ausschalten],
+ "oft":[l1_einrichten,z2_einschalten,w1_oft_wiederholen],
  "neupc":[l1_einrichten,z2_einschalten,n1_nummer_fehlt,n2_neuer_pc,n3_deinstallieren_behaelt,n4_tresor_loeschen,n5_alles_loeschen]}
 import zusatz; zusatz.__dict__.update({k:v for k,v in globals().items() if not k.startswith("__")})
 for f in PARTS[PART]: section(f)

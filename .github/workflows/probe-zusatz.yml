@@ -26,9 +26,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: cargo test --workspace --locked
+      - name: Reste im Arbeitsspeicher
+        env: { PYTHONUTF8: "1" }
+        run: |
+          $x = cargo test --release -p aegis-core --lib --locked --no-run --message-format=json | ConvertFrom-Json | Where-Object { $_.executable } | Select-Object -Last 1
+          python e2e/ram.py $x.executable
   e2e:
     needs: build
-    strategy: { fail-fast: false, matrix: { part: [zusatz, neupc, main, rest] } }
+    strategy: { fail-fast: false, matrix: { part: [zusatz, zusatz2, oft, neupc, main, rest] } }
     runs-on: windows-latest
     timeout-minutes: 45
     env: { GH_TOKEN: "${{ github.token }}", GALLIUM_DRIVER: llvmpipe, PYTHONUTF8: "1" }
