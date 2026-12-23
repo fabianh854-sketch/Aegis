@@ -50,6 +50,7 @@ pub(super) enum Icon {
     Open,
     Back,
     Close,
+    Copy,
 }
 
 /// Eintrag der Seitenleiste: Symbol links, Text 14 px. `open` geht von 0 (nur das Symbol) bis 1.
@@ -143,6 +144,12 @@ pub(super) fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egu
             painter.line_segment([p(-3.5, -3.5), p(3.5, 3.5)], stroke);
             painter.line_segment([p(-3.5, 3.5), p(3.5, -3.5)], stroke);
         }
+        Icon::Copy => {
+            // Zwei Blätter: vorne ein ganzes, dahinter schaut das andere oben links heraus.
+            painter.rect_stroke(Rect::from_min_max(p(-2.0, -2.0), p(6.0, 6.0)), 1.5, stroke);
+            let back = [p(-4.0, 3.0), p(-5.0, 3.0), p(-6.0, 2.0), p(-6.0, -5.0), p(-5.0, -6.0), p(2.0, -6.0)];
+            painter.add(egui::Shape::line(back.into_iter().chain([p(3.0, -5.0), p(3.0, -4.0)]).collect(), stroke));
+        }
     }
 }
 
@@ -200,7 +207,8 @@ pub(super) fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str, size: f32,
         (theme::secondary_button(""), theme::TEXT)
     };
     let response = ui.add_sized(egui::Vec2::splat(size), button.min_size(egui::Vec2::ZERO));
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let enabled = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     draw_icon(ui.painter(), icon, response.rect.center(), color);
     response.on_hover_text(label).clicked()
 }

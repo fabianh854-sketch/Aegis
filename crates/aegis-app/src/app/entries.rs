@@ -223,7 +223,7 @@ impl AegisApp {
         let mut back = false;
         let mut discard = false;
         let mut delete = false;
-        let mut copy = false;
+        let mut copy_username = false;
 
         ui.horizontal(|ui| {
             ui.set_min_height(HEADER_HEIGHT);
@@ -264,48 +264,46 @@ impl AegisApp {
             ui.vertical(|ui| {
                 ui.set_width(column);
                 ui.label(theme::muted("Benutzername", 13.0));
-                ui.add(theme::input(&mut editor.entry.username));
+                let empty = editor.entry.username.is_empty();
+                copy_username = field_with_copy(ui, "Benutzername kopieren", empty, |ui| {
+                    ui.add(theme::input(&mut editor.entry.username));
+                });
             });
         });
         ui.add_space(14.0);
 
-        // Passwort: „Kopieren“ rechts über dem Feld, das Auge zum Anzeigen im Feld.
-        ui.horizontal(|ui| {
-            ui.label(theme::muted("Passwort", 13.0));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(14.0);
-                if text_button(ui, "Kopieren", theme::ACCENT, 13.0).clicked() {
-                    copy = true;
-                }
-            });
-        });
+        // Das Auge zum Anzeigen steht im Feld, „Kopieren“ wie beim Benutzernamen daneben.
+        ui.label(theme::muted("Passwort", 13.0));
         let password_id = Id::new("entry_password");
         let focused = ui.memory(|m| m.has_focus(password_id));
-        egui::Frame::none()
-            .fill(theme::SURFACE)
-            .stroke(Stroke::new(1.0_f32, if focused { theme::ACCENT } else { theme::BORDER }))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(14.0, 12.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let width = ui.available_width() - 40.0;
-                    ui.add(
-                        egui::TextEdit::singleline(&mut editor.entry.password)
-                            .id(password_id)
-                            .frame(false)
-                            .margin(Margin::ZERO)
-                            .password(!editor.reveal)
-                            .font(FontId::monospace(15.0))
-                            .desired_width(width),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if eye_button(ui, editor.reveal) {
-                            editor.reveal = !editor.reveal;
-                        }
+        let empty = editor.entry.password.is_empty();
+        let copy_password = field_with_copy(ui, "Passwort kopieren", empty, |ui| {
+            egui::Frame::none()
+                .fill(theme::SURFACE)
+                .stroke(Stroke::new(1.0_f32, if focused { theme::ACCENT } else { theme::BORDER }))
+                .rounding(Rounding::same(8.0))
+                .inner_margin(Margin::symmetric(14.0, 12.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let width = ui.available_width() - 40.0;
+                        ui.add(
+                            egui::TextEdit::singleline(&mut editor.entry.password)
+                                .id(password_id)
+                                .frame(false)
+                                .margin(Margin::ZERO)
+                                .password(!editor.reveal)
+                                .font(FontId::monospace(15.0))
+                                .desired_width(width),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if eye_button(ui, editor.reveal) {
+                                editor.reveal = !editor.reveal;
+                            }
+                        });
                     });
                 });
-            });
+        });
         strength_bars(ui, &editor.entry.password);
         ui.add_space(14.0);
 
@@ -340,9 +338,12 @@ impl AegisApp {
             self.editor = None;
             self.status.clear();
         }
-        if copy {
+        if copy_username || copy_password {
             if let Some(editor) = self.editor.as_ref() {
-                let secret = Zeroizing::new(editor.entry.password.clone());
+                // Auch der Benutzername geht geschützt in die Zwischenablage, wie bei Strg+C.
+                let entry = &editor.entry;
+                let text = if copy_password { &entry.password } else { &entry.username };
+                let secret = Zeroizing::new(text.clone());
                 self.copy_secret(ui.ctx(), &secret);
             }
         }
@@ -384,6 +385,22 @@ impl AegisApp {
             self.set_saved_status("Eintrag gelöscht");
         }
     }
+}
+
+/// Eingabefeld mit einem gleich hohen Knopf „Kopieren“ rechts daneben. Meldet einen Klick darauf.
+/// Bei leerem Feld ist der Knopf ausgegraut.
+fn field_with_copy(ui: &mut egui::Ui, label: &str, empty: bool, field: impl FnOnce(&mut egui::Ui)) -> bool {
+    const GAP: f32 = 8.0;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        let width = ui.available_width() - theme::FIELD_HEIGHT - GAP;
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            field(ui);
+        });
+        ui.add_enabled_ui(!empty, |ui| icon_button(ui, Icon::Copy, label, theme::FIELD_HEIGHT, false)).inner
+    })
+    .inner
 }
 
 /// Zeichnet eine Zeile der Liste und meldet einen Klick auf Stern oder „Details“.
