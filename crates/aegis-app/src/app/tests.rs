@@ -518,6 +518,39 @@ fn changed_master_password_rebuilds_pin_lock() {
 }
 
 #[test]
+fn guessable_master_password_creates_no_vault() {
+    let (mut app, ctx) = app("schwach-anlegen");
+    master(&mut app, &ctx, "123456789012");
+    assert!(app.session.is_none());
+    assert!(!app.files.as_ref().unwrap().vault.exists());
+    assert_eq!(app.status, unlock::GUESSABLE_MASTER);
+}
+
+#[test]
+fn guessable_new_master_password_changes_nothing() {
+    let (mut app, ctx) = ready("schwach-aendern");
+    *app.current_master = MASTER.into();
+    *app.new_master = "Passwort1234".into();
+    *app.new_master_confirm = "Passwort1234".into();
+    app.change_master(&ctx);
+    assert_eq!(app.status, unlock::GUESSABLE_MASTER);
+    app.lock(&ctx);
+    app.pin_lock = None;
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_some(), "das bisherige Passwort gilt weiter");
+}
+
+/// Tresore aus der Zeit vor der Sperrliste müssen aufgehen, auch mit einem schwachen Passwort.
+#[test]
+fn existing_vault_with_a_guessable_master_password_still_opens() {
+    let (mut app, ctx) = app("schwach-alt");
+    let files = app.files.clone().unwrap();
+    drop(Session::create(&files, b"123456789012", &app.kdf).unwrap());
+    master(&mut app, &ctx, "123456789012");
+    assert!(app.session.is_some(), "{}", app.status);
+}
+
+#[test]
 fn lock_before_pin_lock_is_ready_needs_master() {
     let (mut app, ctx) = ready("early");
     app.start_pin_wrap(&ctx); // läuft noch …

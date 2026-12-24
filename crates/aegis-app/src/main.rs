@@ -5,6 +5,7 @@ mod attempts;
 mod clipboard;
 mod generator;
 mod local_time;
+mod master_rules;
 mod pin_rules;
 mod settings;
 mod single_instance;

@@ -20,11 +20,14 @@ use super::{
 };
 use crate::{
     attempts::{countdown, duration_text, wrong_inputs, MasterEntered, MasterFailure, PinFailure},
+    master_rules,
     task::Task,
 };
 
 /// Mindestlänge für neue oder geänderte Master-Passwörter (in Zeichen, nicht Bytes).
 const MIN_MASTER_LEN: usize = 12;
+/// Meldung für ein leicht erratbares neues Master-Passwort.
+pub(super) const GUESSABLE_MASTER: &str = "Zu leicht zu erraten – besser vier zufällige Wörter";
 /// Folge des letzten Versuchs, wenn das Löschen eingeschaltet ist („noch 1 Versuch, dann …“).
 const VAULT_DELETED_NEXT: &str = "wird der Tresor gelöscht";
 
@@ -373,13 +376,17 @@ fn unlock_texts(first_start: bool, busy: bool) -> UnlockTexts {
     }
 }
 
-/// Prüft ein neues Master-Passwort und seine Wiederholung.
+/// Prüft ein neues Master-Passwort und seine Wiederholung. Nur für das Anlegen und Ändern: Beim
+/// Entsperren gelten auch ältere Passwörter, die heute abgelehnt würden.
 pub(super) fn validate_new_master(new: &str, confirm: &str) -> Result<(), &'static str> {
     if new.is_empty() {
         return Err("Bitte ein neues Passwort eingeben");
     }
     if new.chars().count() < MIN_MASTER_LEN {
         return Err("Mindestens 12 Zeichen");
+    }
+    if master_rules::is_guessable(new) {
+        return Err(GUESSABLE_MASTER);
     }
     if new != confirm {
         return Err("Die Passwörter stimmen nicht überein");
@@ -433,5 +440,6 @@ mod tests {
         assert!(validate_new_master("zwölfzeichen", "zwölfzeichen").is_ok()); // 12 Zeichen
         assert!(validate_new_master("äöüäöüäöüäö", "äöüäöüäöüäö").is_err()); // 11 Zeichen, 22 Byte
         assert!(validate_new_master("zwölfzeichen", "zwölfzeichEn").is_err());
+        assert_eq!(validate_new_master("123456789012", "123456789012"), Err(GUESSABLE_MASTER));
     }
 }
