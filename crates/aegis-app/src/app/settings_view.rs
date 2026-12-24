@@ -2,12 +2,13 @@
 
 use std::time::{Duration, Instant};
 
-use aegis_core::{MasterChange, Session};
+use aegis_core::{AegisError, MasterChange, Session};
 use aegis_ui::{motion, theme};
 use eframe::egui::{self, RichText};
 use zeroize::Zeroize;
 
 use super::{
+    extra_key::extra_key_problem,
     pin::PinProof,
     secret_fields::{
         forget_text_edits, keep_digits, password_input, pin_input, CURRENT_MASTER_ID, CURRENT_PIN_ID,
@@ -159,6 +160,8 @@ impl AegisApp {
                 ui.add_space(8.0);
             });
 
+            self.extra_key_row(ui);
+
             let shown = match &self.files {
                 Ok(files) => files.vault.display().to_string(),
                 Err(problem) => problem.clone(),
@@ -168,7 +171,8 @@ impl AegisApp {
             });
             ui.add_space(16.0);
 
-            encryption_card(ui, "vault.aegis · v1");
+            let extra_key = self.session.as_ref().is_some_and(|s| s.extra_key_start().is_some());
+            encryption_card(ui, if extra_key { "vault.aegis · v2" } else { "vault.aegis · v1" });
         });
 
         if change_master {
@@ -275,6 +279,8 @@ impl AegisApp {
                 self.new_master_confirm.zeroize();
                 forget_text_edits(ctx, &[NEW_MASTER_ID, NEW_MASTER_CONFIRM_ID]);
                 self.show_master_form = false;
+                // Ein vorbereiteter Notfallcode gehört noch zum alten Master-Passwort.
+                self.close_extra_key(ctx);
                 // Wie nach dem Entsperren mit dem Master-Passwort.
                 self.pin_guard.reset();
                 // Neuer Schlüssel: die PIN-Sperre enthielte sonst noch den alten.
@@ -291,6 +297,7 @@ impl AegisApp {
                     ),
                 }
             }
+            Err(e @ AegisError::ExtraKeyMissing { .. }) => self.set_status(extra_key_problem(&e), true),
             Err(e) => self.warn("Speichern fehlgeschlagen", format!("Speichern fehlgeschlagen: {e}")),
         }
     }

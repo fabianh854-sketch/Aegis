@@ -4,16 +4,23 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::{
-    crypto::{KdfParams, NONCE_LEN, SALT_LEN},
+    crypto::{self, KdfParams, NONCE_LEN, SALT_LEN},
     error::AegisError,
+    extra_key::{KeyTag, TAG_LEN},
     freshness::Stamp,
 };
 
-/// Dateiformat: MAGIC(4) | VERSION(1) | m(4) | t(4) | p(4) | SALT(16) | NONCE(24) | CIPHERTEXT
+/// Dateiformat 1: MAGIC(4) | VERSION(1) | m(4) | t(4) | p(4) | SALT(16) | NONCE(24) | CIPHERTEXT
+/// Dateiformat 2: genauso, vor dem CIPHERTEXT steht noch die KENNUNG(3) der Zusatznummer.
 /// Der Header dient als Associated Data, Manipulationen am Header schlagen also fehl.
+///
+/// Version 2 haben nur Tresore mit Zusatznummer. Alle anderen bleiben bei Version 1 und damit auch für
+/// ältere Versionen von Aegis lesbar.
 const MAGIC: &[u8; 4] = b"AEGS";
-const FORMAT_VERSION: u8 = 1;
-pub(crate) const HEADER_LEN: usize = 4 + 1 + 4 + 4 + 4 + SALT_LEN + NONCE_LEN; // 57
+const VERSION_PLAIN: u8 = 1;
+const VERSION_EXTRA_KEY: u8 = 2;
+const PLAIN_LEN: usize = 4 + 1 + 4 + 4 + 4 + SALT_LEN + NONCE_LEN; // 57
+pub(crate) const MAX_HEADER_LEN: usize = PLAIN_LEN + TAG_LEN; // 60
 
 /// Obergrenzen für die Argon2-Parameter aus der Datei. Sie werden vor der Ableitung geprüft,
 /// damit eine manipulierte Datei nicht beliebig viel Speicher oder Zeit anfordern kann.
@@ -66,29 +73,56 @@ pub(crate) struct Header {
     pub params: KdfParams,
     pub salt: [u8; SALT_LEN],
     pub nonce: [u8; NONCE_LEN],
+    /// Kennung der Zusatznummer, falls der Tresor eine braucht.
+    pub tag: Option<KeyTag>,
 }
 
 impl Header {
-    pub fn encode(&self) -> [u8; HEADER_LEN] {
-        let mut out = [0u8; HEADER_LEN];
+    /// Kopf mit neuem Salz und neuer Nonce.
+    pub fn fresh(params: &KdfParams, tag: Option<KeyTag>) -> Result<Header, AegisError> {
+        Ok(Header { params: params.clone(), salt: crypto::random_bytes()?, nonce: crypto::random_bytes()?, tag })
+    }
+
+    /// Derselbe Kopf mit neuer Nonce, für das nächste Speichern mit demselben Schlüssel.
+    pub fn renewed(&self) -> Result<Header, AegisError> {
+        Ok(Header { nonce: crypto::random_bytes()?, ..self.clone() })
+    }
+
+    /// Länge des Kopfs in der Datei; dahinter beginnt der verschlüsselte Inhalt.
+    pub fn len(&self) -> usize {
+        if self.tag.is_some() {
+            MAX_HEADER_LEN
+        } else {
+            PLAIN_LEN
+        }
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = vec![0u8; PLAIN_LEN];
         out[..4].copy_from_slice(MAGIC);
-        out[4] = FORMAT_VERSION;
+        out[4] = if self.tag.is_some() { VERSION_EXTRA_KEY } else { VERSION_PLAIN };
         out[5..9].copy_from_slice(&self.params.m_cost.to_le_bytes());
         out[9..13].copy_from_slice(&self.params.t_cost.to_le_bytes());
         out[13..17].copy_from_slice(&self.params.p_cost.to_le_bytes());
         out[17..33].copy_from_slice(&self.salt);
         out[33..57].copy_from_slice(&self.nonce);
+        out.extend(self.tag.iter().flat_map(|tag| tag.bytes()));
         out
     }
 
     /// Liest den Kopf vom Anfang von `data` und prüft Magic, Version und Parametergrenzen.
     pub fn parse(data: &[u8]) -> Result<Header, AegisError> {
-        if data.len() < HEADER_LEN || data[..4] != MAGIC[..] {
+        if data.len() < PLAIN_LEN || data[..4] != MAGIC[..] {
             return Err(AegisError::Format);
         }
-        if data[4] != FORMAT_VERSION {
-            return Err(AegisError::UnsupportedVersion(data[4]));
-        }
+        let tag = match data[4] {
+            VERSION_PLAIN => None,
+            VERSION_EXTRA_KEY => {
+                let tag = data.get(PLAIN_LEN..MAX_HEADER_LEN).and_then(|b| b.try_into().ok());
+                Some(tag.and_then(KeyTag::parse).ok_or(AegisError::Format)?)
+            }
+            version => return Err(AegisError::UnsupportedVersion(version)),
+        };
         let word = |at: usize| u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
         let params = KdfParams { m_cost: word(5), t_cost: word(9), p_cost: word(13) };
         let within = |v: u32, max: u32| (1..=max).contains(&v);
@@ -102,7 +136,7 @@ impl Header {
         salt.copy_from_slice(&data[17..33]);
         let mut nonce = [0u8; NONCE_LEN];
         nonce.copy_from_slice(&data[33..57]);
-        Ok(Header { params, salt, nonce })
+        Ok(Header { params, salt, nonce, tag })
     }
 }
 
@@ -114,9 +148,9 @@ mod tests {
         KdfParams { m_cost: 8, t_cost: 1, p_cost: 1 }
     }
 
-    fn header_with(m: u32, t: u32, p: u32) -> [u8; HEADER_LEN] {
-        Header { params: KdfParams { m_cost: m, t_cost: t, p_cost: p }, salt: [0; SALT_LEN], nonce: [0; NONCE_LEN] }
-            .encode()
+    fn header_with(m: u32, t: u32, p: u32) -> Vec<u8> {
+        let params = KdfParams { m_cost: m, t_cost: t, p_cost: p };
+        Header { params, salt: [0; SALT_LEN], nonce: [0; NONCE_LEN], tag: None }.encode()
     }
 
     #[test]
@@ -147,11 +181,52 @@ mod tests {
 
     #[test]
     fn header_roundtrip() {
-        let h = Header { params: fast(), salt: [1; SALT_LEN], nonce: [2; NONCE_LEN] };
+        let h = Header { params: fast(), salt: [1; SALT_LEN], nonce: [2; NONCE_LEN], tag: None };
         let p = Header::parse(&h.encode()).unwrap();
         assert_eq!(p.salt, [1; SALT_LEN]);
         assert_eq!(p.nonce, [2; NONCE_LEN]);
         assert_eq!(p.params.m_cost, 8);
+    }
+
+    /// Ohne Zusatznummer bleibt der Kopf Byte für Byte wie bisher.
+    #[test]
+    fn plain_header_has_version_1_and_57_bytes() {
+        let h = Header { params: fast(), salt: [1; SALT_LEN], nonce: [2; NONCE_LEN], tag: None };
+        let mut expected = b"AEGS\x01\x08\0\0\0\x01\0\0\0\x01\0\0\0".to_vec();
+        expected.extend([1; 16]);
+        expected.extend([2; 24]);
+        assert_eq!((h.encode(), h.len()), (expected, 57));
+    }
+
+    #[test]
+    fn extra_key_header_ends_with_its_tag() {
+        let tag = KeyTag::parse([0x0A, 0xBC, 0xDE]);
+        let h = Header { params: fast(), salt: [1; SALT_LEN], nonce: [2; NONCE_LEN], tag };
+        let data = h.encode();
+        assert_eq!((data.len(), h.len(), data[4], &data[57..]), (60, 60, 2, &[0x0A, 0xBC, 0xDE][..]));
+        assert_eq!(Header::parse(&data).unwrap().tag, tag);
+        assert!(matches!(Header::parse(&data[..59]), Err(AegisError::Format)), "abgeschnitten");
+        let mut foreign = data.clone();
+        foreign[57] = 0x1A; // mehr als 20 Bit
+        assert!(matches!(Header::parse(&foreign), Err(AegisError::Format)));
+        foreign[4] = 3;
+        assert!(matches!(Header::parse(&foreign), Err(AegisError::UnsupportedVersion(3))));
+    }
+
+    /// Beliebige Dateien dürfen nie zum Absturz führen, und was gelesen wird, ist genau der Kopf der Datei.
+    #[test]
+    fn random_headers_never_panic() {
+        for round in 0..20_000 {
+            let mut data: [u8; 64] = crypto::random_bytes().unwrap();
+            if round % 4 != 0 {
+                data[..17].copy_from_slice(&header_with(8, 1, 1)[..17]);
+                data[4] = 1 + (round % 3) as u8;
+            }
+            let len = round % 65;
+            if let Ok(h) = Header::parse(&data[..len]) {
+                assert_eq!(h.encode(), data[..h.len()]);
+            }
+        }
     }
 
     #[test]

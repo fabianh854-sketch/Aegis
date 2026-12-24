@@ -30,7 +30,7 @@ pub struct Places {
     pub default_dir: PathBuf,
     pub start_menu: PathBuf,
     pub desktop: PathBuf,
-    /// `%LOCALAPPDATA%\Aegis`: Zwischenablage des Updaters (`update`) und gemerkter Stand des Tresors.
+    /// `%LOCALAPPDATA%\Aegis`: Zwischenablage des Updaters (`update`), gemerkter Stand und Zusatznummer des Tresors.
     pub local_data: PathBuf,
     /// `%APPDATA%\Aegis`: Tresor, Einstellungen, Update-Status.
     pub roaming_data: PathBuf,
@@ -285,8 +285,8 @@ fn expand_env(raw: &str) -> String {
     out
 }
 
-/// Entfernt Aegis. `remove_data` löscht zusätzlich Tresor, Einstellungen (`%APPDATA%\Aegis`)
-/// und den gemerkten Stand (`%LOCALAPPDATA%\Aegis`).
+/// Entfernt Aegis. `remove_data` löscht zusätzlich Tresor, Einstellungen (`%APPDATA%\Aegis`),
+/// den gemerkten Stand und die Zusatznummer (`%LOCALAPPDATA%\Aegis`).
 pub fn uninstall(dir: &Path, places: &Places, remove_data: bool, unregister: bool) -> Result<(), String> {
     refuse_while_running(places)?;
     // Zuerst aegis.exe: Läuft Aegis (bis v0.4.0 ohne Sperre) noch, bricht die Deinstallation ab, bevor sich etwas ändert.
@@ -310,8 +310,9 @@ pub fn uninstall(dir: &Path, places: &Places, remove_data: bool, unregister: boo
         remove_dir_if_exists(&places.local_data)?;
         remove_dir_if_exists(&places.roaming_data)?;
     } else {
-        // Bleibt der Tresor, bleibt auch sein gemerkter Stand (`vault-state.dat`): Sonst könnte
-        // Aegis nach einer Neuinstallation eine ältere Tresordatei nicht mehr erkennen.
+        // Bleibt der Tresor, bleiben auch gemerkter Stand (`vault-state.dat`) und Zusatznummer (`vault-key.dat`):
+        // Sonst könnte Aegis nach einer Neuinstallation eine ältere Tresordatei nicht mehr erkennen,
+        // und ein Tresor mit Zusatznummer ginge nur noch mit dem Notfallcode auf.
         remove_dir_if_exists(&places.local_data.join("update"))?;
         let _ = fs::remove_dir(&places.local_data); // nur wenn leer
     }
@@ -474,6 +475,7 @@ mod tests {
         fs::write(p.roaming_data.join("vault.aegis"), b"geheim").unwrap();
         fs::create_dir_all(p.local_data.join("update")).unwrap();
         fs::write(p.local_data.join("vault-state.dat"), b"stand").unwrap();
+        fs::write(p.local_data.join("vault-key.dat"), b"zusatznummer").unwrap();
         fs::write(p.default_dir.join("aegis.exe.old"), b"alt").unwrap();
 
         uninstall(&p.default_dir, &p, false, false).unwrap();
@@ -482,6 +484,7 @@ mod tests {
         assert!(!p.local_data.join("update").exists());
         assert!(p.roaming_data.join("vault.aegis").is_file(), "Tresor bleibt ohne ausdrückliche Wahl");
         assert!(p.local_data.join("vault-state.dat").is_file(), "und mit ihm sein gemerkter Stand");
+        assert!(p.local_data.join("vault-key.dat").is_file(), "und seine Zusatznummer, sonst ginge er nicht mehr auf");
 
         uninstall(&p.default_dir, &p, true, false).unwrap();
         assert!(!p.roaming_data.exists() && !p.local_data.exists(), "mit Wahl wird der Tresor gelöscht");

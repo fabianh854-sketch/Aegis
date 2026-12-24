@@ -9,12 +9,15 @@ use std::{
 
 use aegis_core::{AegisError, Backup, Session, Unconfirmed, VaultFiles, VaultInfo};
 use aegis_ui::theme;
-use eframe::egui;
+use eframe::egui::{self, Align, Layout};
 use zeroize::Zeroize;
 
 use super::{
     pin::WRONG_PIN_LENGTH,
-    secret_fields::{forget_text_edits, keep_digits, password_input, pin_input, UNLOCK_PASSWORD_ID, UNLOCK_PIN_ID},
+    secret_fields::{
+        forget_text_edits, keep_digits, password_input, pin_input, UNLOCK_CODE_ID, UNLOCK_CONFIRM_ID,
+        UNLOCK_PASSWORD_ID, UNLOCK_PIN_ID,
+    },
     unlock::{retry_text, wait_notice, wait_text, UnlockKind, Unlocked},
     widgets::{
         field_label, lock_card, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
@@ -40,6 +43,13 @@ pub(super) struct Form {
     shared: bool,
 }
 
+/// Zeichnet ein Feld des Formulars; `true` nach Enter.
+type FormField = fn(&mut AegisApp, &mut egui::Ui, bool) -> bool;
+
+/// Warnung vor einem Backup ohne Zusatznummer, wenn die des Tresors auf diesem PC fehlt.
+const NUMBER_LOST: &str = "Dieses Backup hat keine, und die deines Tresors fehlt auf diesem PC. Mit dem Notfallcode \
+                           kannst du stattdessen deinen jetzigen Tresor entsperren.";
+
 /// Unter diesem Namen zählen Fehlversuche beim Wiederherstellen (`vault.aegis.restore.tries`).
 pub(super) fn attempts_key(files: &VaultFiles) -> PathBuf {
     let mut name = files.vault.as_os_str().to_owned();
@@ -50,6 +60,7 @@ pub(super) fn attempts_key(files: &VaultFiles) -> PathBuf {
 impl AegisApp {
     pub(super) fn open_restore(&mut self, ctx: &egui::Context) {
         self.clear_unlock_fields(ctx);
+        self.code_start = None; // steht erst fest, wenn ein Backup gewählt ist
         self.status.clear();
         self.gate = Some(Gate::Form(Form { source: None, shared: false }));
         // Die automatische Sicherung ist meist gemeint; eine andere Datei lässt sich danach wählen.
@@ -62,6 +73,8 @@ impl AegisApp {
         let Ok(files) = &self.files else { return };
         if let Some(Gate::Form(form)) = &mut self.gate {
             form.shared = aegis_core::shares_password(files, &source);
+            self.code_start = aegis_core::missing_extra_key(files, &source);
+            self.code.zeroize();
             form.source = Some(source);
             self.status.clear();
         }
@@ -70,6 +83,7 @@ impl AegisApp {
     pub(super) fn close_gate(&mut self, ctx: &egui::Context) {
         self.gate = None;
         self.clear_unlock_fields(ctx);
+        self.check_extra_key();
         self.status.clear();
         self.focus_pin = true;
     }
@@ -78,7 +92,8 @@ impl AegisApp {
         self.password.zeroize();
         self.confirm.zeroize();
         self.pin.zeroize();
-        forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID, super::secret_fields::UNLOCK_CONFIRM_ID, UNLOCK_PIN_ID]);
+        self.code.zeroize();
+        forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID, UNLOCK_CONFIRM_ID, UNLOCK_PIN_ID, UNLOCK_CODE_ID]);
     }
 
     /// Ein entschlüsselter, aber nicht bestätigter Tresor bleibt nicht länger im Speicher als ein offener
@@ -114,6 +129,7 @@ impl AegisApp {
         // Neu bestimmen: Tresor oder Backup können sich seit der Auswahl geändert haben.
         let shared = aegis_core::shares_password(&files, &source);
         form.shared = shared;
+        self.code_start = aegis_core::missing_extra_key(&files, &source);
         let clock = SystemTime::now();
         self.master_attempts.refresh(&files.vault, now, clock);
         self.restore_attempts.refresh(&attempts_key(&files), now, clock);
@@ -127,6 +143,10 @@ impl AegisApp {
         if self.wrong_pin_length() {
             return;
         }
+        let code = match self.typed_code() {
+            Ok(code) => code,
+            Err(problem) => return self.set_status(problem, true),
+        };
         // Wie beim Entsperren vor der Prüfung zählen: Beenden der App spart keinen Versuch.
         if shared {
             self.master_attempts.begin(&files.vault, now, clock);
@@ -136,7 +156,11 @@ impl AegisApp {
         let (password, pin) = (self.password.clone(), self.pin.clone());
         self.status.clear();
         let task = Task::spawn(
-            move || Ok(Backup::open(&files, &source, password.as_bytes(), pin.as_bytes()).map(Unlocked::Backup)),
+            move || {
+                let backup =
+                    Backup::open_with_code(&files, &source, password.as_bytes(), pin.as_bytes(), code.as_ref());
+                Ok(backup.map(Unlocked::Backup))
+            },
             move || ctx.request_repaint(),
         );
         self.pending = Some((task, UnlockKind::Restore { shared }));
@@ -330,7 +354,12 @@ impl AegisApp {
             _ => "Noch keine Datei gewählt".to_string(),
         };
 
-        let intro = "Du brauchst Master-Passwort und PIN des Backups. Vor dem Ersetzen siehst du den Stand.";
+        let code_start = self.code_start.clone();
+        let intro = if code_start.is_some() {
+            "Gib Master-Passwort, PIN und Notfallcode ein."
+        } else {
+            "Du brauchst Master-Passwort und PIN des Backups. Vor dem Ersetzen siehst du den Stand."
+        };
         lock_text(ui, intro, 14.0, theme::MUTED);
         ui.add_space(LOCK_FORM_GAP);
 
@@ -340,15 +369,23 @@ impl AegisApp {
         }
         ui.add_space(LOCK_FIELD_GAP);
 
-        field_label(ui, "Master-Passwort");
-        let first = ui.add_enabled(enabled, password_input(&mut self.password, UNLOCK_PASSWORD_ID));
-        ui.add_space(LOCK_FIELD_GAP);
-        field_label(ui, "PIN");
-        let second = ui.add_enabled(enabled, pin_input(&mut self.pin, UNLOCK_PIN_ID));
-        if second.changed() {
-            keep_digits(&mut self.pin);
+        // Mit dem Notfallcode dazu ist das Fenster zu niedrig für alle Felder untereinander.
+        let mut enter = false;
+        if let Some(start) = code_start {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for (width, field) in [(208.0, Self::master_field as FormField), (104.0, Self::pin_field)] {
+                    let part = Layout::top_down(Align::Min);
+                    ui.allocate_ui_with_layout(egui::vec2(width, 0.0), part, |ui| enter |= field(self, ui, enabled));
+                }
+            });
+            ui.add_space(LOCK_FIELD_GAP);
+            enter |= self.unlock_code_field(ui, &start, enabled);
+        } else {
+            enter |= self.master_field(ui, enabled);
+            ui.add_space(LOCK_FIELD_GAP);
+            enter |= self.pin_field(ui, enabled);
         }
-        let enter = (first.lost_focus() || second.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.add_space(LOCK_BUTTON_GAP);
 
         if let Some(left) = waiting {
@@ -365,8 +402,24 @@ impl AegisApp {
         }
     }
 
+    fn master_field(&mut self, ui: &mut egui::Ui, enabled: bool) -> bool {
+        field_label(ui, "Master-Passwort");
+        let field = ui.add_enabled(enabled, password_input(&mut self.password, UNLOCK_PASSWORD_ID));
+        field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+    }
+
+    fn pin_field(&mut self, ui: &mut egui::Ui, enabled: bool) -> bool {
+        field_label(ui, "PIN");
+        let field = ui.add_enabled(enabled, pin_input(&mut self.pin, UNLOCK_PIN_ID));
+        if field.changed() {
+            keep_digits(&mut self.pin);
+        }
+        field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+    }
+
     fn backup_view(&mut self, ui: &mut egui::Ui, now: Instant) {
-        let Some(Gate::Backup { stand, .. }) = &self.gate else { return };
+        let Some(Gate::Backup { backup, stand }) = &self.gate else { return };
+        let turns_off = backup.turns_extra_key_off();
         let replaces = self.files.as_ref().is_ok_and(|f| f.vault.exists());
         let text = if replaces {
             "Dein jetziger Tresor wird ersetzt. Alles, was du nach diesem Stand gespeichert hast, fehlt danach. \
@@ -375,6 +428,10 @@ impl AegisApp {
             "Der Tresor wird auf diesem PC eingerichtet. Es gelten Master-Passwort und PIN aus dem Backup."
         };
         lock_card(ui, Some(stand), text, 14.0, theme::MUTED);
+        if turns_off {
+            ui.add_space(LOCK_FIELD_GAP);
+            lock_card(ui, Some("Die Zusatznummer ist danach aus"), NUMBER_LOST, 14.0, theme::DANGER);
+        }
         ui.add_space(LOCK_FORM_GAP);
         if unlock_button(ui, "Wiederherstellen", false).clicked() {
             self.restore_backup(ui.ctx(), now);

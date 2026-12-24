@@ -122,7 +122,7 @@ Die Ausgabe muss „Signature and comment signature verified“ enthalten und un
 - Leicht erratbare PINs (Datumsangaben, Zahlenfolgen, Wiederholungen, Tastenmuster) sind verboten.
 - **Tresor löschen (standardmäßig aus):** In den Einstellungen kannst du festlegen, dass Aegis Tresor und Backup nach 5 falschen Master-Passwörtern unwiderruflich löscht. Bewahre dann eine Kopie an einem anderen Ort auf.
 
-Wartezeiten und Löschen bremsen nur Raten in Aegis selbst. Wer die Tresordatei kopiert, umgeht beides; davor schützt ein starkes Master-Passwort.
+Wartezeiten und Löschen bremsen nur Raten in Aegis selbst. Wer die Tresordatei kopiert, umgeht beides; davor schützt ein starkes Master-Passwort und auf Wunsch die [Zusatznummer](#zusatznummer-freiwillig).
 
 ## Ältere Tresordateien und Backups
 
@@ -131,7 +131,21 @@ Wartezeiten und Löschen bremsen nur Raten in Aegis selbst. Wer die Tresordatei 
 - Die ersetzte Datei bleibt als `vault.aegis.old` liegen, bis du das Master-Passwort änderst oder wieder ein Backup zurückholst.
 - **Kein gemerkter Stand** (neuer PC, Neuinstallation von Windows): Aegis zeigt Datum und Zahl der Einträge und öffnet den Tresor erst nach Bestätigung mit der PIN. Beim ersten Start nach dem Update von v0.3.6 oder älter reicht ein Klick, damit eine vergessene PIN niemanden aussperrt.
 
-**Grenzen:** Auf einem fremden PC fehlt der gemerkte Stand; dort schützt eine kopierte Datei nur das Master-Passwort. Wer in deinem Windows-Konto Dateien löschen kann, kann den Stand entfernen: Dann fragt Aegis nach, statt abzulehnen. Setzt jemand Tresor und gemerkten Stand zusammen zurück (z. B. über ein Abbild der ganzen Festplatte), fällt das nicht auf.
+**Grenzen:** Auf einem fremden PC fehlt der gemerkte Stand; dort schützt eine kopierte Datei nur das Master-Passwort, falls du keine Zusatznummer eingeschaltet hast. Wer in deinem Windows-Konto Dateien löschen kann, kann den Stand entfernen: Dann fragt Aegis nach, statt abzulehnen. Setzt jemand Tresor und gemerkten Stand zusammen zurück (z. B. über ein Abbild der ganzen Festplatte), fällt das nicht auf.
+
+## Zusatznummer (freiwillig)
+
+Standardmäßig aus. Eingeschaltet geht zusätzlich zum Master-Passwort eine zufällige Nummer mit 128 Bit in den Schlüssel ein. Sie liegt nur auf deinem PC, geschützt durch dein Windows-Konto. Wer die Tresordatei kopiert, kann sie dann auch mit dem Master-Passwort nicht öffnen. Auf deinem PC entsperrst du wie bisher.
+
+- **Einschalten** unter Einstellungen → „Zusatznummer für den Tresor“ mit dem Master-Passwort. Aegis zeigt einen Notfallcode mit 32 Zeichen. Du schreibst ihn auf und tippst ihn einmal ganz ab; erst dann wird umgestellt. Kopieren oder als Datei speichern geht absichtlich nicht. Auch Vorleseprogramme bekommen den Code nicht: Wer eines nutzt, braucht beim Aufschreiben Hilfe.
+- **Neuer PC oder neues Windows:** Du brauchst Tresordatei, Master-Passwort, PIN und Notfallcode. Danach ist die Nummer auch dort gespeichert. Dasselbe gilt, wenn Windows den Kontoschutz verliert, zum Beispiel weil ein Administrator dein Windows-Passwort zurücksetzt.
+- **Ohne Notfallcode ist der Tresor dort verloren.** Niemand kann ihn wiederherstellen, auch Aegis nicht. Bewahre den Code auf Papier auf, nicht auf dem PC und nicht neben einer Kopie des Tresors.
+- **Kopien von vorher** öffnen sich weiter allein mit dem Master-Passwort. Lösche sie und lege neue an.
+- Den Code kannst du mit Master-Passwort und PIN noch einmal anzeigen, mit dem Master-Passwort wechseln oder die Zusatznummer ausschalten. Nach einem Wechsel brauchen ältere Kopien weiter den alten Code.
+- Fehlt die Nummer oder ist der Code vertippt, zählt das nicht als falsches Master-Passwort.
+- Versionen vor v0.4.5 können einen Tresor mit Zusatznummer nicht öffnen und ändern ihn nicht.
+
+**Grenzen:** Gegen Schadsoftware, die in deinem Windows-Konto läuft, hilft die Zusatznummer nicht. Dasselbe gilt für jemanden, der die ganze Festplatte und dein Windows-Passwort hat.
 
 ## Nur ein Aegis zur Zeit
 
@@ -140,10 +154,10 @@ Läuft Aegis schon, holt ein weiterer Start das offene Fenster nach vorn, auch a
 ## Datenspeicherung
 
 Der Vault liegt unter `%APPDATA%\Aegis\vault.aegis`.
-Beim Anlegen und Speichern schreibt Aegis zuerst eine Hilfsdatei und benennt sie erst um, wenn sie vollständig ist. Geht der PC mittendrin aus, bleibt keine halbe Tresordatei zurück. Eine liegen gebliebene Hilfsdatei löscht Aegis beim nächsten Entsperren, sobald der Tresor selbst aufgegangen ist, und bei jedem Wechsel des Master-Passworts.
+Beim Anlegen und Speichern schreibt Aegis zuerst eine Hilfsdatei und benennt sie erst um, wenn sie vollständig ist. Geht der PC mittendrin aus, bleibt keine halbe Tresordatei zurück. Eine liegen gebliebene Hilfsdatei löscht Aegis beim nächsten Entsperren, sobald der Tresor selbst aufgegangen ist, und bei jedem Wechsel von Master-Passwort oder Zusatznummer.
 Vor jedem Speichern wird die bisherige Datei als `vault.aegis.bak` gesichert.
 Eine Tresordatei darf höchstens 64 MB groß sein. Größere Dateien öffnet Aegis nicht und speichert sie auch nicht.
-Nach einem Wechsel des Master-Passworts wird auch das Backup ersetzt, damit keine Kopie mit dem alten Passwort bleibt.
-Den letzten Stand des Tresors merkt sich `%LOCALAPPDATA%\Aegis\vault-state.dat`. Beim Deinstallieren bleibt die Datei, solange auch der Tresor bleibt.
+Nach einem Wechsel des Master-Passworts oder der Zusatznummer wird auch das Backup ersetzt, damit keine Kopie mit dem alten Schlüssel bleibt.
+Den letzten Stand des Tresors merkt sich `%LOCALAPPDATA%\Aegis\vault-state.dat`. Die freiwillige Zusatznummer liegt daneben in `vault-key.dat`. Beim Deinstallieren bleiben beide Dateien, solange auch der Tresor bleibt.
 Falsche Master-Passwörter zählt `vault.aegis.tries`, falsche Eingaben beim Wiederherstellen und bei offenem Tresor `vault.aegis.restore.tries`; nach dem Entsperren bzw. nach der nächsten richtigen Eingabe dort wird die Datei gelöscht.
 Die Einstellungen zu Updates, zum Löschen des Tresors und zur Zeit bis zum Sperren stehen in `%APPDATA%\Aegis\settings.json`, das Ergebnis der letzten Update-Prüfung in `%APPDATA%\Aegis\update.json`.

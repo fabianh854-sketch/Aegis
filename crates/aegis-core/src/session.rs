@@ -14,11 +14,13 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::{
-    crypto::{self, KdfParams, KEY_LEN, NONCE_LEN, SALT_LEN, TAG_LEN},
+    crypto::{self, KdfParams, SecretKey, KEY_LEN, SALT_LEN, TAG_LEN},
     error::AegisError,
+    extra_key::{ExtraKey, KeyTag},
     freshness::{self, Stamp, VaultFiles, Verdict},
+    key_store::{self, KeyState, Stored},
     storage,
-    vault::{Header, Vault, HEADER_LEN},
+    vault::{Header, Vault, MAX_HEADER_LEN},
 };
 
 /// Größer ist keine Tresordatei. Gilt beim Lesen, damit eine riesige Datei nicht ganz im Speicher landet, und
@@ -29,10 +31,13 @@ const MAX_FILE_LEN: u64 = 64 * 1024 * 1024;
 pub struct Session {
     files: VaultFiles,
     header: Header,
-    key: Zeroizing<[u8; KEY_LEN]>,
+    key: SecretKey,
     vault: Vault,
     /// Der letzte Stand ist auf diesem PC gemerkt.
     remembered: bool,
+    /// Eingetippte Zusatznummer, bis [`Session::settle`] sie auf diesem PC speichert. Danach liegt sie
+    /// nicht mehr im Speicher.
+    typed: Option<ExtraKey>,
 }
 
 /// Ergebnis des Öffnens mit dem richtigen Schlüssel.
@@ -53,29 +58,68 @@ pub struct VaultInfo {
 /// Entschlüsselter Inhalt einer Tresordatei, noch ohne Prüfung des Stands.
 struct Loaded {
     header: Header,
-    key: Zeroizing<[u8; KEY_LEN]>,
+    key: SecretKey,
     vault: Vault,
 }
 
 impl Loaded {
-    fn read(
-        path: &Path,
-        key_for: impl FnOnce(&Header) -> Result<Zeroizing<[u8; KEY_LEN]>, AegisError>,
-    ) -> Result<Loaded, AegisError> {
+    fn read(path: &Path, key_for: impl FnOnce(&Header) -> Result<SecretKey, AegisError>) -> Result<Loaded, AegisError> {
         let data = read_limited(path)?;
         let header = Header::parse(&data)?;
         let key = key_for(&header)?;
-        let plaintext = Zeroizing::new(crypto::open(&key, &header.nonce, &data[..HEADER_LEN], &data[HEADER_LEN..])?);
+        let (head, content) = data.split_at(header.len());
+        let plaintext = Zeroizing::new(crypto::open(&key, &header.nonce, head, content)?);
         let vault = serde_json::from_slice(&plaintext)?;
         Ok(Loaded { header, key, vault })
     }
 
-    fn with_master(path: &Path, master: &[u8]) -> Result<Loaded, AegisError> {
-        Self::read(path, |header| crypto::derive_key(master, &header.salt, &header.params))
+    fn with_master(path: &Path, master: &[u8], numbers: Numbers) -> Result<Loaded, AegisError> {
+        Self::read(path, |header| numbers.derive(master, header))
+    }
+
+    /// Liest den Tresor dieses PCs. Hat er eine Zusatznummer, zählt eine Datei ohne sie nicht: Sonst ließe
+    /// sich der Schutz mit einer Datei aus der Zeit davor umgehen.
+    fn current(files: &VaultFiles, master: &[u8], numbers: Numbers) -> Result<Loaded, AegisError> {
+        Self::read(&files.vault, |header| {
+            if header.tag.is_none() && key_store::active(&files.key).is_some() {
+                return Err(AegisError::ExtraKeyExpected);
+            }
+            numbers.derive(master, header)
+        })
     }
 
     fn info(&self) -> VaultInfo {
         info(&self.vault)
+    }
+}
+
+/// Woher die Zusatznummer einer Datei kommt: vom eingetippten Notfallcode oder von diesem PC.
+#[derive(Clone, Copy)]
+struct Numbers<'a> {
+    files: &'a VaultFiles,
+    typed: Option<&'a ExtraKey>,
+}
+
+impl<'a> Numbers<'a> {
+    fn stored(files: &'a VaultFiles) -> Self {
+        Numbers { files, typed: None }
+    }
+
+    /// Die Nummer zu dieser Datei; `None`, wenn sie keine braucht. Fehlt sie oder passt der Code nicht zur
+    /// Datei, steht das vor jeder Prüfung des Passworts fest und ist deshalb kein Fehlversuch.
+    fn find(&self, header: &Header) -> Result<Option<ExtraKey>, AegisError> {
+        let Some(tag) = header.tag else { return Ok(None) };
+        let typed = self.typed.filter(|key| key.tag() == tag).cloned();
+        match typed.or_else(|| key_store::find(&self.files.key, tag)) {
+            Some(key) => Ok(Some(key)),
+            None if self.typed.is_some() => Err(AegisError::OtherCode { start: tag.start() }),
+            None => Err(AegisError::ExtraKeyMissing { start: tag.start() }),
+        }
+    }
+
+    fn derive(&self, master: &[u8], header: &Header) -> Result<SecretKey, AegisError> {
+        let number = self.find(header)?;
+        crypto::derive_key(master, number.as_ref().map(ExtraKey::number), &header.salt, &header.params)
     }
 }
 
@@ -94,41 +138,50 @@ fn info(vault: &Vault) -> VaultInfo {
 }
 
 impl Session {
-    /// Legt einen neuen, leeren Tresor an. Eine vorhandene Datei wird nie überschrieben.
+    /// Legt einen neuen, leeren Tresor ohne Zusatznummer an. Eine vorhandene Datei wird nie überschrieben.
     pub fn create(files: &VaultFiles, master: &[u8], params: &KdfParams) -> Result<Session, AegisError> {
-        let header = Header {
-            params: params.clone(),
-            salt: crypto::random_bytes::<SALT_LEN>()?,
-            nonce: crypto::random_bytes::<NONCE_LEN>()?,
-        };
-        let key = crypto::derive_key(master, &header.salt, &header.params)?;
+        let header = Header::fresh(params, None)?;
+        let key = crypto::derive_key(master, None, &header.salt, &header.params)?;
         let vault = Vault { entries: Vec::new(), pin: None, stamp: Some(Stamp::first()?) };
         storage::create_new(&files.vault, &encrypt(&key, &header, &vault)?)?;
-        let mut session = Session { files: files.clone(), header, key, vault, remembered: false };
+        // Eine übrig gebliebene Nummer gehört zu einem früheren Tresor. Mit ihr würde der neue abgelehnt.
+        if let Err(e) = key_store::save(&files.key, &[]) {
+            let _ = fs::remove_file(&files.vault); // der eigentliche Fehler geht an den Aufrufer
+            return Err(e);
+        }
+        let mut session = Session { files: files.clone(), header, key, vault, remembered: false, typed: None };
         session.remember();
         Ok(session)
     }
 
     /// Öffnet einen Tresor. Die Parameter im Kopf werden vor der Ableitung geprüft.
     pub fn open(files: &VaultFiles, master: &[u8]) -> Result<Opened, AegisError> {
-        let loaded = match Loaded::with_master(&files.vault, master) {
+        Self::open_with_code(files, master, None)
+    }
+
+    /// Wie [`Session::open`]. Fehlt diesem PC die Zusatznummer des Tresors, muss `code` sie liefern; nach dem
+    /// Öffnen ist sie hier gespeichert.
+    pub fn open_with_code(files: &VaultFiles, master: &[u8], code: Option<&ExtraKey>) -> Result<Opened, AegisError> {
+        let numbers = Numbers { files, typed: code };
+        let backup = storage::backup_path(&files.vault);
+        let loaded = match Loaded::current(files, master, numbers) {
             // Falsches Passwort und kaputte Datei sehen hier gleich aus. Öffnet das Passwort das
             // Backup, ist es richtig und die Datei beschädigt.
-            Err(AegisError::Crypto) if Loaded::with_master(&storage::backup_path(&files.vault), master).is_ok() => {
+            Err(AegisError::Crypto) if Loaded::with_master(&backup, master, numbers).is_ok() => {
                 return Err(AegisError::Damaged)
             }
             result => result?,
         };
-        Self::admit(files, loaded)
+        Self::admit(files, loaded, code.cloned())
     }
 
     /// Öffnet den Tresor mit einem bereits bekannten Schlüssel (PIN-Entsperren).
-    pub(crate) fn open_with_key(files: &VaultFiles, key: Zeroizing<[u8; KEY_LEN]>) -> Result<Opened, AegisError> {
-        Self::admit(files, Loaded::read(&files.vault, move |_| Ok(key))?)
+    pub(crate) fn open_with_key(files: &VaultFiles, key: SecretKey) -> Result<Opened, AegisError> {
+        Self::admit(files, Loaded::read(&files.vault, move |_| Ok(key))?, None)
     }
 
     /// Lässt nur Dateien durch, die nicht älter sind als der gemerkte Stand.
-    fn admit(files: &VaultFiles, loaded: Loaded) -> Result<Opened, AegisError> {
+    fn admit(files: &VaultFiles, loaded: Loaded, typed: Option<ExtraKey>) -> Result<Opened, AegisError> {
         let known = freshness::recall(&files.state);
         let stamp = loaded.vault.stamp.as_ref();
         match freshness::check(stamp, known.as_ref()) {
@@ -143,7 +196,7 @@ impl Session {
         }
         let up_to_date = known.is_some() && stamp == known.as_ref();
         let Loaded { header, key, vault } = loaded;
-        let mut session = Session { files: files.clone(), header, key, vault, remembered: up_to_date };
+        let mut session = Session { files: files.clone(), header, key, vault, remembered: up_to_date, typed };
         if known.is_none() {
             return Ok(Opened::Unknown(Unconfirmed(session)));
         }
@@ -154,18 +207,83 @@ impl Session {
         Ok(Opened::Ready(session))
     }
 
+    /// Bringt einen Wechsel der Zusatznummer zu Ende, den ein Absturz unterbrochen hat, und entfernt Reste
+    /// eines Absturzes beim Speichern. Nur für einen Tresor, der offen und angenommen ist. Bleibt etwas
+    /// liegen, folgt der nächste Versuch beim nächsten Öffnen; beim Wechsel von Master-Passwort oder
+    /// Zusatznummer wird eine Kopie des Tresors gemeldet.
+    fn clean_up(&mut self) {
+        if key_store::load(&self.files.key).iter().any(|stored| stored.state == KeyState::Switching) {
+            self.replace_foreign_copies();
+        }
+        self.settle();
+        let _ = storage::remove_temp_files(&self.files.vault);
+    }
+
+    /// Lässt auf diesem PC nur die Zusatznummer übrig, die der Tresor wirklich hat. Scheitert das, bleibt es
+    /// beim bisherigen Inhalt; das nächste Öffnen versucht es wieder.
+    fn settle(&mut self) {
+        let typed = self.typed.take();
+        let stored = key_store::load(&self.files.key);
+        let wanted = match self.header.tag {
+            None => Vec::new(),
+            Some(tag) => {
+                let mut known = typed.iter().chain(stored.iter().map(|s| &s.key));
+                // Nicht zu finden (die Datei wurde bei offenem Tresor gelöscht): nichts verschlimmern.
+                let Some(key) = known.find(|key| key.tag() == tag) else { return };
+                vec![Stored::new(key, KeyState::Active)]
+            }
+        };
+        let settled = match (&stored[..], &wanted[..]) {
+            ([], []) => true,
+            ([now], [wanted]) => now.state == wanted.state && now.key.same(&wanted.key),
+            _ => false,
+        };
+        if settled || key_store::save(&self.files.key, &wanted).is_ok() {
+            // Hilfsdateien eines Absturzes können eine frühere Nummer enthalten. Vorher nicht löschen: Sonst
+            // wäre womöglich die letzte Kopie der jetzigen weg.
+            let _ = storage::remove_temp_files(&self.files.key);
+        }
+    }
+
+    /// Ersetzt Sicherungen neben dem Tresor, die zu einer anderen oder zu keiner Zusatznummer gehören.
+    fn replace_foreign_copies(&self) {
+        let foreign = |path: &Path| read_header(path).is_some_and(|header| header.tag != self.header.tag);
+        let backup = storage::backup_path(&self.files.vault);
+        let replace = || storage::replace(&backup, &read_limited(&self.files.vault)?);
+        if foreign(&backup) && replace().is_err() {
+            storage::removed(&backup);
+        }
+        let replaced = storage::replaced_path(&self.files.vault);
+        if foreign(&replaced) {
+            storage::removed(&replaced);
+        }
+    }
+
+    /// Die ersten vier Zeichen des Notfallcodes, wenn der Tresor eine Zusatznummer hat.
+    pub fn extra_key_start(&self) -> Option<String> {
+        self.header.tag.map(|tag| tag.start())
+    }
+
+    /// `false`: Der Tresor hat eine Zusatznummer, aber sie ist auf diesem PC nicht gespeichert.
+    pub fn is_extra_key_stored(&self) -> bool {
+        self.header.tag.is_none_or(|tag| key_store::find(&self.files.key, tag).is_some())
+    }
+
+    /// Kopie der nötigen Angaben, um die Zusatznummer im Hintergrund zu ändern oder anzuzeigen.
+    pub fn extra_key_job(&self) -> ExtraKeyJob {
+        ExtraKeyJob {
+            files: self.files.clone(),
+            header: self.header.clone(),
+            key: self.key.clone(),
+            pin: self.vault.pin.clone().map(Zeroizing::new),
+        }
+    }
+
     /// Merkt sich den Stand der gerade geschriebenen oder angenommenen Datei. Scheitert das, bleibt der
     /// Tresor benutzbar; [`Session::is_remembered`] sagt der Oberfläche, dass sie warnen muss.
     fn remember(&mut self) {
         let stamp = self.vault.stamp.as_ref();
         self.remembered = stamp.is_some_and(|s| freshness::remember(&self.files.state, s).is_ok());
-    }
-
-    /// Entfernt Reste eines Absturzes beim Speichern. Nur für einen Tresor, der offen und angenommen ist.
-    /// Bleibt etwas liegen, folgt der nächste Versuch beim nächsten Öffnen; beim Wechsel des
-    /// Master-Passworts wird es gemeldet.
-    fn clean_up(&self) {
-        let _ = storage::remove_temp_files(&self.files.vault);
     }
 
     /// `false`: Eine ältere Datei würde gerade nicht zuverlässig erkannt.
@@ -199,7 +317,7 @@ impl Session {
     /// Speichert `candidate` mit neuer Nonce und übernimmt es erst nach erfolgreichem Schreiben.
     pub fn commit(&mut self, mut candidate: Vault) -> Result<(), AegisError> {
         candidate.stamp = Some(self.next_stamp()?);
-        let header = Header { nonce: crypto::random_bytes::<NONCE_LEN>()?, ..self.header.clone() };
+        let header = self.header.renewed()?;
         storage::write_atomic(&self.files.vault, &encrypt(&self.key, &header, &candidate)?)?;
         self.header = header;
         self.vault = candidate;
@@ -209,8 +327,7 @@ impl Session {
 
     /// Prüft, ob `master` das Master-Passwort dieses Tresors ist. Langsam (Argon2).
     pub fn check_master(&self, master: &[u8]) -> Result<(), AegisError> {
-        let key = crypto::derive_key(master, &self.header.salt, &self.header.params)?;
-        bool::from(key[..].ct_eq(&self.key[..])).then_some(()).ok_or(AegisError::WrongPassword)
+        check_master(&self.files, &self.header, &self.key, master)
     }
 
     /// Prüft, ob `pin` die PIN dieses Tresors ist.
@@ -232,12 +349,8 @@ impl Session {
         self.check_master(current)?;
         let mut candidate = self.vault.clone();
         candidate.stamp = Some(self.next_stamp()?);
-        let header = Header {
-            params: params.clone(),
-            salt: crypto::random_bytes::<SALT_LEN>()?,
-            nonce: crypto::random_bytes::<NONCE_LEN>()?,
-        };
-        let key = crypto::derive_key(new, &header.salt, &header.params)?;
+        let header = Header::fresh(params, self.header.tag)?;
+        let key = Numbers::stored(&self.files).derive(new, &header)?;
         let data = encrypt(&key, &header, &candidate)?;
         // Ohne Backup-Kopie schreiben: die bisherige Datei hat das alte Passwort und soll nicht
         // als neues `.bak` liegen bleiben.
@@ -246,19 +359,147 @@ impl Session {
         self.key = key;
         self.vault = candidate;
         self.remember();
-        // Altes Backup durch das neue ersetzen; klappt das nicht, lieber gar kein Backup als eins
-        // mit dem alten Passwort.
+        Ok(self.replace_copies(&data))
+    }
+
+    /// Ersetzt alte Sicherungen neben dem Tresor durch `data`. Klappt das nicht, lieber gar keine Sicherung
+    /// als eine mit dem alten Passwort oder ohne die Zusatznummer.
+    fn replace_copies(&self, data: &[u8]) -> MasterChange {
         let backup = storage::backup_path(&self.files.vault);
         let replaced = storage::replaced_path(&self.files.vault);
-        let backup_done = storage::replace(&backup, &data).is_ok() || storage::removed(&backup);
+        let backup_done = storage::replace(&backup, data).is_ok() || storage::removed(&backup);
         let replaced_done = storage::removed(&replaced);
         let temp_files_done = storage::remove_temp_files(&self.files.vault);
-        Ok(match (backup_done, replaced_done, temp_files_done) {
+        match (backup_done, replaced_done, temp_files_done) {
             (true, true, Ok(())) => MasterChange::Complete,
             (false, _, _) => MasterChange::BackupNotRemoved(backup),
             (_, false, _) => MasterChange::BackupNotRemoved(replaced),
             (_, _, Err(left)) => MasterChange::BackupNotRemoved(left),
-        })
+        }
+    }
+
+    /// Schaltet die Zusatznummer ein oder aus oder wechselt sie, wie mit [`ExtraKeyJob`] vorbereitet. Für
+    /// eine neue Nummer muss `typed` der ganze Notfallcode sein: Erst dann hat der Nutzer ihn sicher.
+    ///
+    /// Bei jedem Fehler bleibt alles beim Alten. Auch ein Absturz sperrt niemanden aus: Bis zum Schluss
+    /// liegen beide Nummern auf diesem PC, und das nächste Öffnen räumt auf ([`key_store`]).
+    pub fn switch_extra_key(&mut self, switch: &ExtraKeySwitch, typed: &str) -> Result<MasterChange, AegisError> {
+        if switch.replaces != self.header.salt {
+            return Err(AegisError::WrongPassword); // mit dem früheren Master-Passwort vorbereitet
+        }
+        if let Some(new) = &switch.number {
+            if !ExtraKey::from_code(typed)?.same(new) {
+                return Err(AegisError::CodeTypo);
+            }
+        }
+        let mut candidate = self.vault.clone();
+        candidate.stamp = Some(self.next_stamp()?);
+        let header = switch.header.renewed()?;
+        let data = encrypt(&switch.key, &header, &candidate)?;
+
+        let (vault, store) = (&self.files.vault, &self.files.key);
+        let before = (read_limited(vault)?, key_store::load(store));
+        let during = numbers_while_switching(&before.1, self.header.tag, switch.number.as_ref());
+        let written = key_store::save(store, &during)
+            .and_then(|()| storage::replace(vault, &data))
+            .and_then(|()| Loaded::read(vault, |_| Ok(switch.key.clone())).map(drop));
+        if let Err(e) = written {
+            // Erst die Datei zurück, dann die Nummern: So passt immer eine der Nummern zur Datei.
+            let unchanged = read_limited(vault).is_ok_and(|now| now == before.0);
+            if unchanged || storage::replace(vault, &before.0).is_ok() {
+                let _ = key_store::save(store, &before.1);
+            }
+            return Err(e);
+        }
+        self.header = header;
+        self.key = switch.key.clone();
+        self.vault = candidate;
+        self.remember();
+        let outcome = self.replace_copies(&data);
+        self.settle();
+        Ok(outcome)
+    }
+}
+
+/// Was während eines Wechsels in `vault-key.dat` steht. Der Tresor muss sich damit in beiden Fassungen
+/// öffnen, der bisherigen mit der Kennung `current` und der mit der Nummer `new`.
+fn numbers_while_switching(stored: &[Stored], current: Option<KeyTag>, new: Option<&ExtraKey>) -> Vec<Stored> {
+    let mut during: Vec<Stored> = stored.iter().filter(|s| Some(s.key.tag()) == current).cloned().collect();
+    match new {
+        Some(new) => during.push(Stored::new(new, KeyState::Switching)),
+        // Ausschalten: Die neue Datei hat keine Nummer und würde neben einer aktiven abgelehnt.
+        None => during.iter_mut().for_each(|s| s.state = KeyState::Switching),
+    }
+    during
+}
+
+fn check_master(files: &VaultFiles, header: &Header, key: &SecretKey, master: &[u8]) -> Result<(), AegisError> {
+    let derived = Numbers::stored(files).derive(master, header)?;
+    bool::from(derived[..].ct_eq(&key[..])).then_some(()).ok_or(AegisError::WrongPassword)
+}
+
+/// Bereitet Änderungen an der Zusatznummer vor. Langsam (Argon2), daher im Hintergrund aufrufen. Kein
+/// `Debug`, damit der Schlüssel nicht in Logs landet.
+pub struct ExtraKeyJob {
+    files: VaultFiles,
+    header: Header,
+    key: SecretKey,
+    pin: Option<Zeroizing<String>>,
+}
+
+impl ExtraKeyJob {
+    /// Neue Zusatznummer, auch wenn der Tresor schon eine hat. Geschrieben wird noch nichts.
+    pub fn turn_on(self, master: &[u8], params: &KdfParams) -> Result<ExtraKeySwitch, AegisError> {
+        self.check(master)?;
+        let mut number = ExtraKey::random()?;
+        while Some(number.tag()) == self.header.tag {
+            number = ExtraKey::random()?; // die Kennungen müssen den alten vom neuen Code unterscheiden
+        }
+        let code = number.code()?;
+        let header = Header::fresh(params, Some(number.tag()))?;
+        let key = crypto::derive_key(master, Some(number.number()), &header.salt, &header.params)?;
+        Ok(ExtraKeySwitch { header, key, replaces: self.header.salt, number: Some(number), code: Some(code) })
+    }
+
+    /// Zurück zu einem Tresor ohne Zusatznummer. Geschrieben wird noch nichts.
+    pub fn turn_off(self, master: &[u8], params: &KdfParams) -> Result<ExtraKeySwitch, AegisError> {
+        self.check(master)?;
+        let header = Header::fresh(params, None)?;
+        let key = crypto::derive_key(master, None, &header.salt, &header.params)?;
+        Ok(ExtraKeySwitch { header, key, replaces: self.header.salt, number: None, code: None })
+    }
+
+    /// Der Notfallcode der jetzigen Zusatznummer. Verlangt Master-Passwort und PIN.
+    pub fn show_code(self, master: &[u8], pin: &[u8]) -> Result<Zeroizing<String>, AegisError> {
+        self.check(master)?;
+        let known = self.pin.as_ref();
+        check_pin(pin, |pin| known.is_some_and(|known| known.as_bytes().ct_eq(pin).into()))?;
+        match Numbers::stored(&self.files).find(&self.header)? {
+            Some(number) => number.code(),
+            None => Err(AegisError::Format), // die Oberfläche bietet das nur mit Zusatznummer an
+        }
+    }
+
+    fn check(&self, master: &[u8]) -> Result<(), AegisError> {
+        check_master(&self.files, &self.header, &self.key, master)
+    }
+}
+
+/// Vorbereitete Änderung für [`Session::switch_extra_key`].
+pub struct ExtraKeySwitch {
+    header: Header,
+    key: SecretKey,
+    /// Salz des Tresors, für den das vorbereitet ist. Es wechselt mit dem Master-Passwort.
+    replaces: [u8; SALT_LEN],
+    /// `None`: ausschalten.
+    number: Option<ExtraKey>,
+    code: Option<Zeroizing<String>>,
+}
+
+impl ExtraKeySwitch {
+    /// Der neue Notfallcode, 32 Zeichen ohne Leerzeichen. Beim Ausschalten gibt es keinen.
+    pub fn code(&self) -> Option<&str> {
+        self.code.as_ref().map(|code| code.as_str())
     }
 }
 
@@ -305,46 +546,89 @@ impl Unconfirmed {
 pub struct Backup {
     files: VaultFiles,
     content: Loaded,
+    /// Hat der Tresor hier eine andere Zusatznummer als das Backup (oder das Backup keine), wird mit der
+    /// hiesigen gespeichert: Kopf und Schlüssel dafür.
+    own: Option<(Header, SecretKey)>,
+    typed: Option<ExtraKey>,
 }
 
 impl Backup {
     /// Liest `source` und prüft Master-Passwort und PIN; geschrieben wird noch nichts. Es gilt die PIN
     /// aus dem Backup oder die aktuelle. Ein Backup aus der Zeit vor den PINs hat keine zum Prüfen.
     pub fn open(files: &VaultFiles, source: &Path, master: &[u8], pin: &[u8]) -> Result<Backup, AegisError> {
-        let content = match Loaded::with_master(source, master) {
+        Self::open_with_code(files, source, master, pin, None)
+    }
+
+    /// Wie [`Backup::open`]. Fehlt diesem PC die Zusatznummer des Backups, muss `code` sie liefern.
+    pub fn open_with_code(
+        files: &VaultFiles,
+        source: &Path,
+        master: &[u8],
+        pin: &[u8],
+        code: Option<&ExtraKey>,
+    ) -> Result<Backup, AegisError> {
+        let numbers = Numbers { files, typed: code };
+        let content = match Loaded::with_master(source, master, numbers) {
             // Wie in `Session::open`: Öffnet das Passwort den Tresor oder seine Sicherung, ist es richtig. Nur
             // wenn der Versuch auch am Tresor zählt; sonst ließe sich dessen Passwort hier nebenbei raten.
-            Err(AegisError::Crypto) if shares_password(files, source) && opens_vault(files, master) => {
+            Err(AegisError::Crypto) if shares_password(files, source) && opens_vault(files, master, numbers) => {
                 return Err(AegisError::BackupDamaged)
             }
             result => result?,
         };
         if content.vault.pin.is_some() {
-            check_pin(pin, |pin| has_pin(&content.vault, pin) || has_pin_now(files, master, pin))?;
+            check_pin(pin, |pin| has_pin(&content.vault, pin) || has_pin_now(files, master, numbers, pin))?;
         }
-        Ok(Backup { files: files.clone(), content })
+        let own = match number_here(files).filter(|number| Some(number.tag()) != content.header.tag) {
+            None => None,
+            Some(number) => {
+                let header = Header::fresh(&content.header.params, Some(number.tag()))?;
+                let key = crypto::derive_key(master, Some(number.number()), &header.salt, &header.params)?;
+                Some((header, key))
+            }
+        };
+        Ok(Backup { files: files.clone(), content, own, typed: code.cloned() })
     }
 
     pub fn info(&self) -> VaultInfo {
         self.content.info()
     }
 
-    /// Ersetzt den Tresor durch das Backup. Die bisherige Datei bleibt als `vault.aegis.old` liegen.
+    /// Ist die Zusatznummer nach dem Wiederherstellen aus? So ist es, wenn die des Tresors auf diesem PC fehlt
+    /// und das Backup keine hat.
+    pub fn turns_extra_key_off(&self) -> bool {
+        let current = read_header(&self.files.vault).and_then(|header| header.tag);
+        current.is_some() && self.own.is_none() && self.content.header.tag.is_none()
+    }
+
+    /// Ersetzt den Tresor durch das Backup. Die bisherige Datei bleibt als `vault.aegis.old` liegen. Hat der
+    /// Tresor hier eine Zusatznummer, behält er sie; sonst gilt die des Backups.
     pub fn restore(self) -> Result<Session, AegisError> {
-        let Backup { files, content: Loaded { header, key, mut vault } } = self;
+        let Backup { files, content: Loaded { header, key, mut vault }, own, typed } = self;
         let known = freshness::recall(&files.state);
         // Fehlt der gemerkte Stand, zeigt noch die ersetzte Datei, wie weit der Tresor schon war. Lesbar
         // ist sie hier nur mit demselben Schlüssel; sonst bleibt es beim Stand des Backups.
         let same_key = |h: &Header| (h.salt == header.salt).then(|| key.clone()).ok_or(AegisError::Crypto);
         let replaced = Loaded::read(&files.vault, same_key).ok().and_then(|l| l.vault.stamp.clone());
         vault.stamp = Some(Stamp::restored(vault.stamp.as_ref(), known.as_ref(), replaced.as_ref())?);
-        let header = Header { nonce: crypto::random_bytes::<NONCE_LEN>()?, ..header };
+        let (header, key) = own.unwrap_or((header, key));
+        let header = header.renewed()?;
+        let typed = typed.filter(|number| Some(number.tag()) == header.tag);
         if let Some(dir) = files.vault.parent() {
             fs::create_dir_all(dir)?;
         }
+        // Zuerst die Nummer sichern, damit sie nach einem Absturz da ist. Geht das nicht, öffnet sich der
+        // Tresor trotzdem; beim nächsten Mal ist dann wieder der Notfallcode nötig.
+        if let Some(number) = &typed {
+            let mut stored = key_store::load(&files.key);
+            stored.retain(|s| s.key.tag() != number.tag());
+            stored.push(Stored::new(number, KeyState::Switching));
+            let _ = key_store::save(&files.key, &stored);
+        }
         storage::replace_restored(&files.vault, &encrypt(&key, &header, &vault)?)?;
-        let mut session = Session { files, header, key, vault, remembered: false };
+        let mut session = Session { files, header, key, vault, remembered: false, typed };
         session.remember();
+        session.settle();
         Ok(session)
     }
 }
@@ -361,37 +645,54 @@ fn has_pin(vault: &Vault, pin: &[u8]) -> bool {
 }
 
 /// Ist `pin` die PIN des jetzigen Tresors? Er zählt nur, wenn er selbst nicht veraltet ist.
-fn has_pin_now(files: &VaultFiles, master: &[u8], pin: &[u8]) -> bool {
+fn has_pin_now(files: &VaultFiles, master: &[u8], numbers: Numbers, pin: &[u8]) -> bool {
     let known = freshness::recall(&files.state);
-    Loaded::with_master(&files.vault, master).is_ok_and(|current| {
+    Loaded::current(files, master, numbers).is_ok_and(|current| {
         freshness::check(current.vault.stamp.as_ref(), known.as_ref()) == Verdict::Accepted
             && has_pin(&current.vault, pin)
     })
 }
 
+/// Die Zusatznummer, die der Tresor auf diesem PC hat. Lief gerade ein Wechsel, entscheidet die Datei.
+fn number_here(files: &VaultFiles) -> Option<ExtraKey> {
+    let tag = read_header(&files.vault).and_then(|header| header.tag);
+    tag.and_then(|tag| key_store::find(&files.key, tag)).or_else(|| key_store::active(&files.key))
+}
+
+/// Braucht `path` eine Zusatznummer, die diesem PC fehlt? Dann die ersten vier Zeichen ihres Notfallcodes.
+pub fn missing_extra_key(files: &VaultFiles, path: &Path) -> Option<String> {
+    let tag = read_header(path)?.tag?;
+    key_store::find(&files.key, tag).is_none().then(|| tag.start())
+}
+
+/// Der Kopf einer Tresordatei; `None`, wenn sie nicht lesbar ist oder keiner ist.
+fn read_header(path: &Path) -> Option<Header> {
+    let mut head = Vec::with_capacity(MAX_HEADER_LEN);
+    fs::File::open(path).ok()?.take(MAX_HEADER_LEN as u64).read_to_end(&mut head).ok()?;
+    Header::parse(&head).ok()
+}
+
 /// Öffnet `master` den Tresor oder seine Sicherung? Der Stand zählt hier nicht. Langsam (Argon2).
-fn opens_vault(files: &VaultFiles, master: &[u8]) -> bool {
-    [&files.vault, &storage::backup_path(&files.vault)].iter().any(|path| Loaded::with_master(path, master).is_ok())
+fn opens_vault(files: &VaultFiles, master: &[u8], numbers: Numbers) -> bool {
+    [&files.vault, &storage::backup_path(&files.vault)]
+        .iter()
+        .any(|path| Loaded::with_master(path, master, numbers).is_ok())
 }
 
 /// Hat `source` dasselbe Master-Passwort wie der Tresor oder seine Sicherung (gleiches Salz)? Dann ist
 /// ein Versuch damit auch ein Versuch am Tresor und muss dort mitzählen.
 pub fn shares_password(files: &VaultFiles, source: &Path) -> bool {
-    let salt = |path: &Path| {
-        let mut head = [0u8; HEADER_LEN];
-        fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
-        Header::parse(&head).ok().map(|h| h.salt)
-    };
+    let salt = |path: &Path| read_header(path).map(|header| header.salt);
     let source = salt(source);
     source.is_some() && (source == salt(&files.vault) || source == salt(&storage::backup_path(&files.vault)))
 }
 
-/// Ergebnis eines erfolgreichen Passwortwechsels.
+/// Ergebnis eines erfolgreichen Wechsels von Master-Passwort oder Zusatznummer.
 #[must_use]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MasterChange {
     Complete,
-    /// Neues Passwort gilt, aber unter diesem Pfad liegt noch eine Kopie mit dem alten Passwort.
+    /// Der Wechsel gilt, aber unter diesem Pfad liegt noch eine Kopie mit dem alten Schlüssel.
     BackupNotRemoved(PathBuf),
 }
 
@@ -402,11 +703,15 @@ fn encrypt(key: &[u8; KEY_LEN], header: &Header, vault: &Vault) -> Result<Vec<u8
     if len as u64 > MAX_FILE_LEN {
         return Err(AegisError::VaultFull);
     }
-    let mut file = encoded.to_vec();
-    file.extend_from_slice(&crypto::seal(key, &header.nonce, &encoded, &plaintext)?);
+    let content = crypto::seal(key, &header.nonce, &encoded, &plaintext)?;
+    let mut file = encoded;
+    file.extend_from_slice(&content);
     debug_assert_eq!(file.len(), len);
     Ok(file)
 }
+
+#[cfg(test)]
+mod extra_key_tests;
 
 #[cfg(test)]
 mod tests {
@@ -435,7 +740,17 @@ mod tests {
 
     /// Passt das Passwort zur Datei? Der Stand zählt hier nicht.
     fn opens(path: &Path, master: &[u8]) -> bool {
-        Loaded::with_master(path, master).is_ok()
+        opens_with(path, master, None)
+    }
+
+    fn opens_with(path: &Path, master: &[u8], number: Option<&ExtraKey>) -> bool {
+        let nowhere = VaultFiles { vault: PathBuf::new(), state: PathBuf::new(), key: PathBuf::new() };
+        Loaded::with_master(path, master, Numbers { files: &nowhere, typed: number }).is_ok()
+    }
+
+    /// Inhalt einer Datei ohne Zusatznummer.
+    fn plain(path: &Path, master: &[u8]) -> Loaded {
+        Loaded::read(path, |h| derive_key(master, None, &h.salt, &h.params)).unwrap()
     }
 
     fn entry(title: &str) -> Entry {
@@ -750,10 +1065,10 @@ mod tests {
 
     /// Schreibt `json` verschlüsselt mit dem Passwort „master“ als Tresordatei.
     fn write_sealed(files: &VaultFiles, json: &[u8]) {
-        let header = Header { params: fast(), salt: [7; 16], nonce: [9; 24] };
+        let header = Header { params: fast(), salt: [7; 16], nonce: [9; 24], tag: None };
         let encoded = header.encode();
-        let key = derive_key(b"master", &header.salt, &header.params).unwrap();
-        let mut file = encoded.to_vec();
+        let key = derive_key(b"master", None, &header.salt, &header.params).unwrap();
+        let mut file = encoded.clone();
         file.extend_from_slice(&seal(&key, &header.nonce, &encoded, json).unwrap());
         fs::write(&files.vault, file).unwrap();
     }
@@ -804,7 +1119,7 @@ mod tests {
 
     /// Macht aus der Datei eine, wie v0.3.6 sie schreibt.
     fn strip_stamp(path: &Path) {
-        let mut l = Loaded::with_master(path, b"master").unwrap();
+        let mut l = plain(path, b"master");
         l.vault.stamp = None;
         fs::write(path, encrypt(&l.key, &l.header, &l.vault).unwrap()).unwrap();
     }
@@ -866,7 +1181,7 @@ mod tests {
     fn file_of_an_earlier_vault_is_refused() {
         let (files, _) = two_saves("f_other");
         let old = fs::read(&files.vault).unwrap();
-        storage::destroy_vault(&files.vault).unwrap();
+        storage::destroy_vault(&files).unwrap();
         drop(Session::create(&files, b"master", &fast()).unwrap());
         fs::write(&files.vault, &old).unwrap();
         assert!(matches!(Session::open(&files, b"master"), Err(AegisError::OtherVault)));
@@ -1072,8 +1387,8 @@ mod tests {
     fn backup_from_before_pins_and_numbers_can_be_restored() {
         let (files, _) = two_saves("r_ancient");
         let source = files.vault.with_file_name("uralt.aegis");
-        let header = Header { params: fast(), salt: [7; 16], nonce: [9; 24] };
-        let key = derive_key(b"alt", &header.salt, &header.params).unwrap();
+        let header = Header { params: fast(), salt: [7; 16], nonce: [9; 24], tag: None };
+        let key = derive_key(b"alt", None, &header.salt, &header.params).unwrap();
         fs::write(&source, encrypt(&key, &header, &with_entry("Uralt")).unwrap()).unwrap();
         let backup = Backup::open(&files, &source, b"alt", b"").unwrap();
         assert_eq!(backup.info(), VaultInfo { saved_at: None, entries: 1 });
@@ -1189,8 +1504,8 @@ mod tests {
         assert!(open(&files, b"master").unwrap().vault().entries[0].favorite);
         let data = fs::read(&files.vault).unwrap();
         assert_eq!(&data[..5], b"AEGS\x01");
-        let l = Loaded::with_master(&files.vault, b"master").unwrap();
-        let json = crypto::open(&l.key, &l.header.nonce, &data[..HEADER_LEN], &data[HEADER_LEN..]).unwrap();
+        let l = plain(&files.vault, b"master");
+        let json = crypto::open(&l.key, &l.header.nonce, &data[..57], &data[57..]).unwrap();
         let old: OldVault = serde_json::from_slice(&json).unwrap();
         assert_eq!((old.entries[0].title.as_str(), old.pin.as_deref()), ("B", Some("482915")));
     }

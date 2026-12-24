@@ -73,6 +73,25 @@ pub enum AegisError {
 
     #[error("In einem anderen Aegis-Fenster wurde inzwischen gespeichert. Bitte sperren, neu entsperren und die Änderung wiederholen")]
     ChangedElsewhere,
+
+    /// `start`: die ersten vier Zeichen des Codes, der zu dieser Datei gehört.
+    #[error(
+        "Auf diesem PC fehlt die Zusatznummer für diese Datei. Bitte den Notfallcode eingeben, der mit {start} beginnt"
+    )]
+    ExtraKeyMissing { start: String },
+
+    #[error("Der Notfallcode stimmt so nicht. Bitte prüfe ihn auf Vertipper")]
+    CodeTypo,
+
+    #[error("Dieser Notfallcode gehört nicht zu dieser Datei. Sie braucht den Code, der mit {start} beginnt")]
+    OtherCode { start: String },
+
+    /// Der Tresor auf diesem PC hat eine Zusatznummer, die Datei aber nicht.
+    #[error("Diese Tresordatei ist ohne Zusatznummer gespeichert und wird nicht angenommen. Als Backup kannst du sie wiederherstellen")]
+    ExtraKeyExpected,
+
+    #[error("Die Zusatznummer lässt sich auf diesem PC nicht geschützt speichern")]
+    ExtraKeyNotStored,
 }
 
 impl From<serde_json::Error> for AegisError {

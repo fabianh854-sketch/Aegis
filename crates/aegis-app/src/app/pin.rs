@@ -8,6 +8,7 @@ use eframe::egui;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
+    extra_key::extra_key_problem,
     secret_fields::{
         forget_text_edits, keep_digits, pin_input, CURRENT_PIN_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, PIN_MASTER_ID,
         UNLOCK_PIN_ID,
@@ -23,6 +24,8 @@ use crate::{attempts::PinFailure, pin_rules, task::Task};
 
 /// Meldung für eine Eingabe, die gar keine PIN sein kann. Sie kostet keinen Versuch.
 pub(super) const WRONG_PIN_LENGTH: &str = "Eine PIN hat 6 bis 12 Ziffern";
+/// Meldung bei offenem Tresor, wenn keine PIN mehr angenommen wird.
+pub(super) const PIN_BLOCKED: &str = "Zu viele falsche PINs – bitte „PIN vergessen?“ wählen";
 
 impl AegisApp {
     pub(super) fn pin_unlock_view(&mut self, ui: &mut egui::Ui, now: Instant) {
@@ -216,10 +219,9 @@ impl AegisApp {
     /// Prüft die aktuelle PIN. Falsche zählen zusammen mit denen im Sperrbildschirm: Sonst ließe sie sich
     /// bei offenem Tresor schneller raten.
     fn current_pin_ok(&mut self, ctx: &egui::Context, now: Instant) -> bool {
-        const BLOCKED: &str = "Zu viele falsche PINs – bitte „PIN vergessen?“ wählen";
         let Some(session) = &self.session else { return false };
         if self.pin_guard.blocked() {
-            self.set_status(BLOCKED, true);
+            self.set_status(PIN_BLOCKED, true);
             return false;
         }
         if let Some(left) = self.pin_guard.waiting(now) {
@@ -234,7 +236,7 @@ impl AegisApp {
         forget_text_edits(ctx, &[CURRENT_PIN_ID]);
         let right = session.check_pin(pin.as_bytes()).is_ok();
         if !right {
-            self.wrong_pin("Aktuelle PIN ist falsch", BLOCKED, now);
+            self.wrong_pin("Aktuelle PIN ist falsch", PIN_BLOCKED, now);
         }
         right
     }
@@ -265,7 +267,7 @@ impl AegisApp {
         match self.try_open_master(now, |session| session.check_master(master.as_bytes())) {
             Some(Ok(())) => true,
             Some(Err(e)) => {
-                self.set_status(e.to_string(), true);
+                self.set_status(extra_key_problem(&e), true);
                 false
             }
             None => false,

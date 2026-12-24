@@ -5,13 +5,16 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use aegis_core::{AegisError, Backup, Opened, Session};
+use aegis_core::{AegisError, Backup, ExtraKey, Opened, Session};
 use aegis_ui::{motion, theme};
 use eframe::egui::{self, Align2, FontId, Rounding, Sense, Stroke};
 use zeroize::Zeroize;
 
 use super::{
-    secret_fields::{forget_text_edits, password_input, UNLOCK_CONFIRM_ID, UNLOCK_PASSWORD_ID, UNLOCK_PIN_ID},
+    secret_fields::{
+        code_field, forget_text_edits, password_input, UNLOCK_CODE_ID, UNLOCK_CONFIRM_ID, UNLOCK_PASSWORD_ID,
+        UNLOCK_PIN_ID,
+    },
     widgets::{
         field_label, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
         LOCK_MESSAGE_GAP, LOCK_TOP,
@@ -67,9 +70,14 @@ impl AegisApp {
         let enabled = !busy && waiting.is_none();
         let texts = unlock_texts(first_start, busy);
 
+        // Ohne die Zusatznummer des Tresors (neuer PC) braucht es auch den Notfallcode.
+        let code_start = self.code_start.clone().filter(|_| !first_start);
+
         let mut ui = lock_column(ui, LOCK_TOP, texts.title);
         let intro = if first_start {
             "Willkommen bei Aegis. Dieses Passwort öffnet deinen Tresor und lässt sich nicht wiederherstellen."
+        } else if code_start.is_some() {
+            "Auf diesem PC fehlt die Zusatznummer. Du brauchst auch deinen Notfallcode."
         } else {
             "Dein Master-Passwort öffnet den Tresor. Er bleibt lokal auf diesem Gerät."
         };
@@ -89,6 +97,10 @@ impl AegisApp {
             field_label(&mut ui, "Passwort bestätigen");
             let second = ui.add_enabled(!busy, password_input(&mut self.confirm, UNLOCK_CONFIRM_ID));
             enter |= second.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        }
+        if let Some(start) = &code_start {
+            ui.add_space(LOCK_FIELD_GAP);
+            enter |= self.unlock_code_field(&mut ui, start, enabled);
         }
         ui.add_space(LOCK_BUTTON_GAP);
 
@@ -129,6 +141,29 @@ impl AegisApp {
         } else if let Some(text) = self.earlier_failures().filter(|_| !busy && !first_start) {
             ui.add_space(LOCK_MESSAGE_GAP);
             lock_text(&mut ui, &text, 13.0, theme::DANGER);
+        }
+    }
+
+    /// Feld für den Notfallcode, hier und beim Wiederherstellen. `true` nach Enter.
+    pub(super) fn unlock_code_field(&mut self, ui: &mut egui::Ui, start: &str, enabled: bool) -> bool {
+        field_label(ui, &format!("Notfallcode (beginnt mit {start})"));
+        code_field(ui, enabled, &mut self.code, UNLOCK_CODE_ID, true)
+    }
+
+    /// Fehlt diesem PC die Zusatznummer des Tresors? Dann zeigt der Sperrbildschirm das Feld für den Code.
+    pub(super) fn check_extra_key(&mut self) {
+        self.code_start = self.files.as_ref().ok().and_then(|f| aegis_core::missing_extra_key(f, &f.vault));
+    }
+
+    /// Liest den eingetippten Notfallcode; `Ok(None)`, wenn keiner nötig ist. Vertipper fallen schon hier auf
+    /// und sind kein Fehlversuch.
+    pub(super) fn typed_code(&self) -> Result<Option<ExtraKey>, String> {
+        match &self.code_start {
+            None => Ok(None),
+            Some(start) if self.code.is_empty() => {
+                Err(format!("Bitte auch den Notfallcode eingeben, der mit {start} beginnt"))
+            }
+            Some(_) => ExtraKey::from_code(&self.code).map(Some).map_err(|e| e.to_string()),
         }
     }
 
@@ -183,6 +218,11 @@ impl AegisApp {
             }
         }
 
+        let code = match self.typed_code() {
+            _ if first_start => None,
+            Ok(code) => code,
+            Err(problem) => return self.set_status(problem, true),
+        };
         if !first_start {
             self.master_attempts.begin(&files.vault, now, clock);
         }
@@ -194,7 +234,7 @@ impl AegisApp {
                 Ok(if first_start {
                     Session::create(&files, password.as_bytes(), &kdf).map(Opened::Ready)
                 } else {
-                    Session::open(&files, password.as_bytes())
+                    Session::open_with_code(&files, password.as_bytes(), code.as_ref())
                 }
                 .map(Unlocked::Vault))
             },
@@ -254,7 +294,9 @@ impl AegisApp {
                 self.show_backup(ctx, backup);
             }
             Ok(Err(e)) if matches!(kind, UnlockKind::Restore { .. }) => self.restore_failed(ctx, kind, e, now),
-            Ok(Err(e @ (AegisError::Outdated { .. } | AegisError::OtherVault))) => self.vault_refused(ctx, kind, &e),
+            Ok(Err(e @ (AegisError::Outdated { .. } | AegisError::OtherVault | AegisError::ExtraKeyExpected))) => {
+                self.vault_refused(ctx, kind, &e)
+            }
             Ok(Err(AegisError::WrongPin)) => {
                 self.pin.zeroize();
                 forget_text_edits(ctx, &[UNLOCK_PIN_ID]);
@@ -269,7 +311,10 @@ impl AegisApp {
                 self.set_status(format!("{e} – bitte mit dem Master-Passwort entsperren"), true);
             }
             Ok(Err(AegisError::Crypto)) => self.wrong_master(ctx),
-            Ok(Err(e)) => self.unlock_problem(kind, e.to_string()),
+            Ok(Err(e)) => {
+                self.check_extra_key(); // die Nummer kann seit dem Sperren verschwunden sein
+                self.unlock_problem(kind, e.to_string())
+            }
             Err(e) => self.unlock_problem(kind, e),
         }
     }
@@ -288,17 +333,26 @@ impl AegisApp {
         self.master_attempts.clear(session.path());
         self.pin_guard.reset();
         let remembered = session.is_remembered();
+        let extra_key_stored = session.is_extra_key_stored();
         self.session = Some(session);
         self.gate = None;
         self.password.zeroize();
         self.confirm.zeroize();
         self.pin.zeroize();
-        forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID, UNLOCK_CONFIRM_ID, UNLOCK_PIN_ID]);
+        self.code.zeroize();
+        forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID, UNLOCK_CONFIRM_ID, UNLOCK_PIN_ID, UNLOCK_CODE_ID]);
         self.nav = Nav::Entries;
         self.last_activity = now;
         self.status.clear();
         if !remembered {
             self.warn("Stand nicht gemerkt", NOT_REMEMBERED);
+        }
+        if !extra_key_stored {
+            self.warn(
+                "Zusatznummer nicht gespeichert",
+                "Die Zusatznummer ist auf diesem PC nicht gespeichert. Beim nächsten Start brauchst du wieder den \
+                 Notfallcode",
+            );
         }
         if let Some(wrong) = wrong {
             let text = format!("Vor dem Entsperren: {wrong}");
@@ -342,7 +396,7 @@ impl AegisApp {
     /// Löscht Tresor und Backup unwiderruflich. Danach beginnt Aegis wie beim ersten Start.
     fn destroy_vault(&mut self) {
         let Ok(files) = &self.files else { return };
-        let result = aegis_core::destroy_vault(&files.vault);
+        let result = aegis_core::destroy_vault(files);
         if result.is_ok() {
             self.master_attempts.clear(&files.vault);
         }
@@ -350,7 +404,7 @@ impl AegisApp {
         self.gate = None;
         match result {
             Ok(()) => self.warn("Tresor gelöscht", "Der Tresor wurde nach 5 falschen Master-Passwörtern gelöscht"),
-            Err(e) => self.warn("Tresor nicht vollständig gelöscht", format!("Der Tresor konnte nicht vollständig gelöscht werden ({e}). Bitte lösche im Ordner Aegis die Dateien vault.aegis, vault.aegis.bak und vault.aegis.old von Hand")),
+            Err(e) => self.warn("Tresor nicht vollständig gelöscht", format!("Der Tresor konnte nicht vollständig gelöscht werden ({e}). Bitte lösche im Ordner Aegis die Dateien vault.aegis, vault.aegis.bak und vault.aegis.old und in %LOCALAPPDATA%\\Aegis die Datei vault-key.dat von Hand")),
         }
     }
 }
