@@ -654,11 +654,6 @@ impl AegisApp {
     }
 
     fn lock(&mut self, ctx: &egui::Context) {
-        if self.settings.clear_clipboard {
-            self.clipboard.clear_now();
-        } else {
-            self.clipboard.let_go();
-        }
         self.session = None; // Schlüssel und Einträge werden beim Drop genullt
         self.gate = None;
         self.editor = None;
@@ -693,6 +688,12 @@ impl AegisApp {
         self.messages.lock();
         self.update_open = false;
         self.nav = Nav::Entries;
+        // Zuletzt: Hält ein anderes Programm die Zwischenablage fest, dauert das. Der Tresor ist dann schon zu.
+        if self.settings.clear_clipboard {
+            self.clipboard.clear_now();
+        } else {
+            self.clipboard.let_go();
+        }
     }
 
     /// Meldung nach erfolgreichem Speichern. Ließ sich der Stand nicht merken, ist das wichtiger.
