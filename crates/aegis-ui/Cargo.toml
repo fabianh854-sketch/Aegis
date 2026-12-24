@@ -5,4 +5,4 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
-eframe = { version = "0.33", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
+eframe = { version = "0.34", default-features = false, features = ["accesskit", "default_fonts", "glow"] }

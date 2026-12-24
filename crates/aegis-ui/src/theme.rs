@@ -94,7 +94,7 @@ pub fn apply(ctx: &egui::Context) {
     // Linien verschieben und sie damit verziehen.
     ctx.tessellation_options_mut(|o| o.round_line_segments_to_pixels = false);
 
-    ctx.style_mut(|s| {
+    ctx.global_style_mut(|s| {
         s.animation_time = motion::ANIMATION_TIME;
         s.spacing.item_spacing = egui::vec2(10.0, 8.0);
         s.spacing.button_padding = egui::vec2(14.0, 6.0);
@@ -333,6 +333,7 @@ fn scroll_area_with<R>(ui: &mut egui::Ui, pitch: Option<f32>, add_contents: impl
         bar_inner_margin: SCROLL_BAR_GAP,
         bar_outer_margin: 0.0,
         handle_min_length: 32.0,
+        fade: egui::style::ScrollFadeStyle { strength: 0.0, ..Default::default() },
         ..egui::style::ScrollStyle::solid()
     };
     let v = &mut style.visuals;
@@ -367,7 +368,7 @@ fn scroll_area_with<R>(ui: &mut egui::Ui, pitch: Option<f32>, add_contents: impl
 /// Rasten des Mausrads in diesem Durchlauf, nach oben positiv. Bei Touchpads auch Bruchteile davon.
 fn wheel_lines(input: &egui::InputState) -> f32 {
     let lines = |event: &egui::Event| match event {
-        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta, modifiers } if modifiers.is_none() => {
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta, modifiers, .. } if modifiers.is_none() => {
             delta.y
         }
         _ => 0.0,
@@ -398,8 +399,8 @@ mod tests {
             apply(&ctx);
             // Das Windows-Design meldet egui erst mit dem ersten Durchlauf, also nach `apply`.
             let input = egui::RawInput { system_theme: Some(system), ..Default::default() };
-            let _ = ctx.run(input, |_| {});
-            let style = ctx.style();
+            let _ = ctx.run_ui(input, |_| {});
+            let style = ctx.global_style();
             assert_eq!(style.visuals.extreme_bg_color, SURFACE, "Eingabefelder bei {system:?}");
             assert_eq!(style.visuals.override_text_color, Some(TEXT), "Text bei {system:?}");
             assert_eq!(style.spacing.item_spacing, egui::vec2(10.0, 8.0), "Abstände bei {system:?}");
@@ -418,8 +419,8 @@ mod tests {
             let mut area = egui::Rect::NOTHING;
             let input = egui::RawInput { time: Some(time), events, ..Default::default() };
             let shapes = ctx
-                .run(input, |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| area = ui.add(secondary_button("Text")).rect);
+                .run_ui(input, |ui| {
+                    egui::CentralPanel::default().show_inside(ui, |ui| area = ui.add(secondary_button("Text")).rect);
                 })
                 .shapes;
             let button = shapes.iter().find_map(|s| match &s.shape {
@@ -444,8 +445,8 @@ mod tests {
         install_fonts(&ctx);
         apply(&ctx);
         let shapes = ctx
-            .run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| ui.add_enabled(false, accent_button("Text")));
+            .run_ui(egui::RawInput::default(), |ui| {
+                egui::CentralPanel::default().show_inside(ui, |ui| ui.add_enabled(false, accent_button("Text")));
             })
             .shapes;
         let faded = ACCENT.gamma_multiply(0.5);

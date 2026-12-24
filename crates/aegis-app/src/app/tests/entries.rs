@@ -147,7 +147,7 @@ fn text_buttons_light_up_under_the_mouse() {
     let areas = |app: &mut AegisApp, text: &str, color: egui::Color32, events: Vec<egui::Event>| {
         let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
         let input = egui::RawInput { screen_rect, events, ..Default::default() };
-        let shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
+        let shapes = ctx.run_ui(input, |ui| app.frame(ui, Instant::now())).shapes;
         let fill = color.gamma_multiply(0.22);
         let count = shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == fill)).count();
         (count, visible_text(&shapes, text)[0].0)

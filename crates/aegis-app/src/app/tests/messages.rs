@@ -111,7 +111,7 @@ fn many_messages_stay_inside_the_window() {
     click(&mut app, &ctx, MESSAGES_MARK);
     let screen = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
     let out =
-        ctx.run(egui::RawInput { screen_rect: screen, ..Default::default() }, |ctx| app.frame(ctx, Instant::now()));
+        ctx.run_ui(egui::RawInput { screen_rect: screen, ..Default::default() }, |ui| app.frame(ui, Instant::now()));
     let card = out.shapes.iter().find_map(|s| match &s.shape {
         egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| match s {
             egui::Shape::Rect(r) if r.rect.width() == 400.0 && r.fill == theme::SURFACE => Some(r.rect),

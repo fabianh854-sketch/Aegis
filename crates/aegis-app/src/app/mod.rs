@@ -221,8 +221,10 @@ impl AegisApp {
         }
     }
 
-    /// Ein Durchlauf der Oberfläche. `now` kommt von außen, damit Tests Zeit vergehen lassen können.
-    fn frame(&mut self, ctx: &egui::Context, now: Instant) {
+    /// Alles, was die Zeit mit sich bringt, vor allem das Sperren. Läuft vor jedem Zeichnen und auch bei
+    /// minimiertem Fenster, wenn egui gar nichts zeichnet. `now` kommt von außen, damit Tests Zeit vergehen
+    /// lassen können.
+    fn advance(&mut self, ctx: &egui::Context, now: Instant) {
         // Erst messen, dann die neue Eingabe zählen: Nach Minimieren oder Standby kommt der erste
         // Durchlauf oft erst mit einer Eingabe, und die darf eine fällige Sperre nicht aufheben.
         let idle = now.duration_since(self.last_activity);
@@ -253,13 +255,17 @@ impl AegisApp {
         self.advance_splash(ctx, now);
         self.poll_unlock_tasks(ctx, now);
         self.poll_extra_key(ctx, now);
+    }
 
+    /// Zeichnet das Fenster und führt aus, was darin angeklickt wurde.
+    fn draw(&mut self, ui: &mut egui::Ui, now: Instant) {
+        let ctx = &ui.ctx().clone();
         // Ein Fenster ohne Windows-Rahmen: eigener Rand mit Radius 12 und eigene Titelleiste.
         let mark = self
             .mark
             .get_or_insert_with(|| ctx.load_texture("aegis-mark", icons::mark_image(), egui::TextureOptions::LINEAR))
             .id();
-        egui::CentralPanel::default().frame(theme::window()).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(theme::window()).show_inside(ui, |ui| {
             let app_rect = ui.max_rect();
             let title_rect = Rect::from_min_size(app_rect.min, egui::vec2(app_rect.width(), TITLE_BAR_HEIGHT));
             let unlocked = self.session.is_some();
@@ -371,8 +377,12 @@ impl eframe::App for AegisApp {
         egui::Rgba::TRANSPARENT.to_array()
     }
 
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        self.frame(ctx, Instant::now());
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.advance(ctx, Instant::now());
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.draw(ui, Instant::now());
         if std::mem::take(&mut self.browse) {
             // Modal zum Aegis-Fenster; blockiert nur, solange der Dialog offen ist.
             let picked = rfd::FileDialog::new()
