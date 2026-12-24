@@ -150,10 +150,10 @@ impl AegisApp {
 
     /// Das Symbol an der Stelle `spot`; ein Klick öffnet oder schließt die Karte.
     pub(super) fn update_symbol(&mut self, ui: &mut egui::Ui, spot: Rect, badge: &UpdateBadge, now: Instant) {
-        let response = ui.interact(spot, Id::new("update_symbol"), Sense::click());
+        let response = ui.interact(spot, Id::unique("update_symbol"), Sense::click());
         let enabled = ui.is_enabled();
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, format!("Updates: {}", badge.summary()))
+            egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("Updates: {}", badge.summary()))
         });
         let over = motion::hover_of(ui, &response);
         let lit = over.max(motion::switch(ui.ctx(), response.id.with("open"), self.updates.open));
@@ -204,11 +204,11 @@ impl AegisApp {
             self.updates.open = false; // hier gibt es kein Symbol, z. B. im geöffneten Eintrag
             return None;
         };
-        let t = motion::switch(ctx, Id::new("update_card"), self.updates.open);
+        let t = motion::switch(ctx, Id::unique("update_card"), self.updates.open);
         if t == 0.0 {
             return None;
         }
-        let area = egui::Area::new(Id::new("update_area"))
+        let area = egui::Area::new(Id::unique("update_area"))
             .order(Order::Foreground)
             .pivot(Align2::LEFT_BOTTOM)
             .fixed_pos(spot.right_bottom() + egui::vec2(14.0, 0.0))

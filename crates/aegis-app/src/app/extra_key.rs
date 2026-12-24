@@ -213,7 +213,7 @@ impl AegisApp {
                 let button = if *plan == Plan::Renew { "Code wechseln" } else { "Einschalten" };
                 title(ui, "Tippe den Notfallcode von deinem Zettel ab", theme::TEXT);
                 if std::mem::take(&mut form.focus_code) {
-                    ui.memory_mut(|m| m.request_focus(egui::Id::new(EXTRA_KEY_CODE_ID)));
+                    ui.memory_mut(|m| m.request_focus(egui::Id::unique(EXTRA_KEY_CODE_ID)));
                 }
                 let enter = code_field(ui, true, &mut form.typed, EXTRA_KEY_CODE_ID, false);
                 ui.add_space(4.0);
@@ -496,7 +496,7 @@ fn code_box(ui: &mut egui::Ui, code: &str) {
             ui.painter().galley(rect.min, galley, theme::TEXT);
             response.widget_info(|| {
                 let text = "Der Notfallcode wird aus Sicherheitsgründen nicht vorgelesen";
-                egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text)
+                egui::WidgetInfo::labeled(egui::Role::Label, true, text)
             });
         });
     });

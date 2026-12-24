@@ -3,6 +3,7 @@
 //! dezentes Dunkelgrau, etwas heller als im Entwurf.
 
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, Stroke, TextStyle, Vec2};
+use winit::platform::windows::WindowExtWindows;
 
 use crate::motion;
 
@@ -63,6 +64,17 @@ pub fn install_fonts(ctx: &egui::Context) {
     fonts.families.insert(sans_medium(), vec!["plex_sans_medium".to_owned(), "plex_sans".to_owned()]);
     fonts.families.insert(mono_medium(), vec!["plex_mono_medium".to_owned(), "plex_mono".to_owned()]);
     ctx.set_fonts(fonts);
+}
+
+/// Bereitet App und Installer beim Start vor: Schriften, Aussehen und Fenster.
+pub fn init(cc: &eframe::CreationContext<'_>) {
+    install_fonts(&cc.egui_ctx);
+    apply(&cc.egui_ctx);
+    // eframe schaltet für Fenster ohne Windows-Rahmen einen Schatten ein. Er ist eckig und zieht oben eine
+    // Linie, das passt nicht zu den runden Ecken.
+    if let Some(window) = cc.winit_window() {
+        window.set_undecorated_shadow(false);
+    }
 }
 
 /// Setzt das dunkle Farbschema, die Schriftgrößen und Abstände passend zum Entwurf.
@@ -331,6 +343,7 @@ fn scroll_area_with<R>(ui: &mut egui::Ui, pitch: Option<f32>, add_contents: impl
         bar_outer_margin: 0.0,
         handle_min_length: 32.0,
         fade: egui::style::ScrollFadeStyle { strength: 0.0, ..Default::default() },
+        kinetic: egui::style::KineticScrollStyle { rubber_band: false, ..Default::default() },
         ..egui::style::ScrollStyle::solid()
     };
     let v = &mut style.visuals;
@@ -342,7 +355,12 @@ fn scroll_area_with<R>(ui: &mut egui::Ui, pitch: Option<f32>, add_contents: impl
         w.corner_radius = (SCROLL_BAR_WIDTH / 2.0).into();
     }
 
-    let output = egui::ScrollArea::vertical().auto_shrink([false, true]).show(&mut outer, |ui| {
+    let id = outer.scope_id();
+    let mut area = egui::ScrollArea::vertical().auto_shrink([false, true]);
+    if let Some(offset) = motion::rolled(ui.ctx(), id) {
+        area = area.vertical_scroll_offset(offset);
+    }
+    let output = area.show(&mut outer, |ui| {
         ui.set_style(content_style);
         // Passt alles ohne Scrollen, bleibt die Spur leer, statt dass der Inhalt breiter wird.
         ui.set_max_width(rect.width());
@@ -352,12 +370,7 @@ fn scroll_area_with<R>(ui: &mut egui::Ui, pitch: Option<f32>, add_contents: impl
     let held = ui.input(|i| i.pointer.any_down());
     let step = pitch.unwrap_or(WHEEL_STEP);
     let wheel = if ui.rect_contains_pointer(lane) { -step * ui.input(wheel_lines) } else { 0.0 };
-    let mut state = output.state;
-    let offset = motion::roll(ui.ctx(), output.id, state.offset.y, max, pitch, wheel, held);
-    if offset != state.offset.y {
-        state.offset.y = offset;
-        state.store(ui.ctx(), output.id);
-    }
+    motion::roll(ui.ctx(), id, output.state.unclamped_offset().y, max, pitch, wheel, held);
     ui.advance_cursor_after_rect(outer.min_rect().intersect(rect));
     output.inner
 }
@@ -387,6 +400,7 @@ pub fn input(text: &mut String) -> egui::TextEdit<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::run_ui;
 
     #[test]
     fn colors_do_not_follow_the_windows_theme() {
@@ -396,7 +410,7 @@ mod tests {
             apply(&ctx);
             // Das Windows-Design meldet egui erst mit dem ersten Durchlauf, also nach `apply`.
             let input = egui::RawInput { system_theme: Some(system), ..Default::default() };
-            let _ = ctx.run_ui(input, |_| {});
+            let _ = run_ui(&ctx, input, |_| {});
             let style = ctx.global_style();
             assert_eq!(style.visuals.extreme_bg_color, SURFACE, "Eingabefelder bei {system:?}");
             assert_eq!(style.visuals.override_text_color, Some(TEXT), "Text bei {system:?}");
@@ -415,11 +429,10 @@ mod tests {
             time += wait;
             let mut area = egui::Rect::NOTHING;
             let input = egui::RawInput { time: Some(time), events, ..Default::default() };
-            let shapes = ctx
-                .run_ui(input, |ui| {
-                    egui::CentralPanel::default().show_inside(ui, |ui| area = ui.add(secondary_button("Text")).rect);
-                })
-                .shapes;
+            let shapes = run_ui(&ctx, input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| area = ui.add(secondary_button("Text")).rect);
+            })
+            .shapes;
             let button = shapes.iter().find_map(|s| match &s.shape {
                 egui::Shape::Rect(r) if r.rect == area => Some(r.fill),
                 _ => None,
@@ -441,11 +454,10 @@ mod tests {
         let ctx = egui::Context::default();
         install_fonts(&ctx);
         apply(&ctx);
-        let shapes = ctx
-            .run_ui(egui::RawInput::default(), |ui| {
-                egui::CentralPanel::default().show_inside(ui, |ui| ui.add_enabled(false, accent_button("Text")));
-            })
-            .shapes;
+        let shapes = run_ui(&ctx, egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| ui.add_enabled(false, accent_button("Text")));
+        })
+        .shapes;
         let faded = ACCENT.gamma_multiply(0.5);
         assert!(shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == faded)), "Fläche verblasst");
         let text = shapes.iter().find_map(|s| match &s.shape {

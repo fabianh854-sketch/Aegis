@@ -128,8 +128,8 @@ impl AegisApp {
         let ctx = ui.ctx().clone();
         let center = mark_center(title);
         let spot = Rect::from_center_size(center, egui::Vec2::splat(28.0));
-        let response = ui.interact(spot, Id::new("messages_mark"), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Meldungen"));
+        let response = ui.interact(spot, Id::unique("messages_mark"), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Meldungen"));
 
         let over = motion::hover_of(ui, &response);
         let open = motion::switch(&ctx, response.id.with("open"), self.messages.open);
@@ -160,7 +160,7 @@ impl AegisApp {
 
     /// Die Liste unter dem Symbol. Sie wächst weich aus ihm heraus und schrumpft wieder hinein.
     pub(super) fn messages_list(&mut self, ctx: &egui::Context, title: Rect) {
-        let t = motion::switch(ctx, Id::new("messages_list"), self.messages.open);
+        let t = motion::switch(ctx, Id::unique("messages_list"), self.messages.open);
         if t == 0.0 {
             if std::mem::take(&mut self.messages.clearing) {
                 self.messages.list.clear();
@@ -169,7 +169,7 @@ impl AegisApp {
         }
         let center = mark_center(title);
         let corner = egui::pos2(title.right() - 12.0, title.bottom() + 2.0);
-        let area = egui::Area::new(Id::new("messages_area"))
+        let area = egui::Area::new(Id::unique("messages_area"))
             .order(Order::Foreground)
             .pivot(Align2::RIGHT_TOP)
             .fixed_pos(corner)

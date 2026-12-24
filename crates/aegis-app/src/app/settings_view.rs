@@ -222,7 +222,7 @@ impl AegisApp {
             ui.add_space(16.0);
             lock_time_choice(ui, &mut picked, self.settings.auto_lock);
             let changed = picked != current && self.settings.auto_lock;
-            let shown = motion::switch(ui.ctx(), egui::Id::new("apply_lock_time"), changed);
+            let shown = motion::switch(ui.ctx(), egui::Id::unique("apply_lock_time"), changed);
             if shown <= 0.0 {
                 return false;
             }

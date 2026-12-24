@@ -24,6 +24,7 @@ fn wheel_down(app: &mut AegisApp, ctx: &egui::Context, notches: usize) {
     let wheel = egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Line,
         phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
         delta: egui::vec2(0.0, -1.0),
         modifiers: egui::Modifiers::NONE,
     };
@@ -31,7 +32,7 @@ fn wheel_down(app: &mut AegisApp, ctx: &egui::Context, notches: usize) {
         let events = vec![egui::Event::PointerMoved(egui::pos2(400.0, 300.0)), wheel.clone()];
         let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
         let input = egui::RawInput { screen_rect, events, ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| app.frame(ui, Instant::now()));
+        let _ = run_ui(ctx, input, |ui| app.frame(ui, Instant::now()));
     }
     play(app, ctx, 1.0);
 }
@@ -73,7 +74,7 @@ fn touchpad(app: &mut AegisApp, ctx: &egui::Context, steps: usize, text: &str) -
     let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
     let frame = |app: &mut AegisApp, events| {
         let input = egui::RawInput { screen_rect, events, ..Default::default() };
-        ctx.run_ui(input, |ui| app.frame(ui, Instant::now())).shapes
+        run_ui(ctx, input, |ui| app.frame(ui, Instant::now())).shapes
     };
     for _ in 0..steps {
         let wheel = egui::Event::MouseWheel {
@@ -81,6 +82,7 @@ fn touchpad(app: &mut AegisApp, ctx: &egui::Context, steps: usize, text: &str) -
             delta: egui::vec2(0.0, -5.0),
             modifiers: egui::Modifiers::NONE,
             phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
         };
         frame(app, vec![egui::Event::PointerMoved(egui::pos2(400.0, 300.0)), wheel]);
     }
@@ -104,6 +106,7 @@ fn mouse_wheel_rolls_softly_from_entry_to_entry() {
     let wheel = egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Line,
         phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
         delta: egui::vec2(0.0, 1.0),
         modifiers: egui::Modifiers::NONE,
     };
@@ -111,7 +114,7 @@ fn mouse_wheel_rolls_softly_from_entry_to_entry() {
     let way: Vec<f32> = (0..45)
         .map(|_| {
             let input = egui::RawInput { screen_rect, events: std::mem::take(&mut events), ..Default::default() };
-            place(&ctx.run_ui(input, |ui| app.frame(ui, Instant::now())).shapes, "Eintrag 7").top()
+            place(&run_ui(&ctx, input, |ui| app.frame(ui, Instant::now())).shapes, "Eintrag 7").top()
         })
         .collect();
     assert!((way[44] - way[0] - 68.0).abs() < 0.1, "{way:?}");
@@ -124,6 +127,7 @@ fn wheel_way(app: &mut AegisApp, ctx: &egui::Context, at: Pos2, notches: f32, te
     let wheel = egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Line,
         phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
         delta: egui::vec2(0.0, -notches),
         modifiers: egui::Modifiers::NONE,
     };
@@ -132,7 +136,7 @@ fn wheel_way(app: &mut AegisApp, ctx: &egui::Context, at: Pos2, notches: f32, te
     (0..60)
         .map(|_| {
             let input = egui::RawInput { screen_rect, events: std::mem::take(&mut events), ..Default::default() };
-            place(&ctx.run_ui(input, |ui| app.frame(ui, Instant::now())).shapes, text).top()
+            place(&run_ui(ctx, input, |ui| app.frame(ui, Instant::now())).shapes, text).top()
         })
         .collect()
 }
@@ -227,7 +231,7 @@ fn list_glides_softly_onto_whole_entries() {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0))),
         ..Default::default()
     };
-    let out = ctx.run_ui(input, |ui| app.frame(ui, Instant::now()));
+    let out = run_ui(&ctx, input, |ui| app.frame(ui, Instant::now()));
     let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
     assert!(delay >= Duration::from_secs(5), "nächstes Bild schon nach {delay:?}");
 }

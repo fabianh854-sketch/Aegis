@@ -146,7 +146,7 @@ impl AegisApp {
         ui.add_space(20.0);
 
         // Nur was sich ändert, blendet sich neu ein.
-        let opacity = motion::appear(ui.ctx(), egui::Id::new("splash_offer"), offer.is_some());
+        let opacity = motion::appear(ui.ctx(), egui::Id::unique("splash_offer"), offer.is_some());
         ui.multiply_opacity(opacity);
         let mut action = None;
         match offer {

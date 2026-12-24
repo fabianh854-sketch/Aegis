@@ -29,7 +29,7 @@ pub(super) fn title_bar(
     mark: egui::TextureId,
     sidebar_toggle: Option<bool>,
 ) -> (bool, f32) {
-    let drag = ui.interact(rect, egui::Id::new("title_bar"), Sense::click_and_drag());
+    let drag = ui.interact(rect, egui::Id::unique("title_bar"), Sense::click_and_drag());
     if drag.drag_started_by(egui::PointerButton::Primary) {
         ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
     }
@@ -65,7 +65,7 @@ pub(super) fn title_bar(
             Rect::from_center_size(egui::pos2(version.right() + 12.0 + 14.0, rect.center().y), egui::vec2(28.0, 28.0));
         left_end = spot.right();
         let label = if open { "Seitenleiste einklappen" } else { "Seitenleiste ausklappen" };
-        let response = ui.interact(spot, egui::Id::new("sidebar_toggle"), Sense::click()).on_hover_text(label);
+        let response = ui.interact(spot, egui::Id::unique("sidebar_toggle"), Sense::click()).on_hover_text(label);
         let over = motion::hover_of(ui, &response);
         let open = motion::switch(ui.ctx(), response.id, open);
         let painter = ui.painter();

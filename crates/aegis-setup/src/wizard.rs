@@ -245,7 +245,7 @@ impl eframe::App for Wizard {
             .mark
             .get_or_insert_with(|| ui.ctx().load_texture("mark", icons::mark_image(), egui::TextureOptions::LINEAR))
             .id();
-        egui::CentralPanel::default().frame(theme::window()).show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(theme::window()).show(ui, |ui| {
             let rect = ui.max_rect();
             let title = Rect::from_min_size(rect.min, egui::vec2(rect.width(), TITLE_BAR_HEIGHT));
             title_bar(ui, title, mark, &self.version(), !self.busy());
@@ -450,7 +450,7 @@ impl Wizard {
             }
             let field = theme::input(&mut self.dir_text)
                 .font(FontId::monospace(13.0))
-                .vertical_align(Align::Center)
+                .align(egui::Align2::LEFT_CENTER)
                 .min_size(egui::vec2(0.0, theme::FIELD_HEIGHT));
             ui.add_enabled(!fixed, field);
         });
@@ -670,7 +670,7 @@ const UNINSTALL_STEPS: [&str; 3] = ["Bestätigen", "Entfernen", "Fertig"];
 
 /// Titelleiste: Schild, „Aegis Setup“ und Version links, Minimieren und Schließen rechts.
 fn title_bar(ui: &mut egui::Ui, rect: Rect, mark: egui::TextureId, version: &str, closable: bool) {
-    let drag = ui.interact(rect, egui::Id::new("title_bar"), Sense::click_and_drag());
+    let drag = ui.interact(rect, egui::Id::unique("title_bar"), Sense::click_and_drag());
     if drag.drag_started_by(egui::PointerButton::Primary) {
         ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
     }

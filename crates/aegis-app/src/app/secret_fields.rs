@@ -37,7 +37,7 @@ pub(super) const EXTRA_KEY_CODE_ID: &str = "extra_key_code";
 /// Die feste `id` erlaubt, den Zustand des Felds später mit [`forget_text_edits`] zu löschen.
 pub(super) fn password_input<'t>(text: &'t mut String, id: &str) -> egui::TextEdit<'t> {
     egui::TextEdit::singleline(text)
-        .id(egui::Id::new(id))
+        .id(egui::Id::unique(id))
         .password(true)
         .font(FontId::monospace(15.0))
         .margin(Margin::symmetric(14, 12))
@@ -86,7 +86,7 @@ pub(super) fn code_field(
     id: &str,
     paste: bool,
 ) -> bool {
-    let id = egui::Id::new(id);
+    let id = egui::Id::unique(id);
     let mut enter = false;
     if ui.memory(|m| m.has_focus(id)) {
         ui.input_mut(|i| {
@@ -106,7 +106,7 @@ pub(super) fn code_field(
         .desired_width(f32::INFINITY);
     let mut output = ui.add_enabled_ui(enabled, |ui| field.show(ui)).inner;
     if output.response.changed() {
-        let cursor = output.cursor_range.map_or(usize::MAX, |range| range.primary.index);
+        let cursor = output.cursor_range.map_or(usize::MAX, |range| range.primary.index.0);
         let before = tidy_code(&Zeroizing::new(text.chars().take(cursor).collect::<String>())).len();
         *text = grouped_code(&tidy_code(text));
         // Der Cursor bleibt hinter demselben Zeichen, auch wenn davor eine Lücke dazugekommen ist.
@@ -137,12 +137,21 @@ fn hide_from_other_programs(ctx: &egui::Context, field: egui::Id, text: &egui::G
     }
 }
 
+/// Andere Programme dürfen über die Bedienungshilfen von Windows keinen Text in Felder schreiben. egui
+/// nähme ihn auch in gesperrten Feldern an und dort, wo nur Abtippen zeigt, dass der Zettel stimmt.
+pub(super) fn ignore_foreign_text(input: &mut egui::RawInput) {
+    input.events.retain(|event| {
+        let egui::Event::AccessKitActionRequest(request) = event else { return true };
+        !matches!(request.data, Some(egui::accesskit::ActionData::Value(_)))
+    });
+}
+
 /// Löscht den gespeicherten egui-Zustand dieser Textfelder. Er enthält den Undo-Verlauf mit
 /// Klartextkopien des eingegebenen Texts, die Strg+Z sonst ins leere Feld zurückholt.
 pub(super) fn forget_text_edits(ctx: &egui::Context, ids: &[&str]) {
     ctx.data_mut(|data| {
         for &id in ids {
-            data.remove::<egui::widgets::text_edit::TextEditState>(egui::Id::new(id));
+            data.remove::<egui::widgets::text_edit::TextEditState>(egui::Id::unique(id));
         }
     });
 }

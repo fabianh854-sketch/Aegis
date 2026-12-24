@@ -72,8 +72,7 @@ fn main() -> eframe::Result {
         "Aegis Setup",
         options,
         Box::new(|cc| {
-            theme::install_fonts(&cc.egui_ctx);
-            theme::apply(&cc.egui_ctx);
+            theme::init(cc);
             Ok(Box::new(Wizard::new(mode, payload)))
         }),
     );

@@ -103,8 +103,8 @@ impl AegisApp {
         let rect = ui.max_rect();
         // Der Eintrag hat keine Seitenleiste, die Übersichten schon. Sie gleitet hinaus und wieder herein.
         let editing = self.editor.is_some();
-        let open = motion::switch(ui.ctx(), Id::new("sidebar_open"), self.sidebar_open);
-        let shown = motion::switch(ui.ctx(), Id::new("sidebar_shown"), !editing);
+        let open = motion::switch(ui.ctx(), Id::unique("sidebar_open"), self.sidebar_open);
+        let shown = motion::switch(ui.ctx(), Id::unique("sidebar_shown"), !editing);
         let sidebar_width = lerp(SIDEBAR_CLOSED_WIDTH..=SIDEBAR_OPEN_WIDTH, open);
         let side = Rect::from_min_size(rect.min, egui::vec2(sidebar_width, rect.height()));
         let mut builder = UiBuilder::new().max_rect(side).layout(Layout::top_down(Align::Min));
@@ -167,7 +167,7 @@ impl AegisApp {
                 self.open_search();
             }
         }
-        let selected = motion::glide(ui.ctx(), Id::new("nav_selected"), f32::from(self.nav as u8));
+        let selected = motion::glide(ui.ctx(), Id::unique("nav_selected"), f32::from(self.nav as u8));
         ui.painter().rect_filled(row(first + pitch * selected), 8.0, theme::SURFACE_HI);
         let items = [
             (Nav::Entries, Icon::List, "Alle Einträge"),

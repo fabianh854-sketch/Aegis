@@ -397,7 +397,7 @@ impl AegisApp {
         // Feld leeren, sonst verbraucht ein zweites Enter mit demselben Passwort den nächsten Versuch.
         self.unlock_form.password.zeroize();
         forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID]);
-        ctx.memory_mut(|m| m.request_focus(egui::Id::new(UNLOCK_PASSWORD_ID)));
+        ctx.memory_mut(|m| m.request_focus(egui::Id::unique(UNLOCK_PASSWORD_ID)));
         self.reload_persisted(); // Löschen nur, wenn es wirklich noch eingeschaltet ist
         let text = match self.master_attempts.failure(self.persisted.delete_vault_after_failures) {
             MasterFailure::Retry { left, then } => {

@@ -46,7 +46,7 @@ impl AegisApp {
                 self.generated.password.to_string()
             };
             // Nicht markierbar, sonst kopiert Strg+C an der geschützten Zwischenablage vorbei.
-            let opacity = motion::appear(ui.ctx(), egui::Id::new("generated"), self.generated.count);
+            let opacity = motion::appear(ui.ctx(), egui::Id::unique("generated"), self.generated.count);
             let color = theme::TEXT.gamma_multiply(opacity);
             let text = RichText::new(shown).size(20.0).family(theme::mono_medium()).color(color);
             ui.add(egui::Label::new(text).selectable(false));

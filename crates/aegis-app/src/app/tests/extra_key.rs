@@ -218,7 +218,7 @@ fn code_field_gets_the_focus_once_it_is_shown() {
         frame(app, &ctx, Instant::now(), vec![egui::Event::AccessKitActionRequest(request)]);
         frame(app, &ctx, Instant::now(), vec![]);
     };
-    let focused = || ctx.memory(|m| m.has_focus(egui::Id::new("extra_key_code")));
+    let focused = || ctx.memory(|m| m.has_focus(egui::Id::unique("extra_key_code")));
     press(&mut app, "Ich habe ihn aufgeschrieben");
     assert!(matches!(app.extra_key.panel, Panel::TypeBack(..)) && focused());
     press(&mut app, "Code noch einmal zeigen");
@@ -267,6 +267,30 @@ fn code_is_never_handed_to_other_programs() {
     let mut app = app_at(Ok(files));
     *app.unlock_form.code = super::secret_fields::grouped_code(&code).to_string();
     check(&texts(&mut app), &code, "•••• •••• •••• ••••");
+}
+
+#[test]
+fn other_programs_cannot_write_into_a_field() {
+    use egui::accesskit::{Action, ActionData, ActionRequest, TreeId};
+    let (mut app, ctx) = app("extra-foreign-text");
+    let request = |action, data| {
+        egui::Event::AccessKitActionRequest(ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node: Id::unique("unlock_password").accesskit_id(),
+            data,
+        })
+    };
+    let write = request(Action::SetValue, Some(ActionData::Value("fremd".into())));
+    frame(&mut app, &ctx, Instant::now(), vec![write.clone()]);
+    assert_eq!(*app.unlock_form.password, "fremd", "ohne den Filter nimmt egui den Text an");
+
+    // Vorleseprogramme dürfen weiter klicken und den Fokus setzen.
+    let focus = request(Action::Focus, None);
+    let insert = request(Action::ReplaceSelectedText, Some(ActionData::Value("fremd".into())));
+    let mut input = egui::RawInput { events: vec![write, focus.clone(), insert], ..Default::default() };
+    eframe::App::raw_input_hook(&mut app, &ctx, &mut input);
+    assert_eq!(input.events, [focus]);
 }
 
 /// Fehlt die Nummer, darf das nie als falsches Master-Passwort zählen, auch nicht mit eingeschaltetem Löschen.
@@ -409,12 +433,12 @@ fn code_field_groups_the_input_and_keeps_it_out_of_the_clipboard() {
     let mut text = Zeroizing::new(String::new());
     let id = "test_code";
     let mut frame = |events: Vec<egui::Event>, paste: bool| {
-        ctx.memory_mut(|m| m.request_focus(Id::new(id)));
+        ctx.memory_mut(|m| m.request_focus(Id::unique(id)));
         let input = egui::RawInput { events, ..Default::default() };
         let mut enter = false;
-        let out = ctx.run_ui(input, |ui| {
+        let out = run_ui(&ctx, input, |ui| {
             egui::CentralPanel::default()
-                .show_inside(ui, |ui| enter = super::secret_fields::code_field(ui, true, &mut text, id, paste));
+                .show(ui, |ui| enter = super::secret_fields::code_field(ui, true, &mut text, id, paste));
         });
         assert_eq!(unprotected_copy(&out.platform_output), None);
         (text.to_string(), enter)
