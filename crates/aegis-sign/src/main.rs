@@ -4,6 +4,7 @@
 //! siehe `usage()`.
 
 mod build;
+mod output;
 mod recovery;
 
 use aegis_update::{
@@ -83,9 +84,7 @@ fn sign_and_write(manifest: &Manifest, sk: &SecretKey, pk: &PublicKey, out: &Pat
     let json = serde_json::to_vec(manifest).map_err(|e| format!("Manifest serialisieren: {e}"))?;
     let sig = build::sign_bytes(sk, pk, &json, manifest.version)?;
     build::self_check(&json, &sig, TRUSTED_KEYS, at)?;
-    fs::create_dir_all(out).map_err(|e| format!("{} anlegen: {e}", out.display()))?;
-    fs::write(out.join(MANIFEST_NAME), &json).map_err(|e| format!("Manifest schreiben: {e}"))?;
-    fs::write(out.join(SIGNATURE_NAME), sig).map_err(|e| format!("Signatur schreiben: {e}"))?;
+    output::write_signed(out, &json, &sig)?;
     println!("Geschrieben: {} und {}", out.join(MANIFEST_NAME).display(), out.join(SIGNATURE_NAME).display());
     Ok(())
 }
@@ -366,7 +365,7 @@ fn setup(args: &[String]) -> Result<(), String> {
     let (sk, pk) = load_secret_key(&key)?;
     let sig = build::sign_setup(&sk, &pk, name, &data, version, TRUSTED_KEYS)?;
     let sig_path = file.with_file_name(format!("{name}.minisig"));
-    fs::write(&sig_path, sig).map_err(|e| format!("Signatur schreiben: {e}"))?;
+    write_atomic(&sig_path, sig.as_bytes()).map_err(|e| format!("Signatur schreiben: {e}"))?;
     println!("Geschrieben: {}", sig_path.display());
     Ok(())
 }

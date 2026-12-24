@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use aegis_update::{instance, Version, APP_EXE, UNINSTALL_KEY, UPDATER_EXE};
+use aegis_update::{env_dir, instance, local_dir, roaming_dir, Version, APP_EXE, UNINSTALL_KEY, UPDATER_EXE};
 
 use crate::payload::Payload;
 
@@ -38,21 +38,15 @@ pub struct Places {
 
 impl Places {
     pub fn current() -> Result<Places, String> {
-        let env_dir = |name: &str| {
-            std::env::var_os(name)
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-                .ok_or_else(|| format!("Umgebungsvariable {name} fehlt"))
-        };
-        let local = env_dir("LOCALAPPDATA")?;
-        let roaming = env_dir("APPDATA")?;
-        let desktop = desktop_dir().unwrap_or(env_dir("USERPROFILE")?.join("Desktop"));
+        let missing = |name: &str| format!("Umgebungsvariable {name} fehlt");
+        let env = |name: &str| env_dir(name).ok_or_else(|| missing(name));
+        let desktop = desktop_dir().unwrap_or(env("USERPROFILE")?.join("Desktop"));
         Ok(Places {
-            default_dir: local.join("Programs").join("Aegis"),
-            start_menu: roaming.join(r"Microsoft\Windows\Start Menu\Programs"),
+            default_dir: env("LOCALAPPDATA")?.join("Programs").join("Aegis"),
+            start_menu: env("APPDATA")?.join(r"Microsoft\Windows\Start Menu\Programs"),
             desktop,
-            local_data: local.join("Aegis"),
-            roaming_data: roaming.join("Aegis"),
+            local_data: local_dir().ok_or_else(|| missing("LOCALAPPDATA"))?,
+            roaming_data: roaming_dir().ok_or_else(|| missing("APPDATA"))?,
         })
     }
 }

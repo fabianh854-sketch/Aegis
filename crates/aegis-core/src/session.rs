@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -189,7 +190,12 @@ impl Session {
     /// Prüft, ob `master` das Master-Passwort dieses Tresors ist. Langsam (Argon2).
     pub fn check_master(&self, master: &[u8]) -> Result<(), AegisError> {
         let key = crypto::derive_key(master, &self.header.salt, &self.header.params)?;
-        constant_time_eq(&key[..], &self.key[..]).then_some(()).ok_or(AegisError::WrongPassword)
+        bool::from(key[..].ct_eq(&self.key[..])).then_some(()).ok_or(AegisError::WrongPassword)
+    }
+
+    /// Prüft, ob `pin` die PIN dieses Tresors ist.
+    pub fn check_pin(&self, pin: &[u8]) -> Result<(), AegisError> {
+        check_pin(pin, |pin| has_pin(&self.vault, pin))
     }
 
     /// Wechselt das Master-Passwort. `current` muss zum gehaltenen Schlüssel passen.
@@ -331,7 +337,7 @@ fn check_pin(pin: &[u8], matches: impl FnOnce(&[u8]) -> bool) -> Result<(), Aegi
 }
 
 fn has_pin(vault: &Vault, pin: &[u8]) -> bool {
-    vault.pin.as_ref().is_some_and(|p| constant_time_eq(p.as_bytes(), pin))
+    vault.pin.as_ref().is_some_and(|p| p.as_bytes().ct_eq(pin).into())
 }
 
 /// Ist `pin` die PIN des jetzigen Tresors? Er zählt nur, wenn er selbst nicht veraltet ist.
@@ -370,11 +376,6 @@ fn encrypt(key: &[u8; KEY_LEN], header: &Header, vault: &Vault) -> Result<Vec<u8
     let mut file = encoded.to_vec();
     file.extend_from_slice(&crypto::seal(key, &header.nonce, &encoded, &plaintext)?);
     Ok(file)
-}
-
-/// Vergleich ohne frühen Abbruch, damit die Laufzeit nichts über den Schlüssel verrät.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 #[cfg(test)]
@@ -564,17 +565,33 @@ mod tests {
         }
     }
 
-    #[test]
-    fn opens_v1_file_written_like_v0_0_8() {
-        let files = temp_files("s_v1");
-        let path = files.vault.clone();
+    /// Schreibt `json` verschlüsselt mit dem Passwort „master“ als Tresordatei.
+    fn write_sealed(files: &VaultFiles, json: &[u8]) {
         let header = Header { params: fast(), salt: [7; 16], nonce: [9; 24] };
         let encoded = header.encode();
         let key = derive_key(b"master", &header.salt, &header.params).unwrap();
-        let json = serde_json::to_vec(&with_entry("Alt")).unwrap();
         let mut file = encoded.to_vec();
-        file.extend_from_slice(&seal(&key, &header.nonce, &encoded, &json).unwrap());
-        fs::write(&path, file).unwrap();
+        file.extend_from_slice(&seal(&key, &header.nonce, &encoded, json).unwrap());
+        fs::write(&files.vault, file).unwrap();
+    }
+
+    /// serde_json zitiert unpassende Werte im Fehlertext; der steht sonst in der Oberfläche.
+    #[test]
+    fn unreadable_content_is_not_quoted_in_the_error() {
+        let files = temp_files("s_quote");
+        for json in [r#"{"entries":"geheim"}"#, r#"{"entries":[{"title":"Bank","favorite":"geheim"}]}"#] {
+            write_sealed(&files, json.as_bytes());
+            let Err(e) = Session::open(&files, b"master") else { panic!("nicht lesbar") };
+            assert!(matches!(e, AegisError::Json));
+            assert!(!format!("{e} {e:?}").contains("geheim"), "{e} {e:?}");
+            assert!(std::error::Error::source(&e).is_none(), "auch nicht über die Ursache");
+        }
+    }
+
+    #[test]
+    fn opens_v1_file_written_like_v0_0_8() {
+        let files = temp_files("s_v1");
+        write_sealed(&files, &serde_json::to_vec(&with_entry("Alt")).unwrap());
         // Der Stand ist unbekannt: Nach der Bestätigung ist alles da und die Datei bekommt einen Stand.
         let Opened::Unknown(unknown) = Session::open(&files, b"master").unwrap() else { panic!("ohne Rückfrage") };
         assert_eq!(unknown.info(), VaultInfo { saved_at: None, entries: 1 });
@@ -781,7 +798,10 @@ mod tests {
         let open = |master: &[u8], pin: &[u8]| Backup::open(&files, &source, master, pin).map(|b| b.info().entries);
         assert!(matches!(open(b"falsch", b"482915"), Err(AegisError::Crypto)));
         assert!(matches!(open(b"master", b""), Err(AegisError::PinMissing)));
-        assert!(matches!(open(b"master", b"111111"), Err(AegisError::WrongPin)));
+        // Auch eine zu kurze oder zu lange PIN, die sonst passt, ist falsch.
+        for wrong in [&b"111111"[..], b"48291", b"4829150"] {
+            assert!(matches!(open(b"master", wrong), Err(AegisError::WrongPin)));
+        }
         assert_eq!(open(b"master", b"482915").unwrap(), 1);
         fs::remove_file(&files.state).unwrap(); // wie auf einem neuen PC
         assert!(matches!(open(b"master", b""), Err(AegisError::PinMissing)));

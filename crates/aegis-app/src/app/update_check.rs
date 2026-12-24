@@ -2,11 +2,11 @@
 
 use std::time::{Duration, Instant};
 
-use aegis_ui::{motion, theme};
+use aegis_ui::{icons, motion, theme};
 use aegis_update::UpdateStatus;
 use eframe::egui::{self, Align, Layout, Rect, UiBuilder, ViewportCommand};
 
-use super::{messages::Level, title_bar::app_version, widgets::unlock_button, AegisApp};
+use super::{messages::Level, title_bar::app_version, update_symbol::UpdateNotice, widgets::unlock_button, AegisApp};
 use crate::updates::{self, Banner};
 
 /// Wie oft die Statusdatei des Updaters während einer Prüfung gelesen wird.
@@ -105,7 +105,7 @@ impl AegisApp {
         let logo = self
             .logo
             .get_or_insert_with(|| {
-                ui.ctx().load_texture("aegis-logo", splash_logo_image(), egui::TextureOptions::LINEAR)
+                ui.ctx().load_texture("aegis-logo", icons::logo_image(), egui::TextureOptions::LINEAR)
             })
             .id();
         let offer = self.offered_update();
@@ -219,13 +219,26 @@ impl AegisApp {
             }
         }
         // Nicht bestätigt oder abgelehnt gehört auch in die Liste der Meldungen.
-        let banner = updates::banner_for(Some(&status), false);
+        let banner = updates::banner_for(Some(&status));
         if matches!(banner, Banner::Stale { .. } | Banner::Unconfirmed | Banner::Rejected { .. }) {
             if let Some(text) = updates::banner_text(&banner) {
                 self.messages.add(&text, Level::Important, status.checked_at());
             }
         }
         self.update_status = Some(status);
+    }
+
+    /// Nach dem Neustart durch „Aktualisieren“: Es gab doch nichts zu installieren. `found` ist, was die
+    /// erneute Prüfung des Updaters ergeben hat. Das Symbol zeigt es, kurz steht es auch daneben.
+    pub(super) fn report_nothing_installed(&mut self, found: UpdateStatus) {
+        let note = updates::banner_note(&updates::banner_for(Some(&found)));
+        self.update_notice = Some(UpdateNotice::new(note.is_some()));
+        // Nicht bestätigt oder abgelehnt steht nach dem Entsperren ausführlich in der Liste.
+        if let Some(note) = note {
+            let text = format!("{}. {note}", updates::NOTHING_INSTALLED);
+            self.messages.add(&text, Level::Important, found.checked_at());
+        }
+        self.update_status = Some(found);
     }
 
     pub(super) fn updater_not_started(&mut self, reason: &str) {
@@ -254,13 +267,6 @@ fn splash_link(ui: &mut egui::Ui, rect: Rect, label: &str) -> bool {
     let builder = UiBuilder::new().id_salt("splash_link").max_rect(rect).layout(Layout::top_down(Align::Center));
     let mut ui = ui.new_child(builder);
     ui.add(theme::link_button(label, theme::MUTED, 13.0)).clicked()
-}
-
-/// Großes Schild für den Startbildschirm, aus `assets/icon/aegis-256.png`.
-fn splash_logo_image() -> egui::ColorImage {
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon/aegis-256.png"))
-        .expect("eingebettetes App-Icon ist ein gültiges PNG");
-    egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba)
 }
 
 #[cfg(test)]

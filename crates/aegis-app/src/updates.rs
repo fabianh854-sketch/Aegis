@@ -34,15 +34,15 @@ pub enum Banner {
     },
 }
 
-/// So lange nach dem Fehler zeigt die App einen Installationsfehler beim Start noch an.
-pub const INSTALL_FAILURE_SHOWN_FOR_SECS: u64 = 10 * 60;
+/// So lange nach „Aktualisieren“ zeigt die App beim Start noch an, dass nichts installiert wurde.
+pub const INSTALL_RESULT_SHOWN_FOR_SECS: u64 = 10 * 60;
 
 /// Meldung eines Installationsfehlers, wenn er höchstens 10 Minuten alt ist.
 /// Liegt `checked_at` in der Zukunft (Uhr verstellt), wird er angezeigt: lieber einmal zu viel.
 pub fn install_failure(status: Option<&UpdateStatus>, now: u64) -> Option<String> {
     match status {
         Some(UpdateStatus::Error { checked_at, message, during_install: true })
-            if now.saturating_sub(*checked_at) <= INSTALL_FAILURE_SHOWN_FOR_SECS =>
+            if now.saturating_sub(*checked_at) <= INSTALL_RESULT_SHOWN_FOR_SECS =>
         {
             Some(message.clone())
         }
@@ -50,11 +50,23 @@ pub fn install_failure(status: Option<&UpdateStatus>, now: u64) -> Option<String
     }
 }
 
+/// „Aktualisieren“ hat höchstens 10 Minuten vorher nichts installiert: Ergebnis der erneuten Prüfung.
+pub fn nothing_installed(status: Option<UpdateStatus>, now: u64) -> Option<UpdateStatus> {
+    match status {
+        Some(UpdateStatus::NotInstalled { found })
+            if now.saturating_sub(found.checked_at()) <= INSTALL_RESULT_SHOWN_FOR_SECS =>
+        {
+            Some(*found)
+        }
+        _ => None,
+    }
+}
+
 /// Ein noch nicht geschlossener Installationsfehler geht jedem anderen Hinweis vor.
-pub fn select_banner(install_failure: Option<&str>, status: Option<&UpdateStatus>, dismissed: bool) -> Banner {
+pub fn select_banner(install_failure: Option<&str>, status: Option<&UpdateStatus>) -> Banner {
     match install_failure {
         Some(message) => Banner::InstallFailed { message: message.to_string() },
-        None => banner_for(status, dismissed),
+        None => banner_for(status),
     }
 }
 
@@ -72,9 +84,13 @@ pub fn check_notice(status: &UpdateStatus) -> Option<(String, bool)> {
         UpdateStatus::Available { .. }
         | UpdateStatus::Stale { .. }
         | UpdateStatus::Rejected { .. }
-        | UpdateStatus::Unconfirmed { .. } => None,
+        | UpdateStatus::Unconfirmed { .. }
+        | UpdateStatus::NotInstalled { .. } => None,
     }
 }
+
+/// „Aktualisieren“ hat doch kein installierbares Update gefunden.
+pub const NOTHING_INSTALLED: &str = "Kein Update installiert";
 
 /// Kurze Fassung für die Titelleiste, wenn eine ausdrückliche Suche scheitert.
 pub const CHECK_FAILED: &str = "Update-Prüfung fehlgeschlagen";
@@ -82,19 +98,20 @@ pub const CHECK_FAILED: &str = "Update-Prüfung fehlgeschlagen";
 /// Rückmeldung, wenn eine manuelle Prüfung in der Wartezeit kein Ergebnis liefert.
 pub const CHECK_TIMEOUT_NOTICE: &str = "Update-Prüfung fehlgeschlagen: keine Antwort vom Updater";
 
-pub fn banner_for(status: Option<&UpdateStatus>, dismissed: bool) -> Banner {
+pub fn banner_for(status: Option<&UpdateStatus>) -> Banner {
     match status {
         Some(UpdateStatus::Available { version, security: true, .. }) => {
             Banner::Security { version: version.to_string() }
         }
-        Some(UpdateStatus::Available { .. }) if dismissed => Banner::Hidden,
         Some(UpdateStatus::Available { version, .. }) => Banner::Update { version: version.to_string() },
         Some(UpdateStatus::Stale { expired_at, .. }) => Banner::Stale { since: *expired_at },
         Some(UpdateStatus::Rejected { version, reason, .. }) => {
             Banner::Rejected { version: version.to_string(), clock: reason == aegis_update::REASON_CLOCK }
         }
         Some(UpdateStatus::Unconfirmed { .. }) => Banner::Unconfirmed,
-        Some(UpdateStatus::None { .. } | UpdateStatus::Error { .. }) | None => Banner::Hidden,
+        Some(UpdateStatus::None { .. } | UpdateStatus::Error { .. } | UpdateStatus::NotInstalled { .. }) | None => {
+            Banner::Hidden
+        }
     }
 }
 
@@ -160,10 +177,11 @@ pub fn format_date(unix_secs: u64) -> String {
 }
 
 /// Stammt der Status aus einer Prüfung, die nach ihrem Start lief?
-/// Ein Installationsfehler ist nie das Ergebnis einer Prüfung.
+/// Was `--install` hinterlässt, ist nie das Ergebnis einer Prüfung.
 pub fn is_fresh(status: &UpdateStatus, started_at: u64) -> bool {
-    let install_error = matches!(status, UpdateStatus::Error { during_install: true, .. });
-    !install_error && status.checked_at() >= started_at
+    let from_install =
+        matches!(status, UpdateStatus::Error { during_install: true, .. } | UpdateStatus::NotInstalled { .. });
+    !from_install && status.checked_at() >= started_at
 }
 
 /// `aegis-updater.exe` neben der laufenden `aegis.exe`, nur wenn die Datei existiert.
@@ -232,49 +250,38 @@ mod tests {
 
     #[test]
     fn banner_hidden_for_none_and_error() {
-        assert_eq!(banner_for(None, false), Banner::Hidden);
+        assert_eq!(banner_for(None), Banner::Hidden);
         let none = UpdateStatus::None { checked_at: 1 };
-        assert_eq!(banner_for(Some(&none), false), Banner::Hidden);
+        assert_eq!(banner_for(Some(&none)), Banner::Hidden);
         let err = UpdateStatus::Error { checked_at: 1, message: "offline".into(), during_install: false };
-        assert_eq!(banner_for(Some(&err), false), Banner::Hidden);
-        assert_eq!(banner_for(Some(&err), true), Banner::Hidden);
+        assert_eq!(banner_for(Some(&err)), Banner::Hidden);
     }
 
     #[test]
-    fn banner_security_ignores_dismiss() {
-        let expected = Banner::Security { version: "0.1.1".into() };
-        assert_eq!(banner_for(Some(&available(true)), false), expected);
-        assert_eq!(banner_for(Some(&available(true)), true), expected);
-    }
-
-    #[test]
-    fn banner_update_hidden_when_dismissed() {
-        assert_eq!(banner_for(Some(&available(false)), false), Banner::Update { version: "0.1.1".into() });
-        assert_eq!(banner_for(Some(&available(false)), true), Banner::Hidden);
+    fn banner_tells_security_updates_from_normal_ones() {
+        assert_eq!(banner_for(Some(&available(true))), Banner::Security { version: "0.1.1".into() });
+        assert_eq!(banner_for(Some(&available(false))), Banner::Update { version: "0.1.1".into() });
     }
 
     #[test]
     fn banner_stale() {
         let s = UpdateStatus::Stale { checked_at: 5, version: v("0.1.1"), expired_at: 1_700_000_000 };
-        assert_eq!(banner_for(Some(&s), false), Banner::Stale { since: 1_700_000_000 });
-        assert_eq!(banner_for(Some(&s), true), Banner::Stale { since: 1_700_000_000 });
+        assert_eq!(banner_for(Some(&s)), Banner::Stale { since: 1_700_000_000 });
     }
 
     #[test]
     fn unconfirmed_status_is_shown_and_never_reads_as_up_to_date() {
         let s = UpdateStatus::Unconfirmed { checked_at: 5 };
-        assert_eq!(banner_for(Some(&s), false), Banner::Unconfirmed);
-        assert_eq!(banner_for(Some(&s), true), Banner::Unconfirmed);
+        assert_eq!(banner_for(Some(&s)), Banner::Unconfirmed);
         assert_eq!(check_notice(&s), None, "der Update-Hinweis zeigt es");
         assert!(banner_text(&Banner::Unconfirmed).unwrap().starts_with("Update-Status nicht bestätigt"));
     }
 
     #[test]
-    fn banner_rejected_ignores_dismiss() {
+    fn banner_rejected() {
         let s = UpdateStatus::Rejected { checked_at: 5, version: v("0.1.1"), reason: "Signatur".into() };
         let expected = Banner::Rejected { version: "0.1.1".into(), clock: false };
-        assert_eq!(banner_for(Some(&s), false), expected);
-        assert_eq!(banner_for(Some(&s), true), expected);
+        assert_eq!(banner_for(Some(&s)), expected);
     }
 
     #[test]
@@ -283,7 +290,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("update.json");
         std::fs::write(&path, "{ kaputt").unwrap();
-        assert_eq!(banner_for(read_status(&path).as_ref(), false), Banner::Hidden);
+        assert_eq!(banner_for(read_status(&path).as_ref()), Banner::Hidden);
     }
 
     #[test]
@@ -320,8 +327,7 @@ mod tests {
         let s =
             UpdateStatus::Rejected { checked_at: 5, version: v("0.1.1"), reason: aegis_update::REASON_CLOCK.into() };
         let expected = Banner::Rejected { version: "0.1.1".into(), clock: true };
-        assert_eq!(banner_for(Some(&s), false), expected);
-        assert_eq!(banner_for(Some(&s), true), expected);
+        assert_eq!(banner_for(Some(&s)), expected);
     }
 
     fn install_error(checked_at: u64) -> UpdateStatus {
@@ -342,15 +348,27 @@ mod tests {
     }
 
     #[test]
+    fn nothing_installed_only_right_after_the_click() {
+        let now = 10_000;
+        let found = |checked_at| UpdateStatus::Unconfirmed { checked_at };
+        let marked = |checked_at| Some(UpdateStatus::NotInstalled { found: Box::new(found(checked_at)) });
+        assert_eq!(nothing_installed(marked(now), now), Some(found(now)));
+        assert_eq!(nothing_installed(marked(now - 600), now), Some(found(now - 600)));
+        assert_eq!(nothing_installed(marked(now - 601), now), None, "älter als 10 Minuten");
+        // Eine gewöhnliche Prüfung, ein gelungenes Update und ein Fehler sind kein leerer Klick.
+        for status in [found(now), UpdateStatus::None { checked_at: now }, install_error(now)] {
+            assert_eq!(nothing_installed(Some(status), now), None);
+        }
+        assert_eq!(nothing_installed(None, now), None);
+    }
+
+    #[test]
     fn install_failure_banner_comes_first() {
         let security = available(true);
-        assert_eq!(
-            select_banner(Some("Hash"), Some(&security), false),
-            Banner::InstallFailed { message: "Hash".into() }
-        );
+        assert_eq!(select_banner(Some("Hash"), Some(&security)), Banner::InstallFailed { message: "Hash".into() });
         // Nach „Schließen“ (kein Installationsfehler mehr) erscheint der normale Hinweis.
-        assert_eq!(select_banner(None, Some(&security), false), Banner::Security { version: "0.1.1".into() });
-        assert_eq!(select_banner(None, None, false), Banner::Hidden);
+        assert_eq!(select_banner(None, Some(&security)), Banner::Security { version: "0.1.1".into() });
+        assert_eq!(select_banner(None, None), Banner::Hidden);
     }
 
     #[test]
@@ -388,5 +406,6 @@ mod tests {
         assert!(is_fresh(&s, 50));
         // Ein Installationsfehler ist nie das Ergebnis einer Prüfung.
         assert!(!is_fresh(&install_error(100), 50));
+        assert!(!is_fresh(&UpdateStatus::NotInstalled { found: Box::new(s) }, 50));
     }
 }

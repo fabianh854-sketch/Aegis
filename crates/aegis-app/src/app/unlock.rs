@@ -408,7 +408,7 @@ fn wrong_masters_text(count: u32) -> String {
     }
 }
 
-/// Steht während einer Wartezeit an der Stelle des Entsperren-Knopfs, gleich hoch.
+/// Steht während einer Wartezeit an der Stelle des Knopfs, im Sperrbildschirm gleich hoch.
 pub(super) fn wait_notice(ui: &mut egui::Ui, left: Duration) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(320.0, theme::FIELD_HEIGHT), Sense::hover());
     ui.painter().rect(rect, Rounding::same(8.0), theme::SURFACE, Stroke::new(1.0_f32, theme::BORDER));
