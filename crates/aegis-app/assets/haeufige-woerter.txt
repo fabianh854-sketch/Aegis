@@ -8,11 +8,12 @@
 # ab 9 Zeichen solche, die mehrfach oder in mehreren Listen stehen. Dazu kommen Passwörter ab 12 Zeichen,
 # die nur aus einem Wort bestehen, und einige naheliegende Wörter wie „passwortmanager“.
 #
-# SecLists steht unter der MIT-Lizenz:
+# SecLists und Pwdb-Public stehen unter der MIT-Lizenz:
 #
 # MIT License
 #
 # Copyright (c) 2018 Daniel Miessler
+# Copyright (c) 2020 Ata Hakçıl
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal

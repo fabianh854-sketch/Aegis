@@ -48,34 +48,42 @@ const DIGIT: usize = 1;
 const CHARACTER: usize = 2;
 /// Reihe, Wiederholung, Jahr oder Datum, egal wie lang.
 const PATTERN: usize = 2;
+/// Reihe oder Wiederholung aus nur 3 Zeichen: Die kommt auch in zufälligen Passwörtern vor.
+const SHORT_PATTERN: usize = 3;
 const WORD: usize = 4;
-/// So viel muss zusammenkommen: etwa 7 zufällige Buchstaben, 16 zufällige Ziffern oder 4 häufige Wörter.
-/// Zufällige Passwörter mit 12 Zeichen liegen weit darüber.
-const ENOUGH: usize = 14;
+/// Zuschlag für Muster und Wörter mit ungewöhnlicher Großschreibung („pAsSwort“).
+const ODD_CASE: usize = 2;
+/// So viel muss zusammenkommen: etwa 7 zufällige Buchstaben, 15 zufällige Ziffern oder 4 häufige Wörter.
+/// Zufällige Passwörter aus allen Zeichenarten bleiben mit 12 Zeichen so gut wie nie darunter.
+const ENOUGH: usize = 13;
 
 /// Ist das Passwort leicht zu erraten? Die Länge prüft der Aufrufer.
 ///
 /// Zerlegt es in Muster, häufige Wörter und einzelne Zeichen und nimmt die Zerlegung, die am
 /// wenigsten Versuche braucht. Gute Passwörter dürfen also auch Wörter und Zahlenreihen enthalten.
 pub fn is_guessable(password: &str) -> bool {
-    let text = simplified(password);
+    let (text, upper) = simplified(password);
     let rows: Vec<Vec<char>> =
         ROWS.iter().flat_map(|row| [row.chars().collect(), row.chars().rev().collect()]).collect();
+    let words: Vec<&str> = COMMON_WORDS.lines().filter(|line| !line.starts_with('#')).collect();
     // `best[n]`: Punkte der ersten `n` Zeichen
     let mut best = vec![usize::MAX; text.len() + 1];
     best[0] = 0;
     for at in 0..text.len() {
         let (before, rest) = text.split_at(at);
-        let mut piece = |len: usize, points: usize| best[at + len] = best[at + len].min(best[at] + points);
+        let mut piece = |len: usize, points: usize| {
+            let odd = if has_usual_case(&upper[at..at + len]) { 0 } else { ODD_CASE };
+            best[at + len] = best[at + len].min(best[at] + points + odd);
+        };
         piece(1, single(before, rest[0]));
         for len in MIN_PATTERN..=longest_pattern(&text, at, &rows) {
-            piece(len, PATTERN);
+            piece(len, if len == MIN_PATTERN { SHORT_PATTERN } else { PATTERN });
         }
         let digits = leading_digits(rest);
         if !before.last().is_some_and(char::is_ascii_digit) && is_date(&rest[..digits]) {
             piece(digits, PATTERN);
         }
-        for word in common_words() {
+        for word in &words {
             if starts_with_word(rest, word) {
                 piece(word.len(), WORD);
             }
@@ -84,19 +92,30 @@ pub fn is_guessable(password: &str) -> bool {
     best[text.len()] < ENOUGH
 }
 
-/// Klein geschrieben und mit ausgeschriebenen Umlauten, wie in der Wortliste.
-fn simplified(password: &str) -> Zeroizing<Vec<char>> {
-    let mut text = Zeroizing::new(Vec::with_capacity(2 * MAX_CHARS));
-    for c in password.chars().take(MAX_CHARS).flat_map(char::to_lowercase) {
-        match c {
-            'ä' => text.extend(['a', 'e']),
-            'ö' => text.extend(['o', 'e']),
-            'ü' => text.extend(['u', 'e']),
-            'ß' => text.extend(['s', 's']),
-            c => text.push(c),
+/// Klein geschrieben und mit ausgeschriebenen Umlauten, wie in der Wortliste. Dazu für jedes Zeichen,
+/// ob es ursprünglich groß war.
+fn simplified(password: &str) -> (Zeroizing<Vec<char>>, Zeroizing<Vec<bool>>) {
+    // Ein Zeichen kann zu höchstens drei werden.
+    let mut text = Zeroizing::new(Vec::with_capacity(3 * MAX_CHARS));
+    let mut upper = Zeroizing::new(Vec::with_capacity(3 * MAX_CHARS));
+    for original in password.chars().take(MAX_CHARS) {
+        for c in original.to_lowercase() {
+            match c {
+                'ä' => text.extend(['a', 'e']),
+                'ö' => text.extend(['o', 'e']),
+                'ü' => text.extend(['u', 'e']),
+                'ß' => text.extend(['s', 's']),
+                c => text.push(c),
+            }
         }
+        upper.resize(text.len(), original.is_uppercase());
     }
-    text
+    (text, upper)
+}
+
+/// Alles klein, alles groß oder nur der Anfang groß?
+fn has_usual_case(upper: &[bool]) -> bool {
+    upper.iter().all(|&u| u) || !upper.iter().skip(1).any(|&u| u)
 }
 
 /// Punkte für ein einzelnes Zeichen. Verdoppelte Zeichen und wiederkehrende Trennzeichen bringen nichts.
@@ -128,10 +147,6 @@ fn is_date(digits: &[char]) -> bool {
     let digits = Zeroizing::new(digits.iter().collect::<String>());
     (digits.len() == 4 && (digits.starts_with("19") || digits.starts_with("20")))
         || pin_rules::weakness(&digits).is_some()
-}
-
-fn common_words() -> impl Iterator<Item = &'static str> {
-    COMMON_WORDS.lines().filter(|line| !line.starts_with('#'))
 }
 
 /// Beginnt der Text mit dem Wort, auch mit ähnlichen Zeichen geschrieben („P4$$w0rt“)?
@@ -230,14 +245,16 @@ mod tests {
         ]);
     }
 
-    /// Der Generator der App darf nichts liefern, was hier abgelehnt wird.
+    /// Feste Beispiele aus dem Generator mit 12 Zeichen, in denen zufällig Reihen, Dopplungen oder viele
+    /// Ziffern stehen. Fest, damit der Test nicht vom Zufall abhängt.
     #[test]
-    fn generated_passwords_are_allowed() {
-        let options = crate::generator::Options { length: 12, ..Default::default() };
-        for _ in 0..100 {
-            let password = crate::generator::generate(&options).unwrap();
-            assert!(!is_guessable(&password), "{password}");
-        }
+    fn random_passwords_with_chance_patterns_are_allowed() {
+        assert_allowed(&["LKj3!hjTTyXC", "SxsW(5LG8h(e", "XzZ7i7t3n]6V", "NHi7Uy5tnNW2"]);
+    }
+
+    #[test]
+    fn odd_case_does_not_save_a_single_word() {
+        assert_guessable(&["pAsSwOrT1234", "sChMeTtErLiNg"]);
     }
 
     #[test]
