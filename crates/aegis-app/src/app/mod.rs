@@ -32,10 +32,10 @@ use self::{
     messages::{mark_center, Level, Messages, MARK_WIDTH},
     restore::Gate,
     secret_fields::forget_all_text_edits,
-    title_bar::{title_bar, title_status, StatusLine, TITLE_BAR_HEIGHT},
+    title_bar::{status_line, title_bar, StatusLine, TITLE_BAR_HEIGHT},
     unlock::{UnlockKind, UnlockResult},
     update_check::{BannerAction, Splash, UpdatePoll},
-    update_symbol::{UpdateBadge, SYMBOL_SIZE},
+    update_symbol::{UpdateBadge, UpdateNotice, SYMBOL_SIZE},
     widgets::{lock_text, nav_button, Icon, HEADER_HEIGHT},
 };
 use crate::{
@@ -212,6 +212,8 @@ pub struct AegisApp {
     update_open: bool,
     /// Wo das Update-Symbol in diesem Durchlauf steht, falls es eins gibt.
     update_spot: Option<Rect>,
+    /// „Aktualisieren“ hat nichts installiert: steht nach dem Neustart kurz neben dem Update-Symbol.
+    update_notice: Option<UpdateNotice>,
     /// Fehler der letzten Installation (beim Start einmal aus `update.json` gelesen), bis er geschlossen wird.
     install_failure: Option<String>,
 }
@@ -224,6 +226,30 @@ fn default_files() -> Result<VaultFiles, String> {
         vault: aegis_update::roaming_dir().ok_or_else(|| missing("APPDATA"))?.join("vault.aegis"),
         state: aegis_update::local_dir().ok_or_else(|| missing("LOCALAPPDATA"))?.join("vault-state.dat"),
     })
+}
+
+/// Deckkraft einer Meldung, die seit `since` da ist.
+fn fade_in(ctx: &egui::Context, now: Instant, since: Instant) -> f32 {
+    let fade = motion::duration(ctx, motion::APPEAR);
+    if fade <= 0.0 {
+        return 1.0;
+    }
+    let opacity = now.duration_since(since).as_secs_f32() / fade;
+    if opacity < 1.0 {
+        ctx.request_repaint();
+    }
+    opacity.min(1.0)
+}
+
+/// Weg einer Meldung in ihr Symbol: 0 bis `until`, danach bis 1.
+fn tuck_away(ctx: &egui::Context, now: Instant, until: Instant) -> f32 {
+    let Some(moving) = now.checked_duration_since(until) else { return 0.0 };
+    let total = motion::duration(ctx, motion::TUCK_AWAY);
+    if total <= 0.0 {
+        return 1.0;
+    }
+    ctx.request_repaint();
+    (moving.as_secs_f32() / total).min(1.0)
 }
 
 impl Default for AegisApp {
@@ -294,6 +320,7 @@ impl Default for AegisApp {
             update_dismissed: false,
             update_open: false,
             update_spot: None,
+            update_notice: None,
             install_failure: None,
         }
     }
@@ -318,6 +345,9 @@ impl AegisApp {
         // Nur wenn die Prüfung wirklich läuft, gibt es den Startbildschirm.
         if app.persisted.check_updates_on_start && app.start_update_check(false).is_ok() {
             app.splash = Some(Splash { shown_at: Instant::now() });
+        } else if let Some(found) = updates::nothing_installed(last, aegis_update::now()) {
+            // Sonst sähe der Neustart nach „Aktualisieren“ aus, als wäre nichts passiert.
+            app.report_nothing_installed(found);
         }
         app
     }
@@ -424,7 +454,7 @@ impl AegisApp {
                 leaving: egui::emath::easing::cubic_in_out(self.status_leaving(ctx, now)),
                 goal: mark_center(title_rect),
             };
-            title_status(ui, notices, line);
+            status_line(ui, notices, Layout::right_to_left(Align::Center), line);
             if unlocked {
                 self.messages_mark(ui, title_rect, now);
             }
@@ -437,18 +467,23 @@ impl AegisApp {
                 // Ohne Seitenleiste steht das Update-Symbol dort, wo sonst „Sperren“ ist.
                 let left_bottom = content.left_bottom() + egui::vec2(10.0, -PAGE_MARGIN);
                 let spot = Rect::from_min_size(left_bottom - egui::vec2(0.0, SYMBOL_SIZE), Vec2::splat(SYMBOL_SIZE));
-                self.update_symbol(ui, spot, &badge);
+                self.update_symbol(ui, spot, &badge, now);
             }
             let mut banner_action = None;
             match page {
                 Page::Splash => banner_action = self.enter_page(ui, |app, ui| app.splash_view(ui)),
                 Page::PinSetup => self.enter_page(ui, |app, ui| app.pin_setup_view(ui)),
-                Page::Overview(_) | Page::Entry => self.main_view(ui, &badge),
+                Page::Overview(_) | Page::Entry => self.main_view(ui, &badge, now),
                 Page::RestoreForm | Page::RestoreConfirm => self.enter_page(ui, |app, ui| app.gate_view(ui, now)),
                 Page::PinUnlock => self.enter_page(ui, |app, ui| app.pin_unlock_view(ui, now)),
                 Page::Unlock => self.enter_page(ui, |app, ui| app.unlock_view(ui, now)),
             }
 
+            if page == Page::Unlock {
+                self.show_update_notice(ui, &badge, now);
+            } else {
+                self.update_notice = None;
+            }
             banner_action = banner_action.or(self.update_card(ctx, &badge, &banner));
             match banner_action {
                 Some(BannerAction::Install) => self.install_update(ctx),
@@ -511,32 +546,21 @@ impl AegisApp {
 
     /// Deckkraft der Meldung in der Titelleiste beim Einblenden.
     fn status_opacity(&self, ctx: &egui::Context, now: Instant) -> f32 {
-        let fade = motion::duration(ctx, motion::APPEAR);
-        if self.status.is_empty() || fade <= 0.0 {
+        if self.status.is_empty() {
             return 1.0;
         }
-        let opacity = now.duration_since(self.status_at).as_secs_f32() / fade;
-        if opacity < 1.0 {
-            ctx.request_repaint();
-        }
-        opacity.min(1.0)
+        fade_in(ctx, now, self.status_at)
     }
 
     /// 0, solange die Meldung in der Titelleiste steht, bis 1, wenn sie im Symbol angekommen ist.
     fn status_leaving(&self, ctx: &egui::Context, now: Instant) -> f32 {
-        let Some(moving) = now.checked_duration_since(self.status_until) else { return 0.0 };
-        let total = motion::duration(ctx, motion::TUCK_AWAY);
         if self.session.is_none() {
             return 0.0; // im Sperrbildschirm bleibt sie beim Formular stehen
         }
-        if total <= 0.0 {
-            return 1.0;
-        }
-        ctx.request_repaint();
-        (moving.as_secs_f32() / total).min(1.0)
+        tuck_away(ctx, now, self.status_until)
     }
 
-    fn main_view(&mut self, ui: &mut egui::Ui, badge: &UpdateBadge) {
+    fn main_view(&mut self, ui: &mut egui::Ui, badge: &UpdateBadge, now: Instant) {
         let rect = ui.max_rect();
         // Der Eintrag hat keine Seitenleiste, die Übersichten schon. Sie gleitet hinaus und wieder herein.
         let editing = self.editor.is_some();
@@ -552,7 +576,7 @@ impl AegisApp {
         let mut side_ui = ui.new_child(builder);
         if shown > 0.0 {
             let offset = egui::vec2(-SIDEBAR_CLOSED_WIDTH * (1.0 - shown), 0.0);
-            motion::shifted(&mut side_ui, shown, offset, |ui| self.sidebar(ui, open, badge));
+            motion::shifted(&mut side_ui, shown, offset, |ui| self.sidebar(ui, open, badge, now));
         }
 
         let left = if editing { 0.0 } else { sidebar_width };
@@ -582,7 +606,7 @@ impl AegisApp {
     }
 
     /// Seitenleiste. `open` geht von 0 (eingeklappt, nur Symbole) bis 1 (aufgeklappt mit Text).
-    fn sidebar(&mut self, ui: &mut egui::Ui, open: f32, badge: &UpdateBadge) {
+    fn sidebar(&mut self, ui: &mut egui::Ui, open: f32, badge: &UpdateBadge, now: Instant) {
         let outer = ui.max_rect();
         let left = outer.left() + lerp(10.0..=14.0, open);
         let width = outer.right() - lerp(10.0..=14.0, open) - left;
@@ -622,7 +646,7 @@ impl AegisApp {
         let lock_row = row(outer.bottom() - PAGE_MARGIN - 36.0);
         // Auch in der aufgeklappten Leiste nur das Symbol, ohne Text.
         let above = lock_row.min - egui::vec2(0.0, pitch);
-        self.update_symbol(ui, Rect::from_min_size(above, Vec2::splat(SYMBOL_SIZE)), badge);
+        self.update_symbol(ui, Rect::from_min_size(above, Vec2::splat(SYMBOL_SIZE)), badge, now);
         if nav_button(ui, lock_row, false, Icon::Exit, "Sperren", open) {
             self.lock(ui.ctx());
         }

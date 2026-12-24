@@ -2,14 +2,14 @@
 
 use aegis_ui::{motion, theme, window_buttons};
 use eframe::egui::{
-    self, Align, Align2, FontId, Layout, Pos2, Rect, RichText, Rounding, Sense, Stroke, UiBuilder, ViewportCommand,
+    self, Align2, FontId, Layout, Pos2, Rect, RichText, Rounding, Sense, Stroke, UiBuilder, ViewportCommand,
 };
 
 use super::widgets::ICON_STROKE;
 
 pub(super) const TITLE_BAR_HEIGHT: f32 = 40.0;
 
-/// Die letzte Meldung in ihrer kurzen Fassung.
+/// Eine Meldung in ihrer kurzen Fassung, die neben einem Symbol steht und danach hineingleitet.
 pub(super) struct StatusLine<'a> {
     pub(super) text: &'a str,
     pub(super) error: bool,
@@ -82,12 +82,13 @@ pub(super) fn app_version() -> String {
     format!("v{}", env!("CARGO_PKG_VERSION"))
 }
 
-/// Die aktuelle Meldung (z. B. „Gespeichert“) rechts in `area`, dem freien Teil der Titelleiste.
-pub(super) fn title_status(ui: &mut egui::Ui, area: Rect, status: StatusLine) {
+/// Die Meldung (z. B. „Gespeichert“) in `area`, dem freien Platz neben dem Symbol. `layout` legt fest,
+/// auf welcher Seite sie beginnt.
+pub(super) fn status_line(ui: &mut egui::Ui, area: Rect, layout: Layout, status: StatusLine) {
     if status.text.is_empty() {
         return;
     }
-    let mut ui = ui.new_child(UiBuilder::new().max_rect(area).layout(Layout::right_to_left(Align::Center)));
+    let mut ui = ui.new_child(UiBuilder::new().max_rect(area).layout(layout));
     // Zieht sich in das Symbol zusammen und verblasst erst auf dem letzten Stück.
     let opacity = status.opacity * ((1.0 - status.leaving) / 0.5).min(1.0);
     motion::toward(&mut ui, opacity, 1.0 - status.leaving, status.goal, |ui| {
