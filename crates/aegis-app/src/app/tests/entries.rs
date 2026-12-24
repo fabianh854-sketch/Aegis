@@ -1,7 +1,10 @@
 //! Einträge: Suche, Favoriten, Kopieren und Bearbeiten.
 
 use super::*;
-use crate::app::entries::COPIED_FOR;
+use crate::app::{
+    entries::COPIED_FOR,
+    extra_key::{Panel, Plan},
+};
 
 const NEW_ENTRY_BUTTON: Pos2 = egui::pos2(830.0, 86.0);
 
@@ -111,6 +114,46 @@ fn a_title_without_a_username_is_centered_in_its_row() {
     // Der Buchstabe im Kästchen daneben steht genau in der Mitte des Felds.
     let row_center = 126.0 + 62.0 / 2.0;
     assert!((title.y - row_center).abs() < 2.0, "Titel bei {}, Mitte bei {row_center}", title.y);
+}
+
+/// Alles, was sich anklicken lässt, sagt Vorleseprogrammen, was es ist und wie es heißt.
+#[test]
+fn everything_clickable_has_a_role_and_a_name() {
+    use egui::accesskit::{Action, Role};
+    let (mut app, ctx) = ready_to_draw("clickable-roles");
+    save_entry(&mut app, "Bank");
+    let mut missing = std::collections::BTreeSet::new();
+    let mut check = |app: &mut AegisApp, page: &str| {
+        for _ in 0..2 {
+            let update = frame(app, &ctx, Instant::now(), vec![]).accesskit_update.unwrap();
+            for (_, node) in update.nodes.iter().filter(|(_, node)| node.supports_action(Action::Click)) {
+                let named = node.label().or(node.placeholder()).is_some() || !node.labelled_by().is_empty();
+                // Text ist anklickbar, damit man ihn markieren kann. Er meldet sich mit seinem Inhalt.
+                let named = named || (node.role() == Role::Label && node.value().is_some());
+                // Den Rollbalken benennt egui nicht, seine Rolle sagt genug.
+                if node.role() == Role::Unknown || !(named || node.role() == Role::ScrollBar) {
+                    missing.insert(format!("{page}: {:?} {:?} {:?}", node.role(), node.label(), node.bounds()));
+                }
+            }
+        }
+    };
+    for open in [false, true] {
+        app.sidebar_open = open;
+        for nav in [Nav::Entries, Nav::Favorites, Nav::Generator, Nav::Settings] {
+            app.nav = nav;
+            check(&mut app, &format!("Seite {}", nav as u8));
+        }
+    }
+    (app.pin_form.open, app.master_form.open) = (true, true);
+    app.extra_key.panel = Panel::Password(Plan::TurnOn);
+    check(&mut app, "Formulare");
+    app.open_editor(Some(0));
+    check(&mut app, "Eintrag");
+    app.lock(&ctx);
+    check(&mut app, "Sperrbildschirm");
+    app.open_restore(&ctx);
+    check(&mut app, "Wiederherstellen");
+    assert!(missing.is_empty(), "{missing:#?}");
 }
 
 #[test]
@@ -248,4 +291,19 @@ fn app_starts_without_pin_lock() {
     // Nach dem Start gibt es keine PIN-Sperre: zuerst ist immer das Master-Passwort nötig.
     let app = AegisApp::default();
     assert!(app.pin_lock.is_none() && app.session.is_none());
+}
+
+/// Auch die Lupe in der eingeklappten Seitenleiste zieht das Suchfeld auf, mit und ohne Bewegungen.
+#[test]
+fn search_opens_from_the_sidebar() {
+    for (name, ready) in [("side-search", ready_to_draw as fn(&str) -> _), ("side-search-moving", ready_to_animate)] {
+        let (mut app, ctx) = ready(name);
+        save_entry(&mut app, "Bank");
+        for _ in 0..3 {
+            frame(&mut app, &ctx, Instant::now(), vec![]);
+        }
+        click(&mut app, &ctx, egui::pos2(28.0, 87.0));
+        type_text(&mut app, &ctx, "ban");
+        assert_eq!(app.search.text, "ban", "{name}");
+    }
 }

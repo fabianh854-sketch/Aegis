@@ -218,7 +218,7 @@ impl AegisApp {
             OFF_UNTIL_RESTART.to_owned()
         };
         let apply = setting_row(ui, "Automatisch sperren", Some(&hint), 72.0, |ui| {
-            toggle(ui, &mut self.settings.auto_lock);
+            toggle(ui, &mut self.settings.auto_lock, "Automatisch sperren");
             ui.add_space(16.0);
             lock_time_choice(ui, &mut picked, self.settings.auto_lock);
             let changed = picked != current && self.settings.auto_lock;

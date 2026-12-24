@@ -30,6 +30,7 @@ pub(super) fn title_bar(
     sidebar_toggle: Option<bool>,
 ) -> (bool, f32) {
     let drag = ui.interact(rect, egui::Id::unique("title_bar"), Sense::click_and_drag());
+    drag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TitleBar, true, "Aegis"));
     if drag.drag_started_by(egui::PointerButton::Primary) {
         ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
     }
@@ -66,6 +67,7 @@ pub(super) fn title_bar(
         left_end = spot.right();
         let label = if open { "Seitenleiste einklappen" } else { "Seitenleiste ausklappen" };
         let response = ui.interact(spot, egui::Id::unique("sidebar_toggle"), Sense::click()).on_hover_text(label);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         let over = motion::hover_of(ui, &response);
         let open = motion::switch(ui.ctx(), response.id, open);
         let painter = ui.painter();
