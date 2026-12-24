@@ -12,5 +12,6 @@ Stand: 2026-12-24, geprüft am Code von v0.4.2. Erledigtes hier löschen; der Ve
 
 ## Kleinigkeiten
 
+- **Wechsel des Master-Passworts:** Geht der PC genau zwischen dem Schreiben des Tresors und dem Ersetzen der Backups aus, haben `vault.aegis.bak` (bis zum nächsten Speichern) und `vault.aegis.old` (bis zum nächsten Wechsel) noch das alte Passwort. Das Zeitfenster ist sehr kurz, und Backups sollen nicht von selbst verschwinden.
 - **Updater:** Liegt der Zeitpunkt eines Installationsfehlers wegen einer falsch gestellten Uhr in der Zukunft, bleibt die Meldung bei jedem Start sichtbar, bis die Uhr ihn überholt hat. Das ist Absicht: lieber einmal zu viel.
 - **Release:** `release.ps1` lässt `min_secure` bestätigen, bevor die Signatur des alten Manifests geprüft ist. Geprüft wird sie danach, vor dem Signieren.
