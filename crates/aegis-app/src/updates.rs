@@ -89,6 +89,9 @@ pub fn check_notice(status: &UpdateStatus) -> Option<(String, bool)> {
     }
 }
 
+/// „Aktualisieren“ hat doch kein installierbares Update gefunden.
+pub const NOTHING_INSTALLED: &str = "Kein Update installiert";
+
 /// Kurze Fassung für die Titelleiste, wenn eine ausdrückliche Suche scheitert.
 pub const CHECK_FAILED: &str = "Update-Prüfung fehlgeschlagen";
 

@@ -1258,39 +1258,67 @@ fn update_check_is_announced_only_once() {
     }
 }
 
-#[test]
-fn a_click_on_update_that_installs_nothing_is_answered_on_the_lock_screen() {
-    // Aegis startet danach neu, gesperrt und ohne Prüfung beim Start.
-    let restarted = |name: &str, found: UpdateStatus| {
-        let (app, ctx) = ready_to_draw(name);
-        let mut app = app_at(app.files.clone());
-        app.report_nothing_installed(found);
-        (app, ctx)
-    };
-    let answer = |texts: &[String], part: &str| {
-        let text = texts.iter().find(|t| t.contains("Kein Update installiert")).cloned().unwrap_or_default();
-        assert!(text.contains(part), "{texts:?}");
-    };
+/// Aegis nach dem Neustart durch „Aktualisieren“: gesperrt und ohne Prüfung beim Start.
+fn restarted_without_update(name: &str, found: UpdateStatus) -> (AegisApp, egui::Context, Instant) {
+    let (app, ctx) = ready_to_animate(name);
+    let mut app = app_at(app.files.clone());
+    let start = Instant::now();
+    app.report_nothing_installed(found);
+    (app, ctx, start)
+}
 
-    let (mut app, ctx) = restarted("nothing-current", UpdateStatus::None { checked_at: 1 });
-    answer(&drawn_texts(&mut app, &ctx), "Aegis ist bereits aktuell");
-    assert!(!app.status_error);
-    click(&mut app, &ctx, UPDATE_SYMBOL_LOCKED);
-    assert!(has(&drawn_texts(&mut app, &ctx), "Aegis ist aktuell"), "das Symbol zeigt denselben Stand");
+#[test]
+fn a_click_on_update_that_installs_nothing_is_answered_at_the_symbol() {
+    let (mut app, ctx, start) = restarted_without_update("nothing-current", UpdateStatus::None { checked_at: 1 });
+    let line = |app: &mut AegisApp, now| {
+        let texts = placed_texts(app, &ctx, now).into_iter();
+        texts.filter(|(t, _)| t == "Kein Update installiert: Aegis ist aktuell").map(|(_, rect)| rect).next()
+    };
+    let ms = Duration::from_millis;
+    let mut last = line(&mut app, start + STATUS_VISIBLE_FOR - ms(100)).expect("steht neben dem Symbol");
+    assert!(last.left() > UPDATE_SYMBOL_LOCKED.x + SYMBOL_SIZE / 2.0, "{last:?}");
+    assert!((last.center().y - UPDATE_SYMBOL_LOCKED.y).abs() < 1.0, "auf seiner Höhe: {last:?}");
+    assert!(app.status.is_empty(), "beim Formular steht nichts");
+
+    // Danach gleitet sie hinein wie die Meldungen in der Titelleiste.
+    let until = start + STATUS_VISIBLE_FOR;
+    for k in 1..9 {
+        let rect = line(&mut app, until + ms(45 * k)).expect("noch unterwegs");
+        assert!(rect.width() < last.width(), "wird immer kleiner: {rect:?}");
+        let distance = |r: Rect| r.center().distance(UPDATE_SYMBOL_LOCKED);
+        assert!(distance(rect) < distance(last), "kommt näher: {rect:?}");
+        last = rect;
+    }
+    assert_eq!(line(&mut app, until + ms(600)), None);
+    assert_eq!(line(&mut app, until + ms(700)), None, "kommt nicht wieder");
     master(&mut app, &ctx, MASTER);
     assert!(app.messages.texts().is_empty(), "gelesen und erledigt");
+}
 
-    // Ein offener oder abgelehnter Stand ist wichtig und bleibt nach dem Entsperren in der Liste.
+#[test]
+fn an_open_or_rejected_update_stays_in_the_list_after_unlocking() {
     let version = "9.9.9".parse().unwrap();
-    for (name, found, part) in [
-        ("nothing-open", UpdateStatus::Unconfirmed { checked_at: 1 }, "Ob es ein Update gibt, ist offen"),
-        ("nothing-bad", UpdateStatus::Rejected { checked_at: 1, version, reason: "Signatur".into() }, "v9.9.9"),
+    for (name, found, short, part) in [
+        (
+            "nothing-open",
+            UpdateStatus::Unconfirmed { checked_at: 1 },
+            "Kein Update installiert: Update-Status nicht bestätigt",
+            "Ob es ein Update gibt, ist offen",
+        ),
+        (
+            "nothing-bad",
+            UpdateStatus::Rejected { checked_at: 1, version, reason: "Signatur".into() },
+            "Kein Update installiert: Update nicht verifiziert",
+            "v9.9.9",
+        ),
     ] {
-        let (mut app, ctx) = restarted(name, found);
-        answer(&drawn_texts(&mut app, &ctx), part);
-        assert!(app.status_error);
+        let (mut app, ctx, start) = restarted_without_update(name, found);
+        let shown = placed_texts(&mut app, &ctx, start + ERROR_VISIBLE_FOR - Duration::from_millis(100));
+        assert!(shown.iter().any(|(t, _)| t == short), "{shown:?}");
         assert!(app.error_at.is_none(), "das Passwortfeld wackelt nur nach einer falschen Eingabe");
+        // Entsperrt steht nichts mehr daneben, die Erklärung ist in der Liste.
         master(&mut app, &ctx, MASTER);
+        assert!(!has(&drawn_texts(&mut app, &ctx), short));
         assert!(app.messages.texts().iter().any(|t| t.contains(part)), "{:?}", app.messages.texts());
     }
 }

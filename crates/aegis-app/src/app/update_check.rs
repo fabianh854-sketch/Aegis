@@ -6,7 +6,7 @@ use aegis_ui::{motion, theme};
 use aegis_update::UpdateStatus;
 use eframe::egui::{self, Align, Layout, Rect, UiBuilder, ViewportCommand};
 
-use super::{messages::Level, title_bar::app_version, widgets::unlock_button, AegisApp};
+use super::{messages::Level, title_bar::app_version, update_symbol::UpdateNotice, widgets::unlock_button, AegisApp};
 use crate::updates::{self, Banner};
 
 /// Wie oft die Statusdatei des Updaters während einer Prüfung gelesen wird.
@@ -229,14 +229,15 @@ impl AegisApp {
     }
 
     /// Nach dem Neustart durch „Aktualisieren“: Es gab doch nichts zu installieren. `found` ist, was die
-    /// erneute Prüfung des Updaters ergeben hat; auch das Symbol zeigt es.
+    /// erneute Prüfung des Updaters ergeben hat. Das Symbol zeigt es, kurz steht es auch daneben.
     pub(super) fn report_nothing_installed(&mut self, found: UpdateStatus) {
-        const SHORT: &str = "Kein Update installiert";
-        match updates::banner_note(&updates::banner_for(Some(&found), false)) {
-            Some(note) => self.warn(SHORT, format!("{SHORT}. {note}")),
-            None => self.set_status(format!("{SHORT}. Aegis ist bereits aktuell."), false),
+        let note = updates::banner_note(&updates::banner_for(Some(&found), false));
+        self.update_notice = Some(UpdateNotice::new(note.is_some()));
+        // Nicht bestätigt oder abgelehnt steht nach dem Entsperren ausführlich in der Liste.
+        if let Some(note) = note {
+            let text = format!("{}. {note}", updates::NOTHING_INSTALLED);
+            self.messages.add(&text, Level::Important, found.checked_at());
         }
-        self.error_at = None; // keine falsche Eingabe: Das Passwortfeld soll nicht wackeln
         self.update_status = Some(found);
     }
 

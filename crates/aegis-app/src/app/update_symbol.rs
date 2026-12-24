@@ -1,13 +1,24 @@
 //! Update-Symbol in der Seitenleiste über „Sperren“ und die Karte, die es beim Klick zeigt.
 //! Das Symbol zeigt nur den Stand. Eine Installation startet erst der Knopf in der Karte.
 
+use std::time::Instant;
+
 use aegis_ui::{motion, theme};
 use aegis_update::UpdateStatus;
 use eframe::egui::{
-    self, epaint::Shadow, Align2, Color32, FontId, Id, Order, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke,
+    self, epaint::Shadow, Align, Align2, Color32, FontId, Id, Layout, Order, Painter, Pos2, Rect, RichText, Sense,
+    Shape, Stroke,
 };
 
-use super::{title_bar::app_version, update_check::BannerAction, widgets::ICON_STROKE, AegisApp};
+use super::{
+    fade_in,
+    messages::pulse,
+    title_bar::{app_version, status_line, StatusLine},
+    tuck_away,
+    update_check::BannerAction,
+    widgets::ICON_STROKE,
+    AegisApp, ARRIVED, ERROR_VISIBLE_FOR, STATUS_VISIBLE_FOR,
+};
 use crate::{
     local_time,
     updates::{self, Banner},
@@ -90,9 +101,56 @@ impl UpdateBadge {
     }
 }
 
+/// „Kein Update installiert: …“ neben dem Symbol.
+pub(super) struct UpdateNotice {
+    error: bool,
+    since: Instant,
+    /// Ab dann gleitet sie in das Symbol.
+    until: Instant,
+    /// Wann sie dort angekommen ist.
+    arrived: Option<Instant>,
+}
+
+impl UpdateNotice {
+    pub(super) fn new(error: bool) -> Self {
+        let since = Instant::now();
+        let until = since + if error { ERROR_VISIBLE_FOR } else { STATUS_VISIBLE_FOR };
+        Self { error, since, until, arrived: None }
+    }
+}
+
 impl AegisApp {
+    /// Steht nach dem Neustart kurz rechts neben dem Symbol und gleitet dann hinein, wie die Meldungen in
+    /// der Titelleiste.
+    pub(super) fn show_update_notice(&mut self, ui: &mut egui::Ui, badge: &UpdateBadge, now: Instant) {
+        let (Some(notice), Some(spot)) = (&mut self.update_notice, self.update_spot) else { return };
+        if notice.arrived.is_some() {
+            return;
+        }
+        if self.update_open {
+            notice.until = notice.until.min(now); // die Karte zeigt dasselbe
+        }
+        let leaving = tuck_away(ui.ctx(), now, notice.until);
+        if leaving >= ARRIVED {
+            notice.arrived = Some(now);
+            ui.ctx().request_repaint();
+            return;
+        }
+        ui.ctx().request_repaint_after(notice.until.saturating_duration_since(now));
+        let line = StatusLine {
+            text: &format!("{}: {}", updates::NOTHING_INSTALLED, badge.title()),
+            error: notice.error,
+            opacity: fade_in(ui.ctx(), now, notice.since),
+            leaving: egui::emath::easing::cubic_in_out(leaving),
+            goal: spot.center(),
+        };
+        let end = egui::pos2(ui.max_rect().right(), spot.bottom());
+        let area = Rect::from_min_max(spot.right_top() + egui::vec2(6.0, 0.0), end);
+        status_line(ui, area, Layout::left_to_right(Align::Center), line);
+    }
+
     /// Das Symbol an der Stelle `spot`; ein Klick öffnet oder schließt die Karte.
-    pub(super) fn update_symbol(&mut self, ui: &mut egui::Ui, spot: Rect, badge: &UpdateBadge) {
+    pub(super) fn update_symbol(&mut self, ui: &mut egui::Ui, spot: Rect, badge: &UpdateBadge, now: Instant) {
         let response = ui.interact(spot, Id::new("update_symbol"), Sense::click());
         let enabled = ui.is_enabled();
         response.widget_info(|| {
@@ -122,7 +180,8 @@ impl AegisApp {
         } else {
             0.0
         };
-        draw_symbol(&painter, spot.center(), badge, color, turn);
+        let arrived = self.update_notice.as_ref().and_then(|n| n.arrived);
+        draw_symbol(&painter, spot.center(), badge, color, turn, pulse(ui.ctx(), now, arrived));
 
         if enabled {
             self.update_spot = Some(spot);
@@ -252,10 +311,10 @@ fn versions(ui: &mut egui::Ui, new: &str) {
 }
 
 /// Bei einem Update ein Pfeil in eine Ablage, sonst ein Pfeil im Kreis mit einer kleinen Marke unten rechts.
-/// `turn` dreht den Kreis, solange gesucht wird.
-fn draw_symbol(painter: &Painter, c: Pos2, badge: &UpdateBadge, color: Color32, turn: f32) {
+/// `turn` dreht den Kreis, solange gesucht wird. `scale` ist kurz größer als 1, wenn eine Meldung ankommt.
+fn draw_symbol(painter: &Painter, c: Pos2, badge: &UpdateBadge, color: Color32, turn: f32, scale: f32) {
     let stroke = Stroke::new(ICON_STROKE, color);
-    let p = |dx: f32, dy: f32| c + egui::vec2(dx, dy);
+    let p = |dx: f32, dy: f32| c + egui::vec2(dx, dy) * scale;
     if matches!(badge, UpdateBadge::Update { .. } | UpdateBadge::Security { .. }) {
         painter.line_segment([p(0.0, -6.0), p(0.0, 2.0)], stroke);
         painter.add(Shape::line(vec![p(-3.25, -1.25), p(0.0, 2.0), p(3.25, -1.25)], stroke));
@@ -277,7 +336,7 @@ fn draw_symbol(painter: &Painter, c: Pos2, badge: &UpdateBadge, color: Color32, 
     painter.add(Shape::line(vec![turned(6.5, -5.5), tip, turned(2.5, -1.5)], stroke));
 
     let disc = |text: &str, fill: Color32| {
-        painter.circle_filled(p(6.5, 6.5), 5.0, fill);
+        painter.circle_filled(p(6.5, 6.5), 5.0 * scale, fill);
         let font = FontId::new(9.0, theme::sans_medium());
         painter.text(p(6.5, 6.5), Align2::CENTER_CENTER, text, font, theme::PANEL);
     };
