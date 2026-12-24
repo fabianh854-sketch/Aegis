@@ -120,8 +120,8 @@ def z4_anzeigen_und_auto_sperre():
     ok("sperrt auch mit angezeigtem Code nach 1 Minute", wait(lambda: "Gib deine PIN ein" in alltext(),75), f"{time.time()-t:.0f} s"); clean("automatisch gesperrt, während der Code zu sehen war",code,key(MASTER,code)); unlock()
     nav("set"); time.sleep(.6); up(); click(A,"Nach 5 Minuten sperren",exact=True); click(A,"Übernehmen",ctype="Button")
 def z5_altes_aegis():
-    schliessen(); before=(sha(DATA/"vault.aegis"),sha(KEYF)); subprocess.Popen([r"C:\old42\aegis.exe"]); win(A,40); skip_splash(); click(A,"Später",6,ctype="Button") if find(A,"Später",6,ctype="Button") else None
-    put(A,0,MASTER); keyboard.send_keys("{ENTER}"); ok("v0.4.2 öffnet den Tresor nicht und sagt warum", has(A,"Format-Version",20), alltext()); shot("altes-aegis"); schliessen(); ok("v0.4.2 ändert nichts", before==(sha(DATA/"vault.aegis"),sha(KEYF)))
+    schliessen(); before=(sha(DATA/"vault.aegis"),sha(KEYF)); subprocess.Popen([r"C:\oldrel\aegis.exe"]); win(A,40); skip_splash(); click(A,"Später",6,ctype="Button") if find(A,"Später",6,ctype="Button") else None
+    put(A,0,MASTER); keyboard.send_keys("{ENTER}"); ok("v@REL@ öffnet den Tresor nicht und sagt warum", has(A,"Format-Version",20), alltext()); shot("altes-aegis"); schliessen(); ok("v@REL@ ändert nichts", before==(sha(DATA/"vault.aegis"),sha(KEYF)))
     start_app(); ok("neue Version öffnet danach wie immer", not oeffnen(MASTER) and has(A,"Testkonto",20))
 PS=r'''Add-Type -AssemblyName System.Security
 try { $b=[IO.File]::ReadAllBytes('C:\t\share\vault-key.dat'); $n=[BitConverter]::ToUInt16($b,25); $d=[Security.Cryptography.ProtectedData]::Unprotect([byte[]]$b[27..(26+$n)],[Text.Encoding]::ASCII.GetBytes('ZWECK'),'CurrentUser'); $r='OK '+[BitConverter]::ToString($d) } catch { $r='FEHLER '+$_.Exception.Message }
@@ -146,9 +146,18 @@ def z7_wechseln():
 def z8_datei_ohne_nummer():
     schliessen(); shutil.copy(DATA/"vault.aegis", r"C:\t\jetzt.aegis"); shutil.copy(r"C:\t\ohne.aegis", DATA/"vault.aegis"); start_app(); master_unlock(); shot("ohne-nummer"); ok("untergeschobene Datei ohne Zusatznummer wird abgelehnt", "nicht angenommen" in alltext() and not find(A,"Testkonto",1), alltext())
     schliessen(); shutil.copy(r"C:\t\jetzt.aegis", DATA/"vault.aegis"); start_app(); ok("richtige Datei öffnet", not oeffnen(MASTER) and has(A,"Testkonto",20), alltext())
+def z10_backup_ohne_nummer_und_reste():
+    code=CODES[-1]; schliessen(); plain=Path(r"C:\t\ohne.aegis").read_bytes(); keys=KEYF.read_bytes(); KEYF.unlink(); before=(DATA/"vault.aegis").read_bytes()
+    left=[DATA/"vault.aegis.0011223344556677.tmp",DATA/"vault.aegis.bak.0011223344556677.tmp",KEYF.with_name("vault-key.dat.0011223344556677.tmp")]
+    for f,d in zip(left,(plain,plain,keys)): f.write_bytes(d)
+    start_app(); skip_splash(); click(A,"Backup wiederherstellen"); time.sleep(1); click(A,"Andere Datei wählen",ctype="Button"); time.sleep(3); keyboard.send_keys(r"C:\t\ohne.aegis{ENTER}"); time.sleep(2)
+    put(A,0,MASTER); put(A,1,PIN); click(A,"Backup prüfen",ctype="Button"); ok("Warnung: Zusatznummer ist nach diesem Backup aus", has(A,"Die Zusatznummer ist danach aus",30), alltext()); shot("backup-ohne-nummer"); visible("Wiederherstellen")
+    click(A,"Abbrechen"); ok("Abbrechen ändert nichts", has(A,"Notfallcode (beginnt mit",10) and (DATA/"vault.aegis").read_bytes()==before and all(f.exists() for f in left), alltext())
+    put(A,0,MASTER); typecode(1,code); keyboard.send_keys("{ENTER}"); ok("Master-Passwort und Code öffnen", has(A,"Testkonto",30), alltext()); time.sleep(1); ok("Hilfsdateien eines Absturzes sind weg, Nummer ist gespeichert", not any(f.exists() for f in left) and KEYF.is_file(), [f.name for f in left if f.exists()])
+    for f in left[:2]: f.write_bytes(plain)
 def z9_ausschalten():
     code=CODES[-1]; panel("Verwalten"); click(A,"Ausschalten",exact=True,ctype="Button"); time.sleep(1.2); put(A,0,MASTER); shot("ausschalten"); click(A,"Ausschalten",exact=True,ctype="Button"); ok("ausgeschaltet", has(A,"Zusatznummer ausgeschaltet",15), alltext()[-300:])
-    ok("Karte „Verschlüsselung“ nennt wieder Format 1", "vault.aegis · v1" in alltext(), alltext()[-300:]); ok("Tresor und Sicherung wieder Format 1, vault-key.dat weg", fmt()==1 and (DATA/"vault.aegis.bak").read_bytes()[4]==1 and not KEYF.exists()); ok("öffnet allein mit dem Master-Passwort", opens(key(MASTER))); locked(); clean("nach dem Ausschalten",code,key(MASTER)); ok("PIN entsperrt nach dem Ausschalten", unlock())
+    ok("Karte „Verschlüsselung“ nennt wieder Format 1", "vault.aegis · v1" in alltext(), alltext()[-300:]); ok("Tresor und Sicherung wieder Format 1, vault-key.dat weg", fmt()==1 and (DATA/"vault.aegis.bak").read_bytes()[4]==1 and not KEYF.exists()); ok("keine Hilfsdateien mehr da", not list(DATA.glob("*.tmp")) and not list(KEYF.parent.glob("*.tmp"))); ok("öffnet allein mit dem Master-Passwort", opens(key(MASTER))); locked(); clean("nach dem Ausschalten",code,key(MASTER)); ok("PIN entsperrt nach dem Ausschalten", unlock())
     schliessen(); start_app(); ok("Neustart nach dem Ausschalten", not oeffnen(MASTER) and has(A,"Testkonto",20))
 def typecode(i,code): click_el(edits(A)[i]); keyboard.send_keys("^a{BACKSPACE}"); keyboard.send_keys(code.lower(),pause=.03); time.sleep(.5)
 def n1_nummer_fehlt():
@@ -202,7 +211,7 @@ def b3_master_bremse():
         if b.top>r.top+120 and b.bottom<r.bottom-20: break
         mouse.scroll(coords=(r.left+450,r.top+350), wheel_dist=-1); time.sleep(1)
     click_el(e); time.sleep(1.5); ok("dieselbe Wartezeit gilt für „Master-Passwort ändern“", ohne_knopf("Speichern") and time.time()-t<55, f"{time.time()-t:.0f} s")
-    panel("Verwalten"); click(A,"Ausschalten",exact=True,ctype="Button"); time.sleep(1.2); ok("Wartezeit endet von selbst", wait(lambda: find(A,"Ausschalten",.5,exact=True,ctype="Button"),80), f"{time.time()-t:.0f} s"); put(A,0,M); click(A,"Ausschalten",exact=True,ctype="Button"); ok("danach lässt sich die Nummer ausschalten", has(A,"Zusatznummer ausgeschaltet",15) and fmt()==1 and not KEYF.exists(), alltext()[-300:]); ok("öffnet allein mit dem neuen Master-Passwort", opens(key(M)))
+    panel("Verwalten"); click(A,"Ausschalten",exact=True,ctype="Button"); time.sleep(1.2); ok("Wartezeit endet von selbst", wait(lambda: find(A,"Ausschalten",.5,exact=True,ctype="Button"),80), f"{time.time()-t:.0f} s"); put(A,len(edits(A))-1,M); click(A,"Ausschalten",exact=True,ctype="Button"); ok("danach lässt sich die Nummer ausschalten", has(A,"Zusatznummer ausgeschaltet",15) and fmt()==1 and not KEYF.exists(), alltext()[-300:]); ok("öffnet allein mit dem neuen Master-Passwort", opens(key(M)))
 def w1_oft_wiederholen():
     for i in range(14):
         old=CODES[-1]; panel("Verwalten"); click(A,"Neuen Notfallcode erzeugen",exact=True,ctype="Button"); time.sleep(1.2); visible("Weiter"); put(A,0,MASTER); click(A,"Weiter",exact=True,ctype="Button"); code=shown(); visible("Ich habe ihn aufgeschrieben"); click(A,"Ich habe ihn",ctype="Button"); time.sleep(1); keyboard.send_keys(code,pause=.03); time.sleep(.5); click(A,"Code wechseln",exact=True,ctype="Button"); ok(f"Wechsel {i+1}", has(A,"Neuer Notfallcode gilt",15)); CODES.append(code)

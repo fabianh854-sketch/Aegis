@@ -1,6 +1,6 @@
 import traceback, json, re, win32clipboard, win32con, win32file, win32gui, win32process
 from drv import *
-NEU=r"C:\out\neu"; ALT=r"C:\out\alt"; PART=sys.argv[1]; OLDV={"von036":"0.3.6","von037":"0.3.7","von038":"0.3.8","von039":"0.3.9","von040":"0.4.0","von041":"0.4.1"}.get(PART,"0.4.2"); OLDSETUP=rf"C:\old\aegis-v{OLDV}-setup.exe"; STATE=LOCAL/"Aegis"/"vault-state.dat"
+NEU=r"C:\out\neu"; ALT=r"C:\out\alt"; PART=sys.argv[1]; OLDV={"von036":"0.3.6","von037":"0.3.7","von038":"0.3.8","von039":"0.3.9","von040":"0.4.0","von041":"0.4.1"}.get(PART,"@REL@"); OLDSETUP=rf"C:\old\aegis-v{OLDV}-setup.exe"; STATE=LOCAL/"Aegis"/"vault-state.dat"
 S="Aegis Setup"; U="Aegis deinstallieren"; A="Aegis"
 MASTER="Probe-Tresor-2026!"; WEAK="240812"; PIN="739164"; SECRET="Geheim-Wort-77x"
 LOCK=LOCAL/"Aegis"/"running.lock"
@@ -97,14 +97,14 @@ def s4_update_waehrend_aegis_laeuft():
     ok("alle alten Dateien unverändert, keine Reste", before=={p.name:sha(p) for p in DIR.iterdir()})
     close_window(A); ok("App lässt sich schließen", wait(lambda: not procs("aegis.exe"),10)); close_all()
     click(S,"Zurück",ctype="Button"); click(S,"Aktualisieren",ctype="Button")
-    ok("Update auf 0.4.3 gelungen", has(S,"0.4.3 ist installiert",30))
+    ok("Update auf 0.4.4 gelungen", has(S,"0.4.4 ist installiert",30))
     ok("neue Dateien richtig", all(sha(DIR/n)==sha(Path(NEU)/n) for n in("aegis.exe","aegis-updater.exe")) and len(list(DIR.iterdir()))==3, [p.name for p in DIR.iterdir()])
-    ok("Apps-Eintrag 0.4.3", reg()["DisplayVersion"]=="0.4.3")
+    ok("Apps-Eintrag 0.4.4", reg()["DisplayVersion"]=="0.4.4")
     wizard_end()
 def p1_erster_start():
     win(A,30); shot("start"); q=oeffnen(MASTER)
-    if OLDV=="0.3.6": ok("0.4.3 fragt beim ersten Mal nach dem Tresor von 0.3.6", q)
-    else: ok(f"0.4.3 öffnet den Tresor von {OLDV} ohne Rückfrage", not q)
+    if OLDV=="0.3.6": ok("0.4.4 fragt beim ersten Mal nach dem Tresor von 0.3.6", q)
+    else: ok(f"0.4.4 öffnet den Tresor von {OLDV} ohne Rückfrage", not q)
     ok(f"Eintrag aus {OLDV} ist da, ohne PIN-Frage", has(A,"Testkonto",20) and "PIN" not in alltext(), alltext()); shot("liste"); ok("Stand gemerkt", STATE.is_file())
 def p2_zweiter_start():
     schliessen(); start_app(); ok("zweiter Start ohne Rückfrage", not oeffnen(MASTER) and has(A,"Testkonto",20), alltext())
@@ -113,7 +113,7 @@ def s5_grundfunktionen():
     ok("Update-Prüfung gegen GitHub: aktuell", wait(lambda: json.loads((DATA/"update.json").read_text("utf-8")).get("status")=="none",30), (DATA/"update.json").read_text("utf-8"))
     ok("Symbol in der Seitenleiste meldet „aktuell“", find(A,"Updates: Aegis ist aktuell",20,exact=True,ctype="Button") is not None, alltext()); ok("„Aktuell“ steht nicht mehr in der Titelleiste", "Text:Aktuell" not in texts(A))
     e=find(A,"Updates: ",5,ctype="Button"); q=win(A).rectangle(); y=(e.rectangle().top+e.rectangle().bottom)//2-q.top; ok("Symbol steht über „Sperren“", abs(y-468)<=2, y)
-    click(A,"Updates: ",ctype="Button"); time.sleep(.6); shot("update-karte"); t=alltext(); ok("Karte zeigt Version und letzte Prüfung", "Installiert ist v0.4.3" in t and "Zuletzt geprüft" in t and "Jetzt aktualisieren" not in t, t)
+    click(A,"Updates: ",ctype="Button"); time.sleep(.6); shot("update-karte"); t=alltext(); ok("Karte zeigt Version und letzte Prüfung", "Installiert ist v0.4.4" in t and "Zuletzt geprüft" in t and "Jetzt aktualisieren" not in t, t)
     keyboard.send_keys("{ESC}"); time.sleep(.8); ok("Esc schließt die Karte", "Zuletzt geprüft" not in alltext())
     click(A,"Details",ctype="Button"); click(A,"Anzeigen"); time.sleep(.5); shot("details")
     v=[e.iface_value.CurrentValue for e in edits(A)]; ok("Passwort und Notiz unverändert", SECRET in v and "Notiz bleibt da" in v and "fabelwesen" in v, v)
@@ -228,7 +228,7 @@ def uninstall(all_=False, running=False):
 def s10_deinstallieren_mit_tresor_behalten():
     start_app(); uninstall(running=True); ok("Tresor bleibt erhalten", (DATA/"vault.aegis").is_file())
 def s11_neu_installieren_und_alter_tresor():
-    wizard(NEU+r"\setup.exe"); ok("Neuinstallation 0.4.3", has(S,"ist installiert",30)); wizard_end(); win(A,30)
+    wizard(NEU+r"\setup.exe"); ok("Neuinstallation 0.4.4", has(S,"ist installiert",30)); wizard_end(); win(A,30)
     ok("Desktop-Verknüpfung nur auf Wunsch", LNK.exists() and not DESK.exists())
     ok("alter Tresor öffnet nach Neuinstallation", (print("Rückfrage:", oeffnen("Neues-Probe-Wort-9!","604913")) or has(A,"Testkonto",20)), alltext()); close_window(A); wait(lambda: not procs("aegis.exe"),10); close_all()
 def s12_alles_loeschen(): uninstall(all_=True); ok("Tresor, Einstellungen und Stand gelöscht", not DATA.exists() and not STATE.exists())
@@ -243,11 +243,11 @@ def s13_installer():
     ok("dabei nichts geändert", before=={p.name:(sha(p),p.stat().st_mtime_ns) for p in DIR.iterdir()}); close_all(); click(S,"Zurück",ctype="Button"); click(S,"Aktualisieren",ctype="Button"); ok("Update", has(S,"ist installiert",30)); ok("keine Reste", len(list(DIR.iterdir()))==3); wizard_end(start=False); time.sleep(1); subprocess.Popen([Z]); win(A,40); time.sleep(5); uninstall(running=True)
     wizard(P); ok("wieder installiert", has(S,"ist installiert",30)); wizard_end(); win(A,30); time.sleep(5); uninstall(all_=True, running=True)
 def l1_einrichten():
-    wizard(NEU+r"\setup.exe", desktop=True); ok("Installation 0.4.3", has(S,"ist installiert",30)); wizard_end(); win(A,30)
+    wizard(NEU+r"\setup.exe", desktop=True); ok("Installation 0.4.4", has(S,"ist installiert",30)); wizard_end(); win(A,30)
     find(A,"bestätigen",45); shot("ersteinrichtung")
     put(A,0,"Passwort1234"); put(A,1,"Passwort1234"); keyboard.send_keys("{ENTER}"); ok("leicht erratbares Master-Passwort wird abgelehnt", has(A,"Zu leicht zu erraten",10) and not (DATA/"vault.aegis").exists(), alltext()); shot("zu-leicht")
     put(A,0,MASTER); put(A,1,MASTER); keyboard.send_keys("{ENTER}"); find(A,"PIN festlegen",60); put(A,0,PIN); put(A,1,PIN); keyboard.send_keys("{ENTER}")
-    click(A,"Neuer Eintrag",30,ctype="Button"); put(A,0,"Testkonto"); put(A,2,SECRET); click(A,"Speichern",ctype="Button"); ok("0.4.3 frisch: Eintrag gespeichert", has(A,"Testkonto"))
+    click(A,"Neuer Eintrag",30,ctype="Button"); put(A,0,"Testkonto"); put(A,2,SECRET); click(A,"Speichern",ctype="Button"); ok("0.4.4 frisch: Eintrag gespeichert", has(A,"Testkonto"))
 def wheel(delta):
     ctypes.windll.user32.mouse_event(0x800,0,0,ctypes.c_ulong(delta & 0xffffffff),0)
 def tops():
@@ -344,7 +344,7 @@ def l9_groessengrenze():
         start_app(); skip_splash(); find(A,"Tresor entsperren",15); put(A,0,MASTER); keyboard.send_keys("{ENTER}"); ok("Datei über 64 MB wird gemeldet und nicht geöffnet", has(A,"größer als 64 MB",30) and not find(A,"Testkonto",1), alltext()); shot("zu-gross"); schliessen()
     finally: close_all(); v.write_bytes(gut)
     start_app(); master_unlock(); ok("mit der echten Datei öffnet Aegis wieder", has(A,"Testkonto",20), alltext()[:300])
-def u1_neuer_updater_holt_echtes_042():
+def u1_neuer_updater_holt_echtes_letztes_release():
     wizard(ALT+r"\setup.exe"); ok("Installation (als 0.4.1 ausgegeben)", has(S,"ist installiert",30)); wizard_end(); win(A,30)
     ok("installiert ist der neue Bau", sha(DIR/"aegis-updater.exe")==sha(ALT+r"\aegis-updater.exe"))
     # „Später“ muss genau dort erscheinen, wo „Überspringen“ war. Die Suche dauert nur kurz, deshalb mehrere Versuche.
@@ -364,8 +364,8 @@ def u1_neuer_updater_holt_echtes_042():
     if skip: ok("„Später“ steht genau an der Stelle von „Überspringen“", max(abs(a-b) for a,b in zip(skip,mid(later)))<=2, (skip,mid(later)))
     else: print("HINWEIS: „Überspringen“ war nie zu sehen, Stelle nicht verglichen")
     ok("Update wird angeboten", has(A,"Jetzt aktualisieren",45), alltext()); click(A,"Später",exact=True,ctype="Button"); has(A,"Master-Passwort festlegen",15)
-    N="Updates: Update auf v0.4.2 verfügbar"; ok("nach „Später“ zeigt das Symbol das Update", find(A,N,10,exact=True,ctype="Button") is not None, alltext()); shot("symbol-update")
-    vor=sha(DIR/"aegis.exe"); click(A,N,exact=True,ctype="Button"); time.sleep(4); shot("karte-update"); t=alltext(); ok("Klick öffnet nur die Karte mit beiden Versionen", "v0.4.1" in t and "v0.4.2" in t and "Jetzt aktualisieren" in t and sha(DIR/"aegis.exe")==vor and len(procs("aegis.exe"))==1, t)
+    N="Updates: Update auf v@REL@ verfügbar"; ok("nach „Später“ zeigt das Symbol das Update", find(A,N,10,exact=True,ctype="Button") is not None, alltext()); shot("symbol-update")
+    vor=sha(DIR/"aegis.exe"); click(A,N,exact=True,ctype="Button"); time.sleep(4); shot("karte-update"); t=alltext(); ok("Klick öffnet nur die Karte mit beiden Versionen", "v0.4.1" in t and "v@REL@" in t and "Jetzt aktualisieren" in t and sha(DIR/"aegis.exe")==vor and len(procs("aegis.exe"))==1, t)
     import shutil; shutil.copytree(ALT, r"C:\t\zweiter"); alt_pid=procs("aegis.exe")[0].pid
     click(A,"Jetzt aktualisieren",ctype="Button"); art=""; end=time.time()+40
     while time.time()<end and not art.startswith("update "):
@@ -375,8 +375,8 @@ def u1_neuer_updater_holt_echtes_042():
     # Während der Updater lädt, startet jemand Aegis aus einem anderen Ordner.
     p=subprocess.Popen([r"C:\t\zweiter\aegis.exe"]); ok("Updater hält die Sperre, das alte Aegis ist beendet", art.startswith("update ") and not psutil.pid_exists(alt_pid), art)
     ok("Hinweis während des Updates", wait(lambda: any("aktualisiert" in x and "startet danach von selbst" in x for x in dialog(p.pid)),15), dialog(p.pid)); shot("hinweis-update"); schliesse_dialog(p.pid); ok("Hinweis zu, kein zweites Aegis", wait(lambda: p.poll()==0,10))
-    ok("aegis.exe ist das echte 0.4.2", wait(lambda: sha(DIR/"aegis.exe")==sha(r"C:\old42\aegis.exe"),120)); ok("Updater ist der echte 0.4.2", wait(lambda: sha(DIR/"aegis-updater.exe")==sha(r"C:\old42\aegis-updater.exe"),20))
-    ok("App startet neu", wait(lambda: len(procs("aegis.exe"))==1,30)); ok("Apps-Eintrag 0.4.2", wait(lambda: reg()["DisplayVersion"]=="0.4.2",20), reg()["DisplayVersion"])
+    ok("aegis.exe ist das echte @REL@", wait(lambda: sha(DIR/"aegis.exe")==sha(r"C:\oldrel\aegis.exe"),120)); ok("Updater ist der echte @REL@", wait(lambda: sha(DIR/"aegis-updater.exe")==sha(r"C:\oldrel\aegis-updater.exe"),20))
+    ok("App startet neu", wait(lambda: len(procs("aegis.exe"))==1,30)); ok("Apps-Eintrag @REL@", wait(lambda: reg()["DisplayVersion"]=="@REL@",20), reg()["DisplayVersion"])
 def u2_updater_bei_laufendem_aegis():
     # Aegis läuft (wieder), wenn der Updater ersetzen will: Er darf nichts anfassen.
     schliessen(); T=Path(r"C:\t\zweiter"); vor={p.name:sha(p) for p in T.iterdir()}
@@ -384,7 +384,7 @@ def u2_updater_bei_laufendem_aegis():
     subprocess.run([str(T/"aegis-updater.exe"),"--install","--wait-pid","4294967292"],timeout=60); st=json.loads((DATA/"update.json").read_text("utf-8")); print(st, f"{time.time()-t:.1f} s")
     ok("Updater bricht bei laufendem Aegis ab", "nicht rechtzeitig beendet" in st.get("message",""), st); ok("nichts ersetzt, weiter ein Aegis", vor=={p.name:sha(p) for p in T.iterdir()} and len(procs("aegis.exe"))==1); close_all()
 def u3_klick_ohne_update():
-    # Aegis (als 0.4.1) bietet das echte 0.4.2 an. Bis zum Klick wird der Updater durch 0.4.3 ersetzt: Für ihn gibt es nichts Neueres.
+    # Aegis (als 0.4.1) bietet das echte @REL@ an. Bis zum Klick wird der Updater durch 0.4.4 ersetzt: Für ihn gibt es nichts Neueres.
     import shutil
     for n in("aegis.exe","aegis-updater.exe"): shutil.copy(ALT+"\\"+n, DIR/n)
     (DATA/"update.json").unlink(missing_ok=True)  # Fehler aus u2, stünde sonst statt des Updates am Symbol
@@ -408,10 +408,10 @@ PARTS={"main":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,s5_gru
  "bremse":[l1_einrichten,l8_pin_aendern_bremst,l7_master_aendern_bremst],
  "lock":[l1_einrichten,l2_liste_rollt,l3_meldungen,l4_weiches_scrollen,l5_doppelter_start,l6_karte_verschluesselung,s7_auto_sperre_minimiert,s7a_sperrzeit_eine_minute,l8_pin_aendern_bremst,l9_groessengrenze,l7_master_aendern_bremst],"setup":[s13_installer],
  "zusatz":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,z1_update_aendert_nichts,z2_einschalten,z3_neustart,z4_anzeigen_und_auto_sperre],
- "zusatz2":[l1_einrichten,z2_einschalten,z5_altes_aegis,z7_wechseln,z8_datei_ohne_nummer,z6_fremdes_konto,z9_ausschalten],
+ "zusatz2":[l1_einrichten,z2_einschalten,z5_altes_aegis,z7_wechseln,z8_datei_ohne_nummer,z6_fremdes_konto,z10_backup_ohne_nummer_und_reste,z9_ausschalten],
  "zusatz3":[l1_einrichten,z2_einschalten,b1_pin_bremse_beim_anzeigen,b2_vorbereitet_dann_master_neu,b3_master_bremse],
  "oft":[l1_einrichten,z2_einschalten,w1_oft_wiederholen],
- "neupc":[l1_einrichten,z2_einschalten,n1_nummer_fehlt,n2_neuer_pc,n3_deinstallieren_behaelt,n4_tresor_loeschen,n5_alles_loeschen],"upd":[u1_neuer_updater_holt_echtes_042,u2_updater_bei_laufendem_aegis,u3_klick_ohne_update]}
+ "neupc":[l1_einrichten,z2_einschalten,n1_nummer_fehlt,n2_neuer_pc,n3_deinstallieren_behaelt,n4_tresor_loeschen,n5_alles_loeschen],"upd":[u1_neuer_updater_holt_echtes_letztes_release,u2_updater_bei_laufendem_aegis,u3_klick_ohne_update]}
 import zusatz; zusatz.__dict__.update({k:v for k,v in globals().items() if not k.startswith("__")})
 for f in PARTS[PART]: section(f)
 finish()

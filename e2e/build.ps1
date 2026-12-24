@@ -14,11 +14,11 @@ function Bau($v,$out) {
   Copy-Item "$target\release\aegis-setup.exe" "$out\setup.exe"; Copy-Item $p\* $out
 }
 Invoke-Native cargo @('fetch','--locked')
-(Get-Content Cargo.toml -Raw).Replace('version = "0.4.2"','version = "0.4.3"') | Set-Content Cargo.toml -NoNewline
+((Get-Content Cargo.toml -Raw) -replace '(?m)^version = "[\d.]+"','version = "0.4.4"') | Set-Content Cargo.toml -NoNewline
 Invoke-Native cargo @('update','--workspace','--offline')
-Bau '0.4.3' 'C:\out\neu'
-# Derselbe Stand, nur als 0.4.1 ausgegeben: So muss der neue Updater das echte Release 0.4.2 holen.
-(Get-Content Cargo.toml -Raw).Replace('version = "0.4.3"','version = "0.4.1"') | Set-Content Cargo.toml -NoNewline
+Bau '0.4.4' 'C:\out\neu'
+# Derselbe Stand, nur als 0.4.1 ausgegeben: So muss der neue Updater das letzte echte Release holen.
+((Get-Content Cargo.toml -Raw) -replace '(?m)^version = "[\d.]+"','version = "0.4.1"') | Set-Content Cargo.toml -NoNewline
 Invoke-Native cargo @('update','--workspace','--offline')
 Bau '0.4.1' 'C:\out\alt'
 Write-Host '== Gegenprobe: das echte v0.3.6 muss durchfallen =='
