@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use aegis_core::{AegisError, Backup, Unconfirmed, VaultFiles, VaultInfo};
+use aegis_core::{AegisError, Backup, Session, Unconfirmed, VaultFiles, VaultInfo};
 use aegis_ui::theme;
 use eframe::egui;
 use zeroize::Zeroize;
@@ -22,7 +22,12 @@ use super::{
     },
     AegisApp,
 };
-use crate::{attempts::MasterFailure, local_time, pin_rules, settings::LockAfter, task::Task};
+use crate::{
+    attempts::{countdown, MasterFailure},
+    local_time, pin_rules,
+    settings::LockAfter,
+    task::Task,
+};
 
 /// Steht an der Stelle des Sperrbildschirms, bis der Nutzer zurückgeht oder bestätigt.
 pub(super) enum Gate {
@@ -195,6 +200,35 @@ impl AegisApp {
         self.set_status(text, true);
     }
 
+    /// Versuch mit einem Master-Passwort bei offenem Tresor. Alle Stellen zählen gemeinsam und mit denselben
+    /// Wartezeiten wie beim Wiederherstellen, damit es sich hier nicht schneller raten lässt als im
+    /// Sperrbildschirm. Nicht dessen Zähler: Den setzt schon das Entsperren mit der PIN zurück, und er kann
+    /// zum Löschen des Tresors führen. `None`: Wartezeit oder falsch, die Meldung dazu steht dann schon da.
+    pub(super) fn try_open_master<T>(
+        &mut self,
+        now: Instant,
+        attempt: impl FnOnce(&mut Session) -> Result<T, AegisError>,
+    ) -> Option<Result<T, AegisError>> {
+        let (Ok(files), Some(session)) = (&self.files, &mut self.session) else { return None };
+        let (key, clock) = (attempts_key(files), SystemTime::now());
+        self.restore_attempts.refresh(&key, now, clock);
+        if let Some(left) = self.restore_attempts.waiting(now) {
+            self.set_status(format!("Nächster Versuch in {}", countdown(left)), true);
+            return None;
+        }
+        self.restore_attempts.begin(&key, now, clock);
+        let result = attempt(session);
+        match result {
+            Ok(_) => self.restore_attempts.clear(&key),
+            Err(AegisError::WrongPassword) => {
+                self.set_restore_failure("Falsches Master-Passwort");
+                return None;
+            }
+            Err(_) => self.restore_attempts.cancel(&key),
+        }
+        Some(result)
+    }
+
     pub(super) fn show_backup(&mut self, ctx: &egui::Context, backup: Backup) {
         let stand = match &self.gate {
             Some(Gate::Form(Form { source: Some(source), .. })) => stand_text(&backup.info(), source),
@@ -250,7 +284,7 @@ impl AegisApp {
         }
     }
 
-    fn enter_restored(&mut self, ctx: &egui::Context, session: aegis_core::Session, now: Instant) {
+    fn enter_restored(&mut self, ctx: &egui::Context, session: Session, now: Instant) {
         if let Ok(files) = &self.files {
             self.restore_attempts.clear(&attempts_key(files));
         }

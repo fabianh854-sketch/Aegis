@@ -565,17 +565,33 @@ mod tests {
         }
     }
 
-    #[test]
-    fn opens_v1_file_written_like_v0_0_8() {
-        let files = temp_files("s_v1");
-        let path = files.vault.clone();
+    /// Schreibt `json` verschlüsselt mit dem Passwort „master“ als Tresordatei.
+    fn write_sealed(files: &VaultFiles, json: &[u8]) {
         let header = Header { params: fast(), salt: [7; 16], nonce: [9; 24] };
         let encoded = header.encode();
         let key = derive_key(b"master", &header.salt, &header.params).unwrap();
-        let json = serde_json::to_vec(&with_entry("Alt")).unwrap();
         let mut file = encoded.to_vec();
-        file.extend_from_slice(&seal(&key, &header.nonce, &encoded, &json).unwrap());
-        fs::write(&path, file).unwrap();
+        file.extend_from_slice(&seal(&key, &header.nonce, &encoded, json).unwrap());
+        fs::write(&files.vault, file).unwrap();
+    }
+
+    /// serde_json zitiert unpassende Werte im Fehlertext; der steht sonst in der Oberfläche.
+    #[test]
+    fn unreadable_content_is_not_quoted_in_the_error() {
+        let files = temp_files("s_quote");
+        for json in [r#"{"entries":"geheim"}"#, r#"{"entries":[{"title":"Bank","favorite":"geheim"}]}"#] {
+            write_sealed(&files, json.as_bytes());
+            let Err(e) = Session::open(&files, b"master") else { panic!("nicht lesbar") };
+            assert!(matches!(e, AegisError::Json));
+            assert!(!format!("{e} {e:?}").contains("geheim"), "{e} {e:?}");
+            assert!(std::error::Error::source(&e).is_none(), "auch nicht über die Ursache");
+        }
+    }
+
+    #[test]
+    fn opens_v1_file_written_like_v0_0_8() {
+        let files = temp_files("s_v1");
+        write_sealed(&files, &serde_json::to_vec(&with_entry("Alt")).unwrap());
         // Der Stand ist unbekannt: Nach der Bestätigung ist alles da und die Datei bekommt einen Stand.
         let Opened::Unknown(unknown) = Session::open(&files, b"master").unwrap() else { panic!("ohne Rückfrage") };
         assert_eq!(unknown.info(), VaultInfo { saved_at: None, entries: 1 });

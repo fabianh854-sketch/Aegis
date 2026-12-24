@@ -16,7 +16,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use aegis_ui::theme;
+use aegis_ui::{icons, theme};
 use eframe::egui;
 use wizard::{Mode, Wizard};
 
@@ -63,10 +63,7 @@ fn main() -> eframe::Result {
             .with_resizable(false)
             .with_decorations(false)
             .with_transparent(true)
-            .with_icon(
-                eframe::icon_data::from_png_bytes(include_bytes!("../../aegis-app/assets/icon/aegis-256.png"))
-                    .expect("gültiges PNG"),
-            ),
+            .with_icon(icons::app_icon()),
         // Wie in der App: sonst werden die Ecken außerhalb der Rundung sichtbar.
         dithering: false,
         ..Default::default()

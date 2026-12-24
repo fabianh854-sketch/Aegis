@@ -41,13 +41,12 @@ pub fn install_fonts(ctx: &egui::Context) {
     use egui::{FontData, FontDefinitions};
 
     let mut fonts = FontDefinitions::default();
-    let files: [(&str, &'static [u8]); 6] = [
+    let files: [(&str, &'static [u8]); 5] = [
         ("plex_sans", include_bytes!("../../aegis-app/assets/fonts/IBMPlexSans-Regular.ttf")),
         ("plex_sans_medium", include_bytes!("../../aegis-app/assets/fonts/IBMPlexSans-Medium.ttf")),
         ("plex_mono", include_bytes!("../../aegis-app/assets/fonts/IBMPlexMono-Regular.ttf")),
         ("plex_mono_medium", include_bytes!("../../aegis-app/assets/fonts/IBMPlexMono-Medium.ttf")),
         ("source_serif", include_bytes!("../../aegis-app/assets/fonts/SourceSerif4-Regular.ttf")),
-        ("source_serif_semibold", include_bytes!("../../aegis-app/assets/fonts/SourceSerif4-Semibold.ttf")),
     ];
     for (name, bytes) in files {
         fonts.font_data.insert(name.to_owned(), FontData::from_static(bytes));
@@ -239,6 +238,16 @@ pub fn card() -> egui::Frame {
         .stroke(Stroke::new(1.0_f32, BORDER))
         .rounding(Rounding::same(12.0))
         .inner_margin(Margin::same(CARD_PADDING))
+}
+
+/// Karte, die über dem Fenster schwebt, z. B. die Liste der Meldungen.
+pub fn floating_card() -> egui::Frame {
+    card().shadow(egui::epaint::Shadow {
+        offset: egui::vec2(0.0, 6.0),
+        blur: 24.0,
+        spread: 0.0,
+        color: Color32::from_black_alpha(140),
+    })
 }
 
 /// Rötliche Karte für Warnungen und Fehler, die mehr als eine kurze Zeile brauchen.
