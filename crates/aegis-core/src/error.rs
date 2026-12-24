@@ -28,6 +28,10 @@ pub enum AegisError {
     #[error("Das Passwort stimmt, aber die Tresordatei ist beschädigt. Im selben Ordner liegt eine Sicherung (vault.aegis.bak)")]
     Damaged,
 
+    /// Das Passwort passt zum Tresor oder seiner Sicherung, aber das gewählte Backup lässt sich damit nicht öffnen.
+    #[error("Das Passwort passt zum Tresor, aber nicht zum Backup. Wahrscheinlich ist die Backup-Datei beschädigt")]
+    BackupDamaged,
+
     #[error("Ungültiges Dateiformat")]
     Format,
 
