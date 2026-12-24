@@ -159,6 +159,10 @@ mod tests {
         fn PeekMessageW(m: *mut [usize; 8], h: HWND, a: u32, b: u32, r: u32) -> i32;
         fn DispatchMessageW(m: *const [usize; 8]) -> isize;
     }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentThreadId() -> u32;
+    }
     unsafe extern "system" fn cbt(code: i32, _: usize, _: isize) -> isize {
         isize::from(code == 5) // HCBT_ACTIVATE
     }
@@ -184,7 +188,7 @@ mod tests {
                 if art != "ohne-cloak" { set(w, DWMWA_CLOAK, true); }
                 match art {
                     "haken" => {
-                        let h = SetWindowsHookExW(5, cbt, none, windows_sys::Win32::System::Threading::GetCurrentThreadId());
+                        let h = SetWindowsHookExW(5, cbt, none, GetCurrentThreadId());
                         assert!(!h.is_null());
                         ShowWindow(w, SW_SHOWNOACTIVATE);
                         UnhookWindowsHookEx(h);
