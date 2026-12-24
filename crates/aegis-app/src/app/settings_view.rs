@@ -23,7 +23,9 @@ impl AegisApp {
     pub(super) fn settings_view(&mut self, ui: &mut egui::Ui) {
         let mut change_master = false;
         let mut change_pin = false;
-        let master_waiting = self.restore_attempts.waiting(Instant::now());
+        let now = Instant::now();
+        let master_waiting = self.restore_attempts.waiting(now);
+        let pin_waiting = if self.pin_forgotten { master_waiting } else { self.pin_guard.waiting(now) };
         ui.label(theme::page_title("Einstellungen"));
         // Kein Abstand nötig: Die Zeilen bringen oben schon 16 px mit.
 
@@ -144,7 +146,7 @@ impl AegisApp {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 16.0;
-                        change_pin = save_button(ui, master_waiting.filter(|_| self.pin_forgotten));
+                        change_pin = save_button(ui, pin_waiting);
                         let label = if self.pin_forgotten { "Doch mit aktueller PIN" } else { "PIN vergessen?" };
                         if ui.add(theme::link_button(label, theme::ACCENT, 13.0)).clicked() {
                             self.pin_forgotten = !self.pin_forgotten;
@@ -273,7 +275,8 @@ impl AegisApp {
                 self.new_master_confirm.zeroize();
                 forget_text_edits(ctx, &[NEW_MASTER_ID, NEW_MASTER_CONFIRM_ID]);
                 self.show_master_form = false;
-                // Neuer Schlüssel: die PIN-Sperre enthielte sonst noch den alten.
+                self.pin_guard.reset(); // wie nach dem Entsperren mit dem Master-Passwort
+                                        // Neuer Schlüssel: die PIN-Sperre enthielte sonst noch den alten.
                 self.start_pin_wrap(ctx);
                 match outcome {
                     MasterChange::Complete => self.set_saved_status("Master-Passwort geändert"),
@@ -292,7 +295,7 @@ impl AegisApp {
     }
 }
 
-/// „Speichern“; nach zu vielen falschen Master-Passwörtern steht dort die Restzeit. `true` bei einem Klick.
+/// „Speichern“; nach zu vielen falschen Eingaben steht dort die Restzeit. `true` bei einem Klick.
 fn save_button(ui: &mut egui::Ui, waiting: Option<Duration>) -> bool {
     match waiting {
         Some(left) => {

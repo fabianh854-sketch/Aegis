@@ -15,19 +15,14 @@ use zeroize::Zeroize;
 use super::{
     pin::WRONG_PIN_LENGTH,
     secret_fields::{forget_text_edits, keep_digits, password_input, pin_input, UNLOCK_PASSWORD_ID, UNLOCK_PIN_ID},
-    unlock::{retry_text, wait_notice, UnlockKind, Unlocked},
+    unlock::{retry_text, wait_notice, wait_text, UnlockKind, Unlocked},
     widgets::{
         field_label, lock_card, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
         LOCK_MESSAGE_GAP, LOCK_TOP,
     },
     AegisApp,
 };
-use crate::{
-    attempts::{countdown, MasterFailure},
-    local_time, pin_rules,
-    settings::LockAfter,
-    task::Task,
-};
+use crate::{attempts::MasterFailure, local_time, pin_rules, settings::LockAfter, task::Task};
 
 /// Steht an der Stelle des Sperrbildschirms, bis der Nutzer zurückgeht oder bestätigt.
 pub(super) enum Gate {
@@ -213,7 +208,7 @@ impl AegisApp {
         let (key, clock) = (attempts_key(files), SystemTime::now());
         self.restore_attempts.refresh(&key, now, clock);
         if let Some(left) = self.restore_attempts.waiting(now) {
-            self.set_status(format!("Nächster Versuch in {}", countdown(left)), true);
+            self.set_status(wait_text(left), true);
             return None;
         }
         self.restore_attempts.begin(&key, now, clock);

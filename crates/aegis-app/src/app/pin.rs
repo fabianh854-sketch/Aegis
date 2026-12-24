@@ -12,14 +12,14 @@ use super::{
         forget_text_edits, keep_digits, pin_input, CURRENT_PIN_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, PIN_MASTER_ID,
         UNLOCK_PIN_ID,
     },
-    unlock::{wait_notice, UnlockKind, Unlocked},
+    unlock::{retry_text, wait_notice, wait_text, UnlockKind, Unlocked},
     widgets::{
         field_label, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
         LOCK_MESSAGE_GAP, LOCK_TOP,
     },
     AegisApp,
 };
-use crate::{pin_rules, task::Task};
+use crate::{attempts::PinFailure, pin_rules, task::Task};
 
 /// Meldung für eine Eingabe, die gar keine PIN sein kann. Sie kostet keinen Versuch.
 pub(super) const WRONG_PIN_LENGTH: &str = "Eine PIN hat 6 bis 12 Ziffern";
@@ -185,22 +185,20 @@ impl AegisApp {
 
     /// Speichert eine neue PIN im Tresor, wenn `proof` stimmt.
     pub(super) fn save_pin(&mut self, ctx: &egui::Context, proof: PinProof, now: Instant) {
-        let Some(session) = self.session.as_ref() else { return };
-        let current_ok = session.check_pin(self.current_pin.as_bytes()).is_ok();
-        self.current_pin.zeroize();
-        forget_text_edits(ctx, &[CURRENT_PIN_ID]);
-        if proof == PinProof::CurrentPin && !current_ok {
-            self.set_status("Aktuelle PIN ist falsch", true);
-            return;
-        }
-        // Vor dem Master-Passwort prüfen: Ein Tippfehler in der neuen PIN soll keinen Versuch kosten.
+        // Zuerst die neue PIN: Ein Tippfehler darin soll keinen Versuch kosten.
         if let Err(msg) = validate_new_pin(&self.new_pin, &self.new_pin_confirm) {
             self.set_status(msg, true);
             return;
         }
-        if proof == PinProof::Master && !self.pin_master_ok(ctx, now) {
+        let allowed = match proof {
+            PinProof::FirstSetup => true,
+            PinProof::CurrentPin => self.current_pin_ok(ctx, now),
+            PinProof::Master => self.pin_master_ok(ctx, now),
+        };
+        if !allowed {
             return;
         }
+        self.pin_guard.reset();
         let Some(session) = self.session.as_ref() else { return };
         let mut candidate = session.vault().clone();
         candidate.pin = Some(self.new_pin.to_string());
@@ -213,6 +211,47 @@ impl AegisApp {
             self.start_pin_wrap(ctx);
             self.set_saved_status(if proof == PinProof::FirstSetup { "PIN festgelegt" } else { "PIN geändert" });
         }
+    }
+
+    /// Prüft die aktuelle PIN. Falsche zählen zusammen mit denen im Sperrbildschirm: Sonst ließe sie sich
+    /// bei offenem Tresor schneller raten.
+    fn current_pin_ok(&mut self, ctx: &egui::Context, now: Instant) -> bool {
+        const BLOCKED: &str = "Zu viele falsche PINs – bitte „PIN vergessen?“ wählen";
+        let Some(session) = &self.session else { return false };
+        if self.pin_guard.blocked() {
+            self.set_status(BLOCKED, true);
+            return false;
+        }
+        if let Some(left) = self.pin_guard.waiting(now) {
+            self.set_status(wait_text(left), true);
+            return false;
+        }
+        if !pin_rules::is_well_formed(&self.current_pin) {
+            self.set_status(WRONG_PIN_LENGTH, true);
+            return false;
+        }
+        let pin = std::mem::take(&mut self.current_pin);
+        forget_text_edits(ctx, &[CURRENT_PIN_ID]);
+        let right = session.check_pin(pin.as_bytes()).is_ok();
+        if !right {
+            self.wrong_pin("Aktuelle PIN ist falsch", BLOCKED, now);
+        }
+        right
+    }
+
+    /// Zählt eine falsche PIN und meldet, wie es weitergeht; `blocked`, wenn keine PIN mehr hilft.
+    pub(super) fn wrong_pin(&mut self, what: &str, blocked: &str, now: Instant) {
+        let text = match self.pin_guard.fail(now) {
+            PinFailure::Retry { left, then } => retry_text(what, left, then, "hilft nur noch das Master-Passwort"),
+            PinFailure::Wait(_) => format!("{} falsche PINs", self.pin_guard.failures()),
+            PinFailure::Blocked => {
+                // Sperre verwerfen: ab jetzt geht es nur noch mit dem Master-Passwort.
+                self.pin_lock = None;
+                self.pin_wrap = None;
+                blocked.to_string()
+            }
+        };
+        self.set_status(text, true);
     }
 
     /// „PIN vergessen?“: Prüft das Master-Passwort und zählt Fehlversuche.
