@@ -200,9 +200,9 @@ try {
     Write-Host ''
     Write-Host '== Änderungen seit dem letzten Release ==' -ForegroundColor Cyan
     Write-Host "Vorheriges Release: $prevTag  ->  neu: $Tag" -ForegroundColor Cyan
-    Invoke-Native git @('-c', 'core.quotepath=off', 'log', '--format=%h %an %s', "$prevTag..HEAD")
+    Invoke-Native git @('--no-pager', '-c', 'core.quotepath=off', 'log', '--format=%h %an %s', "$prevTag..HEAD")
     Write-Host ''
-    Invoke-Native git @('diff', '--stat', $prevTag, 'HEAD')
+    Invoke-Native git @('--no-pager', 'diff', '--stat', $prevTag, 'HEAD')
     Write-Host ''
     Write-Host 'Alles, was jetzt signiert wird, ist genau dieser Stand. Jeder Commit und jede Änderung oben muss von dir stammen oder von dir geprüft sein.' -ForegroundColor Yellow
     $answer = Read-Host 'Zum Fortfahren genau "geprüft" eingeben'
