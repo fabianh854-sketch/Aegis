@@ -1,6 +1,6 @@
 //! `aegis-updater.exe`: einziges Programm von Aegis mit Netzwerkzugriff (nur über curl.exe).
 //!
-//! `--check` prüft auf Updates und schreibt `update.json`;
+//! `--check` prüft auf Updates, schreibt `update.json` und erneuert eine veraltete Deinstallation;
 //! `--install --wait-pid <pid>` installiert ein geprüftes Update und startet Aegis neu.
 #![windows_subsystem = "windows"]
 
@@ -9,6 +9,7 @@ mod github;
 mod install;
 #[cfg(test)]
 mod testutil;
+mod uninstaller;
 
 use std::{
     path::{Path, PathBuf},
@@ -18,12 +19,13 @@ use std::{
 use aegis_update::{
     installed, instance,
     instance::{Claim, InstanceLock, Role},
-    now, staging_dir, status_path, write_status, Decision, KeySet, UpdateError, UpdateStatus, APP_EXE,
+    is_outdated_uninstaller, now, staging_dir, status_path, write_status, Decision, KeySet, UpdateError, UpdateStatus,
+    APP_EXE,
 };
 
 use crate::{
     fetch::{Curl, Fetch},
-    github::{check, check_releases},
+    github::{check_releases, Checked},
     install::{cleanup_old, download_verified, replace_files, restore_missing},
 };
 
@@ -79,13 +81,21 @@ fn target_dir() -> Result<PathBuf, UpdateError> {
     exe.parent().map(Path::to_path_buf).ok_or_else(|| UpdateError::Io("Programmordner unbekannt".into()))
 }
 
-fn run_check(fetch: &dyn Fetch) -> UpdateStatus {
-    if let Ok(target) = target_dir() {
-        cleanup_old(&target);
+fn run_check(fetch: &dyn Fetch) {
+    let target = target_dir();
+    if let Ok(target) = &target {
+        cleanup_old(target);
     }
-    match check(fetch, installed(), &KeySet::BUILT_IN, now()) {
-        Ok(decision) => status_from(&decision, now()),
-        Err(e) => error_status(&e, false),
+    match check_releases(fetch, installed(), &KeySet::BUILT_IN, now()) {
+        Ok(checked) => {
+            // Zuerst das Ergebnis: Aegis wartet darauf und soll vom Rest nichts merken.
+            save_status(&status_from(&checked.decision, now()));
+            if let Ok(target) = &target {
+                // Ein Fehler ist hier nicht zu melden: Bis es klappt, warnt Aegis vor der alten Deinstallation.
+                let _ = uninstaller::renew(fetch, target, &checked, installed(), &is_outdated_uninstaller);
+            }
+        }
+        Err(e) => save_status(&error_status(&e, false)),
     }
 }
 
@@ -100,7 +110,7 @@ enum Installed {
 /// Prüft erneut (update.json ist nicht vertrauenswürdig), lädt, prüft und ersetzt.
 fn install(fetch: &dyn Fetch, target: &Path) -> Result<Installed, UpdateError> {
     cleanup_old(target);
-    let (decision, releases) = check_releases(fetch, installed(), &KeySet::BUILT_IN, now())?;
+    let Checked { decision, releases, .. } = check_releases(fetch, installed(), &KeySet::BUILT_IN, now())?;
     let Decision::Available { manifest, .. } = decision else {
         return Ok(Installed::NotAvailable(status_from(&decision, now())));
     };
@@ -196,7 +206,7 @@ mod wait {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse_args(&args) {
-        Some(Command::Check) => save_status(&run_check(&Curl)),
+        Some(Command::Check) => run_check(&Curl),
         Some(Command::Install { wait_pid }) => run_install(&Curl, wait_pid),
         None => std::process::exit(2),
     }

@@ -1,6 +1,6 @@
 //! Manifest bauen, erneuern, signieren und prüfen, Installer signieren (ohne Dateizugriff, daher testbar).
 
-use aegis_update::{sha256_hex, verify, FileEntry, Manifest, Version, VALIDITY_SECS};
+use aegis_update::{setup_comment, setup_name, sha256_hex, verify, FileEntry, Manifest, Version, VALIDITY_SECS};
 use minisign::{PublicKey, SecretKey, SignatureBox};
 use std::io::Cursor;
 
@@ -85,7 +85,7 @@ pub fn previous_paths<'a>(
 
 /// Der Installer heißt immer `aegis-vX.Y.Z-setup.exe`. Der Name kommt in den signierten Kommentar.
 pub fn check_setup_name(file_name: &str, version: Version) -> Result<(), String> {
-    let expected = format!("aegis-v{version}-setup.exe");
+    let expected = setup_name(version);
     if file_name != expected {
         return Err(format!("Der Installer heißt {file_name}, erwartet wird {expected}."));
     }
@@ -106,7 +106,7 @@ pub fn sign_setup(
         return Err(NO_KEY_MSG.to_string());
     }
     check_setup_name(file_name, version)?;
-    let sig = sign_with_comment(sk, pk, data, &format!("aegis-setup file={file_name}"))?;
+    let sig = sign_with_comment(sk, pk, data, &setup_comment(version))?;
     let trusted = keys.iter().any(|key| {
         PublicKey::from_base64(key)
             .and_then(|pk| minisign::verify(&pk, &sig, Cursor::new(data), true, false, false))

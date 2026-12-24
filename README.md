@@ -55,6 +55,7 @@ Beim Start fragt Aegis (wenn eingeschaltet) im Hintergrund bei GitHub nach einer
 - Jedes Release enthält ein **signiertes Manifest** (`aegis-manifest.json` und `aegis-manifest.json.minisig`). Der Updater übernimmt Version, Sicherheitsstatus und Prüfsummen ausschließlich aus einem Manifest, dessen Signatur zum fest eingebauten öffentlichen Schlüssel passt (oder zu einem neuen, den der eingebaute Notfallschlüssel bestätigt hat). Kein Download wird ausgeführt oder installiert, bevor Signatur und Prüfsummen stimmen.
 - Ältere Versionen werden nie installiert (kein Downgrade). Manifeste sind nur 7 Tage gültig; ein abgelaufenes wird nie installiert und Aegis zeigt dann „Update-Status nicht bestätigt“. Das gilt auch, wenn die neueste Version schon installiert ist: „Aktuell“ erscheint nur mit einem gültigen, nicht abgelaufenen Manifest. So fällt spätestens nach 7 Tagen auf, wenn jemand ein neueres Release versteckt.
 - Ein **Sicherheitsupdate** wird rot angezeigt. Installiert wird erst nach deinem Klick auf „Aktualisieren“: Der Tresor wird gesperrt, `aegis.exe` und `aegis-updater.exe` werden zusammen ersetzt, Aegis startet neu. Bei einem Fehler bleiben die alten Dateien. Wer Aegis währenddessen selbst öffnet, bekommt einen Hinweis statt der alten Version.
+- **Alte Deinstallation:** Findet der Updater neben sich noch die `uninstall.exe` aus v0.3.3 bis v0.3.6 (erkannt an ihrer Prüfsumme), ersetzt er sie bei der nächsten Suche nach Updates durch den Installer der installierten Version. Das geschieht einmal und nur, wenn dessen Signatur stimmt, sie genau diese Version nennt und kein Update aussteht. Sonst fasst er `uninstall.exe` nie an.
 - **Abschalten:** Einstellungen → „Beim Start nach Updates suchen“. Dann wird bei keinem Start nachgefragt. Fehlt `aegis-updater.exe`, tut Aegis nichts in dieser Richtung.
 
 Wer v0.2.1 oder älter nutzt, installiert die aktuelle Version einmal von Hand. Der Grund steht unter „Download prüfen“.
@@ -144,6 +145,7 @@ Standardmäßig aus. Eingeschaltet geht zusätzlich zum Master-Passwort eine zuf
 - Den Code kannst du mit Master-Passwort und PIN noch einmal anzeigen, mit dem Master-Passwort wechseln oder die Zusatznummer ausschalten. Nach einem Wechsel brauchen ältere Kopien weiter den alten Code.
 - Fehlt die Nummer oder ist der Code vertippt, zählt das nicht als falsches Master-Passwort.
 - Versionen vor v0.4.5 können einen Tresor mit Zusatznummer nicht öffnen und ändern ihn nicht.
+- **Mit v0.3.3 bis v0.3.6 installiert und seitdem nur über Aegis aktualisiert?** Dann ist die Deinstallation noch die alte: Sie löscht die Zusatznummer auch dann, wenn der Tresor bleibt, und er geht nur noch mit dem Notfallcode auf. Der Updater erneuert sie einmal von selbst (siehe „Updates“). Bis dahin weist Aegis beim Einschalten und nach dem Entsperren darauf hin. Von Hand geht es mit dem aktuellen Installer.
 
 **Grenzen:** Gegen Schadsoftware, die in deinem Windows-Konto läuft, hilft die Zusatznummer nicht. Dasselbe gilt für jemanden, der die ganze Festplatte und dein Windows-Passwort hat.
 

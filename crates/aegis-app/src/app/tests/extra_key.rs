@@ -4,7 +4,7 @@ use eframe::egui::Id;
 use zeroize::Zeroizing;
 
 use super::*;
-use crate::app::extra_key::{Panel, Plan};
+use crate::app::extra_key::{Panel, Plan, OLD_UNINSTALLER};
 
 /// Trägt das Master-Passwort (und für `Show` die PIN) ein und wartet auf den Hintergrund-Job.
 fn prepare(app: &mut AegisApp, ctx: &egui::Context, plan: Plan, master: &str, pin: &str) {
@@ -17,6 +17,17 @@ fn prepare_at(app: &mut AegisApp, ctx: &egui::Context, plan: Plan, master: &str,
     *app.extra_key.pin = pin.into();
     app.prepare_extra_key(ctx, plan, now);
     settle_at(app, ctx, now);
+}
+
+/// Drückt einen Knopf wie ein Vorleseprogramm, auch wenn er gerade unter dem Fensterrand liegt.
+fn press_button(app: &mut AegisApp, ctx: &egui::Context, name: &str) {
+    frame(app, ctx, Instant::now(), vec![]);
+    let update = frame(app, ctx, Instant::now(), vec![]).accesskit_update.unwrap();
+    let target_node = update.nodes.iter().find(|(_, node)| node.label() == Some(name)).unwrap().0;
+    let action = egui::accesskit::Action::Click;
+    let request = egui::accesskit::ActionRequest { action, target_tree: update.tree_id, target_node, data: None };
+    frame(app, ctx, Instant::now(), vec![egui::Event::AccessKitActionRequest(request)]);
+    frame(app, ctx, Instant::now(), vec![]);
 }
 
 /// Schaltet die Zusatznummer ein oder wechselt sie und gibt den Notfallcode zurück.
@@ -209,21 +220,12 @@ fn code_field_gets_the_focus_once_it_is_shown() {
     let (mut app, ctx) = ready_to_draw("extra-focus");
     app.nav = Nav::Settings;
     prepare(&mut app, &ctx, Plan::TurnOn, MASTER, "");
-    let press = |app: &mut AegisApp, name: &str| {
-        frame(app, &ctx, Instant::now(), vec![]);
-        let update = frame(app, &ctx, Instant::now(), vec![]).accesskit_update.unwrap();
-        let target_node = update.nodes.iter().find(|(_, node)| node.label() == Some(name)).unwrap().0;
-        let action = egui::accesskit::Action::Click;
-        let request = egui::accesskit::ActionRequest { action, target_tree: update.tree_id, target_node, data: None };
-        frame(app, &ctx, Instant::now(), vec![egui::Event::AccessKitActionRequest(request)]);
-        frame(app, &ctx, Instant::now(), vec![]);
-    };
     let focused = || ctx.memory(|m| m.has_focus(egui::Id::unique("extra_key_code")));
-    press(&mut app, "Ich habe ihn aufgeschrieben");
+    press_button(&mut app, &ctx, "Ich habe ihn aufgeschrieben");
     assert!(matches!(app.extra_key.panel, Panel::TypeBack(..)) && focused());
-    press(&mut app, "Code noch einmal zeigen");
+    press_button(&mut app, &ctx, "Code noch einmal zeigen");
     assert!(matches!(app.extra_key.panel, Panel::WriteDown(..)) && !focused());
-    press(&mut app, "Ich habe ihn aufgeschrieben");
+    press_button(&mut app, &ctx, "Ich habe ihn aufgeschrieben");
     assert!(focused());
 }
 
@@ -479,4 +481,50 @@ fn code_field_groups_the_input_and_keeps_it_out_of_the_clipboard() {
     assert_eq!(frame(vec![all, egui::Event::Paste("abcd-efgh".into())], true).0, "ABCD EFGH");
     let (after, enter) = frame(vec![press(egui::Key::Enter, egui::Modifiers::NONE)], false);
     assert!(enter && after == "ABCD EFGH");
+}
+
+/// Wer Aegis mit einem alten Installer eingerichtet hat, verlöre die Nummer beim Deinstallieren.
+#[test]
+fn old_uninstaller_is_pointed_out_before_switching_the_extra_key_on() {
+    let (mut app, ctx) = ready_to_draw("extra-old-uninstaller");
+    app.nav = Nav::Settings;
+    let old: [fn() -> bool; 2] = [|| false, || true];
+    for uninstaller_is_old in old {
+        app.uninstaller_is_old = uninstaller_is_old;
+        press_button(&mut app, &ctx, "Einschalten");
+        assert!(matches!(app.extra_key.panel, Panel::Password(Plan::TurnOn)));
+        assert_eq!(has(&texts_at(&mut app, &ctx, 1400.0), OLD_UNINSTALLER), uninstaller_is_old());
+        app.close_extra_key(&ctx);
+    }
+    // Nur eine Warnung: Einschalten geht trotzdem.
+    new_code(&mut app, &ctx, Plan::TurnOn);
+}
+
+/// Mit v0.4.5 ließ sich die Nummer schon ohne Warnung einschalten: Sie kommt dann nach dem Master-Passwort.
+#[test]
+fn old_uninstaller_is_reported_while_the_extra_key_is_on() {
+    let warned = |app: &AegisApp| app.messages.texts().contains(&OLD_UNINSTALLER);
+    let (app, ctx, _) = with_extra_key("extra-old-uninstaller-on");
+    let files = app.files.clone();
+    drop(app);
+    let mut app = app_at(files);
+    app.uninstaller_is_old = || true;
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_some() && warned(&app));
+    // Wer die Meldung gelöscht hat, bekommt sie nicht bei jeder PIN wieder.
+    app.messages = Messages::default();
+    app.lock(&ctx);
+    pin(&mut app, &ctx, "482915");
+    assert!(app.session.is_some() && !warned(&app));
+    // Inzwischen vom Updater erneuert.
+    app.uninstaller_is_old = || false;
+    app.lock(&ctx);
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_some() && !warned(&app));
+
+    let (mut app, ctx) = ready("extra-old-uninstaller-off");
+    app.uninstaller_is_old = || true;
+    app.lock(&ctx);
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_some() && !warned(&app), "ohne Zusatznummer geht nichts verloren");
 }
