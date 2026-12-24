@@ -249,3 +249,18 @@ fn app_starts_without_pin_lock() {
     let app = AegisApp::default();
     assert!(app.pin_lock.is_none() && app.session.is_none());
 }
+
+/// Auch die Lupe in der eingeklappten Seitenleiste zieht das Suchfeld auf, mit und ohne Bewegungen.
+#[test]
+fn search_opens_from_the_sidebar() {
+    for (name, ready) in [("side-search", ready_to_draw as fn(&str) -> _), ("side-search-moving", ready_to_animate)] {
+        let (mut app, ctx) = ready(name);
+        save_entry(&mut app, "Bank");
+        for _ in 0..3 {
+            frame(&mut app, &ctx, Instant::now(), vec![]);
+        }
+        click(&mut app, &ctx, egui::pos2(28.0, 87.0));
+        type_text(&mut app, &ctx, "ban");
+        assert_eq!(app.search.text, "ban", "{name}");
+    }
+}
