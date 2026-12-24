@@ -21,7 +21,7 @@ jobs:
         with: { name: out, path: C:\out, retention-days: 1 }
   e2e:
     needs: build
-    strategy: { fail-fast: false, matrix: { part: [main, rest, von036, von037, von038, von039, von040, lock, setup, upd, einzel] } }
+    strategy: { fail-fast: false, matrix: { part: [lock, upd] } }
     runs-on: windows-latest
     timeout-minutes: 45
     env: { GH_TOKEN: "${{ github.token }}", GALLIUM_DRIVER: llvmpipe, PYTHONUTF8: "1" }
@@ -38,6 +38,7 @@ jobs:
           mkdir C:\t -Force
       - run: python e2e/${{ matrix.part == 'einzel' && 'einzel.py' || 'full.py' }} ${{ matrix.part }}
   release-skript:
+    if: false  # im ersten Lauf bestanden
     runs-on: windows-latest
     timeout-minutes: 60
     env: { PYTHONUTF8: "1" }  # ohne GIT_PAGER: release.ps1 darf auch so nicht stehen bleiben

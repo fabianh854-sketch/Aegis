@@ -250,7 +250,13 @@ def l1_einrichten():
     click(A,"Neuer Eintrag",30,ctype="Button"); put(A,0,"Testkonto"); put(A,2,SECRET); click(A,"Speichern",ctype="Button"); ok("0.4.2 frisch: Eintrag gespeichert", has(A,"Testkonto"))
 def wheel(delta):
     ctypes.windll.user32.mouse_event(0x800,0,0,ctypes.c_ulong(delta & 0xffffffff),0)
-def tops(): return [e.rectangle().top for c,nm,e in els(A) if c=="Button" and nm=="Details"]
+def tops():
+    # els() liefert [], wenn die UI Automation gerade nicht antwortet: dann noch einmal fragen.
+    for _ in range(10):
+        t=[e.rectangle().top for c,nm,e in els(A) if c=="Button" and nm=="Details"]
+        if t: return t
+        time.sleep(.3)
+    raise RuntimeError("keine Einträge sichtbar")
 def l2_liste_rollt():
     for i in range(7):
         click(A,"Neuer Eintrag",ctype="Button"); put(A,0,f"Eintrag {i+1}"); click(A,"Speichern",ctype="Button"); has(A,f"Eintrag {i+1}",10)
@@ -378,6 +384,7 @@ def u3_klick_ohne_update():
     # Aegis (als 0.4.0) bietet das echte 0.4.1 an. Bis zum Klick wird der Updater durch 0.4.2 ersetzt: Für ihn gibt es nichts Neueres.
     import shutil
     for n in("aegis.exe","aegis-updater.exe"): shutil.copy(ALT+"\\"+n, DIR/n)
+    (DATA/"update.json").unlink(missing_ok=True)  # Fehler aus u2, stünde sonst statt des Updates am Symbol
     start_app(); click(A,"Später",45,exact=True,ctype="Button"); find(A,"bestätigen",20); put(A,0,MASTER); put(A,1,MASTER); keyboard.send_keys("{ENTER}"); find(A,"PIN festlegen",60); put(A,0,PIN); put(A,1,PIN); keyboard.send_keys("{ENTER}"); has(A,"Neuer Eintrag",30)
     st=DATA/"settings.json"; d=json.loads(st.read_text("utf-8")) if st.is_file() else {}; d["check_updates_on_start"]=False; st.write_text(json.dumps(d),"utf-8")
     shutil.copy(NEU+r"\aegis-updater.exe", DIR/"aegis-updater.exe"); pid=procs("aegis.exe")[0].pid; vor=sha(DIR/"aegis.exe")
