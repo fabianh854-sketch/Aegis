@@ -225,15 +225,6 @@ function Select-LatestRelease {
     return Select-HighestRelease @(Get-PublishedVersionedReleases $Releases)
 }
 
-# Hat irgendein Release (auch Entwurf oder Vorab-Release) ein Manifest? Dann gibt es keinen "ersten" signierten Release mehr.
-function Test-AnyReleaseHasManifest {
-    param([AllowNull()][object[]]$Releases)
-    foreach ($r in @($Releases)) {
-        if ($null -ne $r -and @($r.assets) -contains 'aegis-manifest.json') { return $true }
-    }
-    return $false
-}
-
 # Vergleicht das neu signierte Manifest mit dem heruntergeladenen. Liefert die Liste der Abweichungen (leer = in Ordnung).
 function Test-RefreshedManifest {
     param([Parameter(Mandatory)]$Old, [Parameter(Mandatory)]$New, [Parameter(Mandatory)][string]$Tag)
