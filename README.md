@@ -136,6 +136,7 @@ Läuft Aegis schon, holt ein weiterer Start das offene Fenster nach vorn, auch a
 ## Datenspeicherung
 
 Der Vault liegt unter `%APPDATA%\Aegis\vault.aegis`.
+Beim Anlegen und Speichern schreibt Aegis zuerst eine Hilfsdatei und benennt sie erst um, wenn sie vollständig ist. Geht der PC mittendrin aus, bleibt keine halbe Tresordatei zurück.
 Vor jedem Speichern wird die bisherige Datei als `vault.aegis.bak` gesichert.
 Nach einem Wechsel des Master-Passworts wird auch das Backup ersetzt, damit keine Kopie mit dem alten Passwort bleibt.
 Den letzten Stand des Tresors merkt sich `%LOCALAPPDATA%\Aegis\vault-state.dat`. Beim Deinstallieren bleibt die Datei, solange auch der Tresor bleibt.
