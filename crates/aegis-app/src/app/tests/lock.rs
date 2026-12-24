@@ -94,10 +94,16 @@ fn next_frame_is_never_later_than_the_lock() {
     app.status.text.clear();
     let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
     let now = app.last_activity + Duration::from_secs(57);
-    let out = ctx.run(egui::RawInput { screen_rect, ..Default::default() }, |ctx| app.frame(ctx, now));
-    let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
-    assert!(app.session.is_some());
+    let mut minimized = |now| {
+        let input = egui::RawInput { screen_rect, ..Default::default() };
+        let out = ctx.run_ui(input, |ui| app.advance(ui.ctx(), now)); // gezeichnet wird dann nichts
+        (out.viewport_output[&egui::ViewportId::ROOT].repaint_delay, app.session.is_some())
+    };
+    let (delay, open) = minimized(now);
+    assert!(open);
     assert!(delay <= Duration::from_secs(3), "nächstes Bild erst nach {delay:?}");
+    let (_, open) = minimized(now + Duration::from_secs(3));
+    assert!(!open, "sperrt auch minimiert");
 }
 
 /// Neuer Eintrag, dessen Passwort eingetippt wurde.

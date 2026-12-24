@@ -220,8 +220,7 @@ impl AegisApp {
             let text = full.with_min_x(full.left() + 34.0).with_max_x(full.right() - 34.0);
             let field = egui::TextEdit::singleline(&mut self.search.text)
                 .id(id)
-                .frame(false)
-                .margin(Margin::ZERO)
+                .frame(egui::Frame::NONE)
                 .hint_text(theme::muted("Suchen", 14.0))
                 .font(FontId::proportional(14.0))
                 .vertical_align(Align::Center);
@@ -345,8 +344,7 @@ impl AegisApp {
                     ui.add(
                         egui::TextEdit::singleline(&mut editor.entry.password)
                             .id(password_id)
-                            .frame(false)
-                            .margin(Margin::ZERO)
+                            .frame(egui::Frame::NONE)
                             .password(!editor.reveal)
                             .font(FontId::monospace(15.0))
                             .desired_width(width),
@@ -367,12 +365,17 @@ impl AegisApp {
         ui.label(theme::muted("Notizen", 13.0));
         // Bis zum unteren Rand, bei vorhandenen Einträgen abzüglich „Löschen“ (18 px) und 20 px Abstand.
         let notes_height = (ui.available_height() - if is_new { 0.0 } else { 38.0 }).max(80.0);
+        // egui 0.34 beachtet `min_size` hier nicht. Deshalb ganze Zeilen, der Rest wird unterer Innenabstand.
+        let font = FontId::proportional(15.0);
+        let row = ui.fonts_mut(|f| f.row_height(&font));
+        let rows = ((notes_height - 24.0) / row).floor();
+        let rest = (notes_height - 24.0 - rows * row).round() as i8;
         ui.add(
             egui::TextEdit::multiline(&mut editor.entry.notes)
-                .font(FontId::proportional(15.0))
-                .margin(Margin::symmetric(14, 12))
+                .font(font)
+                .margin(Margin { left: 14, right: 14, top: 12, bottom: 12 + rest })
                 .desired_width(f32::INFINITY)
-                .min_size(egui::vec2(0.0, notes_height)),
+                .desired_rows(rows as usize),
         );
 
         if !is_new {

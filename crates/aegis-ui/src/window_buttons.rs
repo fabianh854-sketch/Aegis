@@ -67,8 +67,8 @@ mod tests {
         let mut commands = Vec::new();
         for event in [egui::Event::PointerMoved(pos), button(true), button(false)] {
             let input = egui::RawInput { screen_rect: Some(BAR), events: vec![event], ..Default::default() };
-            let out = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| show(ui, BAR, closable));
+            let out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show_inside(ui, |ui| show(ui, BAR, closable));
             });
             commands.extend(out.viewport_output.into_values().flat_map(|v| v.commands));
         }

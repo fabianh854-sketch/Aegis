@@ -212,9 +212,9 @@ fn code_field_gets_the_focus_once_it_is_shown() {
     let press = |app: &mut AegisApp, name: &str| {
         frame(app, &ctx, Instant::now(), vec![]);
         let update = frame(app, &ctx, Instant::now(), vec![]).accesskit_update.unwrap();
-        let target = update.nodes.iter().find(|(_, node)| node.label() == Some(name)).unwrap().0;
+        let target_node = update.nodes.iter().find(|(_, node)| node.label() == Some(name)).unwrap().0;
         let action = egui::accesskit::Action::Click;
-        let request = egui::accesskit::ActionRequest { action, target, data: None };
+        let request = egui::accesskit::ActionRequest { action, target_tree: update.tree_id, target_node, data: None };
         frame(app, &ctx, Instant::now(), vec![egui::Event::AccessKitActionRequest(request)]);
         frame(app, &ctx, Instant::now(), vec![]);
     };
@@ -412,9 +412,9 @@ fn code_field_groups_the_input_and_keeps_it_out_of_the_clipboard() {
         ctx.memory_mut(|m| m.request_focus(Id::new(id)));
         let input = egui::RawInput { events, ..Default::default() };
         let mut enter = false;
-        let out = ctx.run(input, |ctx| {
+        let out = ctx.run_ui(input, |ui| {
             egui::CentralPanel::default()
-                .show(ctx, |ui| enter = super::secret_fields::code_field(ui, true, &mut text, id, paste));
+                .show_inside(ui, |ui| enter = super::secret_fields::code_field(ui, true, &mut text, id, paste));
         });
         assert_eq!(unprotected_copy(&out.platform_output), None);
         (text.to_string(), enter)

@@ -213,8 +213,15 @@ impl eframe::App for Wizard {
         egui::Rgba::TRANSPARENT.to_array()
     }
 
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    /// Läuft auch bei minimiertem Fenster, wenn egui nichts zeichnet.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_job();
+        if self.busy() {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         if std::mem::take(&mut self.browse) {
             // Modal zum Installer-Fenster; blockiert nur, solange der Dialog offen ist.
             let start = PathBuf::from(self.dir_text.trim());
@@ -234,14 +241,11 @@ impl eframe::App for Wizard {
                 self.dir_text = folder.display().to_string();
             }
         }
-        if self.busy() {
-            ctx.request_repaint_after(Duration::from_millis(50));
-        }
         let mark = self
             .mark
-            .get_or_insert_with(|| ctx.load_texture("mark", icons::mark_image(), egui::TextureOptions::LINEAR))
+            .get_or_insert_with(|| ui.ctx().load_texture("mark", icons::mark_image(), egui::TextureOptions::LINEAR))
             .id();
-        egui::CentralPanel::default().frame(theme::window()).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(theme::window()).show_inside(ui, |ui| {
             let rect = ui.max_rect();
             let title = Rect::from_min_size(rect.min, egui::vec2(rect.width(), TITLE_BAR_HEIGHT));
             title_bar(ui, title, mark, &self.version(), !self.busy());

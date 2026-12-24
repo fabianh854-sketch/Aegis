@@ -121,7 +121,15 @@ fn paste(app: &mut AegisApp, ctx: &egui::Context, id: &str, text: &str) {
     frame(app, ctx, Instant::now(), vec![egui::Event::Paste(text.into())]);
 }
 
-/// Ein Durchlauf der ganzen Oberfläche mit diesen Eingaben, wie ihn eframe auslöst.
+impl AegisApp {
+    /// Ein Durchlauf bei sichtbarem Fenster, wie ihn eframe macht.
+    fn frame(&mut self, ui: &mut egui::Ui, now: Instant) {
+        self.advance(ui.ctx(), now);
+        self.draw(ui, now);
+    }
+}
+
+/// Ein Durchlauf der ganzen Oberfläche mit diesen Eingaben.
 fn frame(app: &mut AegisApp, ctx: &egui::Context, now: Instant, events: Vec<egui::Event>) -> egui::PlatformOutput {
     let input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0))),
@@ -129,7 +137,7 @@ fn frame(app: &mut AegisApp, ctx: &egui::Context, now: Instant, events: Vec<egui
         ..Default::default()
     };
     ctx.enable_accesskit();
-    let output = ctx.run(input, |ctx| app.frame(ctx, now)).platform_output;
+    let output = ctx.run_ui(input, |ui| app.frame(ui, now)).platform_output;
     // Zeigt der Fokus auf ein Feld, das es in diesem Bild nicht gibt, stürzt die App ab, sobald ein
     // Vorleseprogramm mitliest.
     let update = output.accesskit_update.as_ref().unwrap();
@@ -141,7 +149,7 @@ fn frame(app: &mut AegisApp, ctx: &egui::Context, now: Instant, events: Vec<egui
 /// das Ergebnis.
 fn ready_to_draw(name: &str) -> (AegisApp, egui::Context) {
     let (app, ctx) = ready_to_animate(name);
-    ctx.style_mut(|s| s.animation_time = 0.0);
+    ctx.global_style_mut(|s| s.animation_time = 0.0);
     (app, ctx)
 }
 
@@ -270,7 +278,7 @@ fn drawn_texts(app: &mut AegisApp, ctx: &egui::Context) -> Vec<String> {
 fn texts_at(app: &mut AegisApp, ctx: &egui::Context, height: f32) -> Vec<String> {
     let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, height)));
     let input = egui::RawInput { screen_rect, ..Default::default() };
-    all_texts(&ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes)
+    all_texts(&ctx.run_ui(input, |ui| app.frame(ui, Instant::now())).shapes)
 }
 
 fn all_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
@@ -288,7 +296,7 @@ fn has(texts: &[String], text: &str) -> bool {
 fn text_center(app: &mut AegisApp, ctx: &egui::Context, text: &str) -> Pos2 {
     let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
     let input = egui::RawInput { screen_rect, ..Default::default() };
-    let shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
+    let shapes = ctx.run_ui(input, |ui| app.frame(ui, Instant::now())).shapes;
     let (rect, _) = *visible_text(&shapes, text).first().unwrap_or_else(|| panic!("„{text}“ fehlt"));
     rect.center()
 }
@@ -363,7 +371,7 @@ fn drawn(app: &mut AegisApp, ctx: &egui::Context) -> Vec<egui::epaint::ClippedSh
     let mut shapes = Vec::new();
     for _ in 0..2 {
         let input = egui::RawInput { screen_rect, ..Default::default() };
-        shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
+        shapes = ctx.run_ui(input, |ui| app.frame(ui, Instant::now())).shapes;
     }
     shapes
 }
@@ -386,7 +394,7 @@ fn place(shapes: &[egui::epaint::ClippedShape], text: &str) -> Rect {
 /// Alle Texte mit ihrem Platz zur Zeit `now`.
 fn placed_texts(app: &mut AegisApp, ctx: &egui::Context, now: Instant) -> Vec<(String, Rect)> {
     let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
-    let out = ctx.run(egui::RawInput { screen_rect, ..Default::default() }, |ctx| app.frame(ctx, now));
+    let out = ctx.run_ui(egui::RawInput { screen_rect, ..Default::default() }, |ui| app.frame(ui, now));
     let texts = out.shapes.iter().filter_map(|s| match &s.shape {
         egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.galley.rect.translate(t.pos.to_vec2()))),
         _ => None,

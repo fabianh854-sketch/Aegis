@@ -11,12 +11,6 @@ yanked = "deny"
 # Auch indirekte Abhängigkeiten prüfen; neuere cargo-deny-Versionen melden sonst nur direkte.
 unmaintained = "all"
 unsound = "all"
-ignore = [
-    # `ttf-parser` liest in egui die Schriften (eframe 0.33 → epaint → ab_glyph). Nicht mehr gepflegt,
-    # aber keine bekannte Lücke. Aegis lädt nur die fest in der .exe eingebetteten Schriften, nie
-    # Schriftdateien von außen. Erledigt sich mit einem egui/eframe-Upgrade.
-    { id = "RUSTSEC-2026-0192", reason = "Nur eingebettete Schriften, kein fremder Input; über eframe 0.33, keine Lücke" },
-]
 
 [licenses]
 allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib"]

@@ -36,7 +36,7 @@ fn generator_shows_every_option_without_cutting_it_off() {
         let mut shapes = Vec::new();
         for _ in 0..2 {
             let input = egui::RawInput { screen_rect: Some(window), ..Default::default() };
-            shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
+            shapes = ctx.run_ui(input, |ui| app.frame(ui, Instant::now())).shapes;
         }
         // Von oben nach unten: Passwort, Knöpfe, Länge, dann die übrigen Einstellungen.
         let password = app.generated.password.to_string();
@@ -62,7 +62,7 @@ fn the_encryption_card_is_as_flat_as_its_icon() {
     let mut shapes = Vec::new();
     for _ in 0..2 {
         let input = egui::RawInput { screen_rect, ..Default::default() };
-        shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
+        shapes = ctx.run_ui(input, |ui| app.frame(ui, Instant::now())).shapes;
     }
     let texts = ["Dein Tresor ist verschlüsselt", "vault.aegis · v1", "Argon2id", "XChaCha20-Poly1305"];
     let [title, file, kdf, cipher] = texts.map(|text| place(&shapes, text));

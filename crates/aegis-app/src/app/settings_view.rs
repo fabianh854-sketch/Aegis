@@ -11,7 +11,7 @@ use super::{
     extra_key::extra_key_problem,
     pin::PinProof,
     secret_fields::{
-        forget_text_edits, keep_digits, password_input, pin_input, CURRENT_MASTER_ID, CURRENT_PIN_ID,
+        forget_text_edits, keep_digits, password_input, pin_input, secret_hint, CURRENT_MASTER_ID, CURRENT_PIN_ID,
         NEW_MASTER_CONFIRM_ID, NEW_MASTER_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, PIN_MASTER_ID,
     },
     unlock::{validate_new_master, wait_notice},
@@ -109,15 +109,15 @@ impl AegisApp {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     ui.add(
                         password_input(&mut self.master_form.current, CURRENT_MASTER_ID)
-                            .hint_text(theme::muted("Aktuelles Master-Passwort", 15.0)),
+                            .hint_text(secret_hint("Aktuelles Master-Passwort")),
                     );
                     ui.add(
                         password_input(&mut self.master_form.new, NEW_MASTER_ID)
-                            .hint_text(theme::muted("Neues Master-Passwort (mind. 12 Zeichen)", 15.0)),
+                            .hint_text(secret_hint("Neues Master-Passwort (mind. 12 Zeichen)")),
                     );
                     ui.add(
                         password_input(&mut self.master_form.confirm, NEW_MASTER_CONFIRM_ID)
-                            .hint_text(theme::muted("Wiederholen", 15.0)),
+                            .hint_text(secret_hint("Wiederholen")),
                     );
                     ui.add_space(4.0);
                     change_master = save_button(ui, master_waiting);
@@ -144,10 +144,10 @@ impl AegisApp {
                     if self.pin_form.forgotten {
                         ui.add(
                             password_input(&mut self.pin_form.master, PIN_MASTER_ID)
-                                .hint_text(theme::muted("Master-Passwort", 15.0)),
+                                .hint_text(secret_hint("Master-Passwort")),
                         );
                     } else {
-                        let hint = theme::muted("Aktuelle PIN", 15.0);
+                        let hint = secret_hint("Aktuelle PIN");
                         if ui.add(pin_input(&mut self.pin_form.current, CURRENT_PIN_ID).hint_text(hint)).changed() {
                             keep_digits(&mut self.pin_form.current);
                         }
@@ -157,7 +157,7 @@ impl AegisApp {
                         (&mut self.pin_form.confirm, NEW_PIN_CONFIRM_ID, "Wiederholen"),
                     ];
                     for (text, id, hint) in fields {
-                        let field = ui.add(pin_input(text, id).hint_text(theme::muted(hint, 15.0)));
+                        let field = ui.add(pin_input(text, id).hint_text(secret_hint(hint)));
                         if field.changed() {
                             keep_digits(text);
                         }

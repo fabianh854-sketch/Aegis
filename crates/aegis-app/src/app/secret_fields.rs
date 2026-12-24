@@ -1,9 +1,10 @@
-//! Eingabefelder für Master-Passwort, PIN und Notfallcode das Löschen ihres Textverlaufs und
+//! Eingabefelder für Master-Passwort, PIN und Notfallcode, das Löschen ihres Textverlaufs und
 //! geschütztes Kopieren.
 
 use std::time::{Duration, Instant};
 
 use aegis_core::tidy_code;
+use aegis_ui::theme;
 use eframe::egui::{self, text::CCursor, text::CCursorRange, FontId, Margin};
 use zeroize::Zeroizing;
 
@@ -41,6 +42,11 @@ pub(super) fn password_input<'t>(text: &'t mut String, id: &str) -> egui::TextEd
         .font(FontId::monospace(15.0))
         .margin(Margin::symmetric(14, 12))
         .desired_width(f32::INFINITY)
+}
+
+/// Platzhalter in einem leeren Passwort- oder PIN-Feld, in derselben Schrift wie die Eingabe.
+pub(super) fn secret_hint(text: &str) -> egui::RichText {
+    theme::muted(text, 15.0).monospace()
 }
 
 /// PIN-Feld: wie das Passwortfeld, der Aufrufer behält nach jeder Änderung nur die Ziffern
@@ -123,7 +129,8 @@ fn hide_from_other_programs(ctx: &egui::Context, field: egui::Id, text: &egui::G
     for (i, row) in text.rows.iter().enumerate() {
         let line: String =
             row.glyphs.iter().map(|glyph| hidden(glyph.chr)).chain(row.ends_with_newline.then_some('\n')).collect();
-        ctx.accesskit_node_builder(field.with(i), |node| {
+        // Je Zeile ein Abschnitt; einen zweiten hätte sie erst ab 256 Zeichen.
+        ctx.accesskit_node_builder(field.with(i).with(0_usize), |node| {
             node.set_character_lengths(line.chars().map(|c| c.len_utf8() as u8).collect::<Vec<_>>());
             node.set_value(line);
         });

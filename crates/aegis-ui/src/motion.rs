@@ -28,7 +28,7 @@ const SHAKE: f32 = 0.35;
 
 /// Dauer in Sekunden nach Berücksichtigung von `Style::animation_time`.
 pub fn duration(ctx: &egui::Context, seconds: f32) -> f32 {
-    seconds * ctx.style().animation_time / ANIMATION_TIME
+    seconds * ctx.global_style().animation_time / ANIMATION_TIME
 }
 
 /// 0 bis 1, je nachdem, wie lange `on` schon gilt. Für Farben unter der Maus.
@@ -260,7 +260,13 @@ pub fn reveal(ui: &mut egui::Ui, id: &str, open: bool, add: impl FnOnce(&mut egu
             ui.scroll_to_rect(area.with_max_y(area.top() + known * t), None);
         }
     }
+    // Ein gesperrtes Textfeld mit Fokus nimmt in egui noch einen Durchlauf lang Eingaben an, deshalb bekommt
+    // ein Bereich beim Zuklappen gar keine zu sehen.
+    let events = if open { Vec::new() } else { ui.input_mut(|i| std::mem::take(&mut i.events)) };
     add(&mut child);
+    if !open {
+        ui.input_mut(|i| i.events = events);
+    }
     let height = child.min_rect().height();
     ui.data_mut(|d| d.insert_temp(id, height));
     ui.advance_cursor_after_rect(Rect::from_min_size(area.min, egui::vec2(area.width(), height * t)));
@@ -274,15 +280,15 @@ mod tests {
     fn at<R>(ctx: &egui::Context, time: f64, mut run: impl FnMut(&mut egui::Ui) -> R) -> (R, std::time::Duration) {
         let mut result = None;
         let input = egui::RawInput { time: Some(time), ..Default::default() };
-        let out = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| result = Some(run(ui)));
+        let out = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| result = Some(run(ui)));
         });
         (result.unwrap(), out.viewport_output[&egui::ViewportId::ROOT].repaint_delay)
     }
 
     fn animated() -> egui::Context {
         let ctx = egui::Context::default();
-        ctx.style_mut(|s| s.animation_time = ANIMATION_TIME);
+        ctx.global_style_mut(|s| s.animation_time = ANIMATION_TIME);
         // egui zeichnet nach dem Start von selbst ein paar Mal neu.
         for k in 0..5 {
             at(&ctx, f64::from(k) * 0.01, |_| ());
@@ -308,7 +314,7 @@ mod tests {
     #[test]
     fn without_animation_time_everything_is_there_at_once() {
         let ctx = animated();
-        ctx.style_mut(|s| s.animation_time = 0.0);
+        ctx.global_style_mut(|s| s.animation_time = 0.0);
         let id = Id::new("x");
         for (time, on) in [(1.0, false), (1.01, true), (1.02, false)] {
             let (values, _) = at(&ctx, time, |ui| {
