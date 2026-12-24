@@ -227,6 +227,29 @@ fn code_field_gets_the_focus_once_it_is_shown() {
     assert!(focused());
 }
 
+/// Dasselbe mit der Maus: Der Klick, der ein Feld zeigt, darf ihm den Fokus nicht gleich wieder nehmen.
+#[test]
+fn a_click_that_shows_a_field_leaves_it_the_focus() {
+    let (mut app, ctx) = ready_to_draw("click-focus");
+    set_pin(&mut app, &ctx, None, "482915");
+    app.nav = Nav::Settings;
+    app.extra_key.panel = Panel::Password(Plan::TurnOn);
+    play(&mut app, &ctx, 0.5);
+    prepare(&mut app, &ctx, Plan::TurnOn, MASTER, "482915");
+    play(&mut app, &ctx, 1.0); // die höhere Karte rollt ins Bild
+    let written = text_center(&mut app, &ctx, "Ich habe ihn aufgeschrieben");
+    click(&mut app, &ctx, written);
+    type_text(&mut app, &ctx, "7");
+    assert_eq!(app.extra_key.typed.as_str(), "7");
+
+    app.lock(&ctx);
+    app.unlock_form.use_master = true; // „PIN vergessen?“
+    let back = text_center(&mut app, &ctx, "Zurück zur PIN-Eingabe");
+    click(&mut app, &ctx, back);
+    type_text(&mut app, &ctx, "4");
+    assert_eq!(app.unlock_form.pin.as_str(), "4");
+}
+
 /// Windows legt für mitlesende Programme eigene Kopien aller Texte an, die Aegis nicht löschen kann. Der
 /// Notfallcode darf deshalb nirgends dabei sein.
 #[test]

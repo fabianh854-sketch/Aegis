@@ -129,6 +129,7 @@ pub(super) enum Icon {
 /// Die Fläche hinter dem ausgewählten Eintrag zeichnet die Seitenleiste, weil sie dorthin gleitet.
 pub(super) fn nav_button(ui: &mut egui::Ui, rect: Rect, selected: bool, icon: Icon, label: &str, open: f32) -> bool {
     let response = ui.interact(rect, egui::Id::unique(("nav", label)), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let over = motion::hover(ui.ctx(), response.id, response.hovered() && !selected);
     let chosen = motion::hover(ui.ctx(), response.id.with("selected"), selected);
     // Sperren ist im Entwurf rot markiert.
@@ -426,12 +427,13 @@ pub(super) fn unlock_button(ui: &mut egui::Ui, label: &str, busy: bool) -> egui:
 }
 
 /// Schalter im Stil des Entwurfs: 36 × 20, Akzentgrün, wenn aktiv.
-pub(super) fn toggle(ui: &mut egui::Ui, value: &mut bool) -> egui::Response {
+pub(super) fn toggle(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
     let (rect, mut response) = ui.allocate_exact_size(egui::vec2(36.0, 20.0), Sense::click());
     if response.clicked() {
         *value = !*value;
         response.mark_changed();
     }
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *value, label));
     let on = motion::switch(ui.ctx(), response.id.with("on"), *value);
     let over = motion::hover_of(ui, &response);
     let painter = ui.painter();
@@ -517,7 +519,7 @@ fn draw_lock(painter: &egui::Painter, c: Pos2, color: Color32) {
 
 /// Zeile mit Schalter rechts. Gibt `true` zurück, wenn er umgelegt wurde.
 pub(super) fn toggle_row(ui: &mut egui::Ui, label: &str, hint: Option<&str>, value: &mut bool, height: f32) -> bool {
-    setting_row(ui, label, hint, height, |ui| toggle(ui, value).changed())
+    setting_row(ui, label, hint, height, |ui| toggle(ui, value, label).changed())
 }
 
 /// Längen-Regler in einer Zeile: „Länge“, grüne Spur, Zahl als Griff, 12 und 32 an den Enden.
@@ -546,6 +548,7 @@ pub(super) fn length_slider(ui: &mut egui::Ui, value: &mut usize, min: usize, ma
         }
     }
 
+    response.widget_info(|| egui::WidgetInfo::slider(true, *value as f64, "Länge"));
     // Der Griff gleitet zum neuen Wert, statt von Stufe zu Stufe zu springen.
     let t = motion::glide(ui.ctx(), response.id.with("value"), (*value - min) as f32 / (max - min) as f32);
     let x = track.left() + t * track.width();
