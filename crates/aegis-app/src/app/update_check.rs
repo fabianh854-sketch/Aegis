@@ -228,6 +228,18 @@ impl AegisApp {
         self.update_status = Some(status);
     }
 
+    /// Nach dem Neustart durch „Aktualisieren“: Es gab doch nichts zu installieren. `found` ist, was die
+    /// erneute Prüfung des Updaters ergeben hat; auch das Symbol zeigt es.
+    pub(super) fn report_nothing_installed(&mut self, found: UpdateStatus) {
+        const SHORT: &str = "Kein Update installiert";
+        match updates::banner_note(&updates::banner_for(Some(&found), false)) {
+            Some(note) => self.warn(SHORT, format!("{SHORT}. {note}")),
+            None => self.set_status(format!("{SHORT}. Aegis ist bereits aktuell."), false),
+        }
+        self.error_at = None; // keine falsche Eingabe: Das Passwortfeld soll nicht wackeln
+        self.update_status = Some(found);
+    }
+
     pub(super) fn updater_not_started(&mut self, reason: &str) {
         self.warn("Updater startet nicht", format!("Updater konnte nicht gestartet werden: {reason}"));
     }

@@ -1259,6 +1259,43 @@ fn update_check_is_announced_only_once() {
 }
 
 #[test]
+fn a_click_on_update_that_installs_nothing_is_answered_on_the_lock_screen() {
+    // Aegis startet danach neu, gesperrt und ohne Prüfung beim Start.
+    let restarted = |name: &str, found: UpdateStatus| {
+        let (app, ctx) = ready_to_draw(name);
+        let mut app = app_at(app.files.clone());
+        app.report_nothing_installed(found);
+        (app, ctx)
+    };
+    let answer = |texts: &[String], part: &str| {
+        let text = texts.iter().find(|t| t.contains("Kein Update installiert")).cloned().unwrap_or_default();
+        assert!(text.contains(part), "{texts:?}");
+    };
+
+    let (mut app, ctx) = restarted("nothing-current", UpdateStatus::None { checked_at: 1 });
+    answer(&drawn_texts(&mut app, &ctx), "Aegis ist bereits aktuell");
+    assert!(!app.status_error);
+    click(&mut app, &ctx, UPDATE_SYMBOL_LOCKED);
+    assert!(has(&drawn_texts(&mut app, &ctx), "Aegis ist aktuell"), "das Symbol zeigt denselben Stand");
+    master(&mut app, &ctx, MASTER);
+    assert!(app.messages.texts().is_empty(), "gelesen und erledigt");
+
+    // Ein offener oder abgelehnter Stand ist wichtig und bleibt nach dem Entsperren in der Liste.
+    let version = "9.9.9".parse().unwrap();
+    for (name, found, part) in [
+        ("nothing-open", UpdateStatus::Unconfirmed { checked_at: 1 }, "Ob es ein Update gibt, ist offen"),
+        ("nothing-bad", UpdateStatus::Rejected { checked_at: 1, version, reason: "Signatur".into() }, "v9.9.9"),
+    ] {
+        let (mut app, ctx) = restarted(name, found);
+        answer(&drawn_texts(&mut app, &ctx), part);
+        assert!(app.status_error);
+        assert!(app.error_at.is_none(), "das Passwortfeld wackelt nur nach einer falschen Eingabe");
+        master(&mut app, &ctx, MASTER);
+        assert!(app.messages.texts().iter().any(|t| t.contains(part)), "{:?}", app.messages.texts());
+    }
+}
+
+#[test]
 fn update_symbol_only_shows_the_update_and_the_card_installs_it() {
     let (mut app, ctx) = ready_to_draw("update-symbol");
     let version = "9.9.9".parse().unwrap();

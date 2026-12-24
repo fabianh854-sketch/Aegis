@@ -34,17 +34,29 @@ pub enum Banner {
     },
 }
 
-/// So lange nach dem Fehler zeigt die App einen Installationsfehler beim Start noch an.
-pub const INSTALL_FAILURE_SHOWN_FOR_SECS: u64 = 10 * 60;
+/// So lange nach „Aktualisieren“ zeigt die App beim Start noch an, dass nichts installiert wurde.
+pub const INSTALL_RESULT_SHOWN_FOR_SECS: u64 = 10 * 60;
 
 /// Meldung eines Installationsfehlers, wenn er höchstens 10 Minuten alt ist.
 /// Liegt `checked_at` in der Zukunft (Uhr verstellt), wird er angezeigt: lieber einmal zu viel.
 pub fn install_failure(status: Option<&UpdateStatus>, now: u64) -> Option<String> {
     match status {
         Some(UpdateStatus::Error { checked_at, message, during_install: true })
-            if now.saturating_sub(*checked_at) <= INSTALL_FAILURE_SHOWN_FOR_SECS =>
+            if now.saturating_sub(*checked_at) <= INSTALL_RESULT_SHOWN_FOR_SECS =>
         {
             Some(message.clone())
+        }
+        _ => None,
+    }
+}
+
+/// „Aktualisieren“ hat höchstens 10 Minuten vorher nichts installiert: Ergebnis der erneuten Prüfung.
+pub fn nothing_installed(status: Option<UpdateStatus>, now: u64) -> Option<UpdateStatus> {
+    match status {
+        Some(UpdateStatus::NotInstalled { found })
+            if now.saturating_sub(found.checked_at()) <= INSTALL_RESULT_SHOWN_FOR_SECS =>
+        {
+            Some(*found)
         }
         _ => None,
     }
@@ -72,7 +84,8 @@ pub fn check_notice(status: &UpdateStatus) -> Option<(String, bool)> {
         UpdateStatus::Available { .. }
         | UpdateStatus::Stale { .. }
         | UpdateStatus::Rejected { .. }
-        | UpdateStatus::Unconfirmed { .. } => None,
+        | UpdateStatus::Unconfirmed { .. }
+        | UpdateStatus::NotInstalled { .. } => None,
     }
 }
 
@@ -94,7 +107,9 @@ pub fn banner_for(status: Option<&UpdateStatus>, dismissed: bool) -> Banner {
             Banner::Rejected { version: version.to_string(), clock: reason == aegis_update::REASON_CLOCK }
         }
         Some(UpdateStatus::Unconfirmed { .. }) => Banner::Unconfirmed,
-        Some(UpdateStatus::None { .. } | UpdateStatus::Error { .. }) | None => Banner::Hidden,
+        Some(UpdateStatus::None { .. } | UpdateStatus::Error { .. } | UpdateStatus::NotInstalled { .. }) | None => {
+            Banner::Hidden
+        }
     }
 }
 
@@ -160,10 +175,11 @@ pub fn format_date(unix_secs: u64) -> String {
 }
 
 /// Stammt der Status aus einer Prüfung, die nach ihrem Start lief?
-/// Ein Installationsfehler ist nie das Ergebnis einer Prüfung.
+/// Was `--install` hinterlässt, ist nie das Ergebnis einer Prüfung.
 pub fn is_fresh(status: &UpdateStatus, started_at: u64) -> bool {
-    let install_error = matches!(status, UpdateStatus::Error { during_install: true, .. });
-    !install_error && status.checked_at() >= started_at
+    let from_install =
+        matches!(status, UpdateStatus::Error { during_install: true, .. } | UpdateStatus::NotInstalled { .. });
+    !from_install && status.checked_at() >= started_at
 }
 
 /// `aegis-updater.exe` neben der laufenden `aegis.exe`, nur wenn die Datei existiert.
@@ -342,6 +358,21 @@ mod tests {
     }
 
     #[test]
+    fn nothing_installed_only_right_after_the_click() {
+        let now = 10_000;
+        let found = |checked_at| UpdateStatus::Unconfirmed { checked_at };
+        let marked = |checked_at| Some(UpdateStatus::NotInstalled { found: Box::new(found(checked_at)) });
+        assert_eq!(nothing_installed(marked(now), now), Some(found(now)));
+        assert_eq!(nothing_installed(marked(now - 600), now), Some(found(now - 600)));
+        assert_eq!(nothing_installed(marked(now - 601), now), None, "älter als 10 Minuten");
+        // Eine gewöhnliche Prüfung, ein gelungenes Update und ein Fehler sind kein leerer Klick.
+        for status in [found(now), UpdateStatus::None { checked_at: now }, install_error(now)] {
+            assert_eq!(nothing_installed(Some(status), now), None);
+        }
+        assert_eq!(nothing_installed(None, now), None);
+    }
+
+    #[test]
     fn install_failure_banner_comes_first() {
         let security = available(true);
         assert_eq!(
@@ -388,5 +419,6 @@ mod tests {
         assert!(is_fresh(&s, 50));
         // Ein Installationsfehler ist nie das Ergebnis einer Prüfung.
         assert!(!is_fresh(&install_error(100), 50));
+        assert!(!is_fresh(&UpdateStatus::NotInstalled { found: Box::new(s) }, 50));
     }
 }

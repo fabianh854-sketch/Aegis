@@ -10,7 +10,6 @@ Stand: 2026-12-22, geprüft am Code von v0.3.4. Erledigtes hier löschen; der Ve
 
 ## Kleinigkeiten
 
-- **Updater:** Gibt es beim Klick auf „Aktualisieren“ doch kein installierbares Update, startet Aegis ohne Rückmeldung neu, wenn die Prüfung beim Start ausgeschaltet ist.
 - **Updater:** Liegt der Zeitpunkt eines Installationsfehlers wegen einer falsch gestellten Uhr in der Zukunft, bleibt die Meldung bei jedem Start sichtbar, bis die Uhr ihn überholt hat. Das ist Absicht: lieber einmal zu viel.
 - **Release:** `release.ps1` lässt `min_secure` bestätigen, bevor die Signatur des alten Manifests geprüft ist. Geprüft wird sie danach, vor dem Signieren.
 - **Signieren:** `aegis-sign` schreibt Manifest und Signatur nacheinander, nicht atomar.

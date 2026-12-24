@@ -43,6 +43,10 @@ pub enum UpdateStatus {
         #[serde(default)]
         during_install: bool,
     },
+    /// `--install` hat kein installierbares Update mehr gefunden. `found`: Ergebnis der erneuten Prüfung.
+    NotInstalled {
+        found: Box<UpdateStatus>,
+    },
 }
 
 impl UpdateStatus {
@@ -55,6 +59,7 @@ impl UpdateStatus {
             | Self::Rejected { checked_at, .. }
             | Self::Unconfirmed { checked_at }
             | Self::Error { checked_at, .. } => *checked_at,
+            Self::NotInstalled { found } => found.checked_at(),
         }
     }
 }
@@ -128,6 +133,7 @@ mod tests {
             UpdateStatus::Error { checked_at: 5, message: "offline".into(), during_install: false },
             UpdateStatus::Error { checked_at: 6, message: "Hash".into(), during_install: true },
             UpdateStatus::Unconfirmed { checked_at: 7 },
+            UpdateStatus::NotInstalled { found: Box::new(UpdateStatus::None { checked_at: 8 }) },
         ];
         for (i, s) in all.iter().enumerate() {
             write_status(&path, s).unwrap();

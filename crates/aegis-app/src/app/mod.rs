@@ -319,6 +319,9 @@ impl AegisApp {
         // Nur wenn die Prüfung wirklich läuft, gibt es den Startbildschirm.
         if app.persisted.check_updates_on_start && app.start_update_check(false).is_ok() {
             app.splash = Some(Splash { shown_at: Instant::now() });
+        } else if let Some(found) = updates::nothing_installed(last, aegis_update::now()) {
+            // Sonst sähe der Neustart nach „Aktualisieren“ aus, als wäre nichts passiert.
+            app.report_nothing_installed(found);
         }
         app
     }
