@@ -19,6 +19,9 @@ use super::{
 };
 use crate::{settings, updates};
 
+/// Beide Schutzschalter werden absichtlich nicht gespeichert: Nach jedem Start sind sie wieder an.
+const OFF_UNTIL_RESTART: &str = "Ausschalten gilt nur bis zum nächsten Start";
+
 impl AegisApp {
     pub(super) fn settings_view(&mut self, ui: &mut egui::Ui) {
         let mut change_master = false;
@@ -32,7 +35,13 @@ impl AegisApp {
         theme::scroll_area(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             self.auto_lock_row(ui);
-            toggle_row(ui, "Zwischenablage nach 30 Sekunden leeren", None, &mut self.settings.clear_clipboard, 52.0);
+            toggle_row(
+                ui,
+                "Zwischenablage nach 30 Sekunden leeren",
+                Some(OFF_UNTIL_RESTART),
+                &mut self.settings.clear_clipboard,
+                72.0,
+            );
             if toggle_row(ui, "Beim Start nach Updates suchen", None, &mut self.persisted.check_updates_on_start, 52.0)
             {
                 self.save_persisted();
@@ -183,13 +192,18 @@ impl AegisApp {
 
     /// „Automatisch sperren“: Schalter und links daneben die Zeit. Ausgeschaltet ist sie blass und fest.
     /// Ein Klick auf eine Zeit wählt sie nur vor; der Hinweis nennt bis „Übernehmen“ die geltende.
+    /// Ausgeschaltet sagt er, wie lange das gilt.
     fn auto_lock_row(&mut self, ui: &mut egui::Ui) {
         if self.page_is_new(ui.ctx()) || !self.settings.auto_lock {
             self.picked_lock_after = None;
         }
         let current = self.persisted.lock_after;
         let mut picked = self.picked_lock_after.unwrap_or(current);
-        let hint = format!("Nach {} Inaktivität", current.text());
+        let hint = if self.settings.auto_lock {
+            format!("Nach {} Inaktivität", current.text())
+        } else {
+            OFF_UNTIL_RESTART.to_owned()
+        };
         let apply = setting_row(ui, "Automatisch sperren", Some(&hint), 72.0, |ui| {
             toggle(ui, &mut self.settings.auto_lock);
             ui.add_space(16.0);
