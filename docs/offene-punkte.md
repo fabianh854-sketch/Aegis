@@ -1,6 +1,6 @@
 # Offene Punkte
 
-Stand: 2026-12-24, geprüft am Code von v0.4.1 samt den danach übernommenen Änderungen. Erledigtes hier löschen; der Verlauf steht in Git.
+Stand: 2026-12-24, geprüft am Code von v0.4.2. Erledigtes hier löschen; der Verlauf steht in Git.
 
 ## Größere Vorhaben
 
@@ -9,12 +9,6 @@ Stand: 2026-12-24, geprüft am Code von v0.4.1 samt den danach übernommenen Än
 - **Code-Signing-Zertifikat:** Ohne Zertifikat warnt Windows SmartScreen beim ersten Start des Installers.
 - **Kryptografie-Crates aktualisieren:** Von `argon2` (0.5) und `chacha20poly1305` (0.10) gibt es neuere Versionen (0.6 und 0.11). Vor dem Umstieg prüfen, dass bestehende Tresore unverändert aufgehen; am besten zusammen mit egui.
 - **Oberfläche aufteilen:** `AegisApp` und `crates/aegis-app/src/app/tests.rs` sind sehr groß geworden. Bietet sich beim egui-Update an.
-
-## Sicherheit und Zuverlässigkeit
-
-- **Bekannte Lücken laufend suchen:** `cargo deny` läuft nur bei Pull Requests und vor einem Release. Dazwischen meldet niemand neue Lücken in Abhängigkeiten (wöchentlicher Lauf, Dependabot). Eine `SECURITY.md` mit Meldeweg fehlt.
-- **Tresor öffnen:** Beim Wiederherstellen gilt eine Grenze von 64 MiB, beim normalen Öffnen wird die Datei ohne Größengrenze eingelesen.
-- **Release:** `release.ps1` zeigt die Änderungen über den Pager von Git und bleibt bei längeren Listen stehen, bis man q drückt (`--no-pager` fehlt).
 
 ## Kleinigkeiten
 
