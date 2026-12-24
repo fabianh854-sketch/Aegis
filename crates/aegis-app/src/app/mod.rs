@@ -127,7 +127,8 @@ pub struct AegisApp {
     pin_guard: PinGuard,
     /// Falsche Master-Passwörter seit dem letzten Entsperren; bleiben über einen Neustart erhalten.
     master_attempts: MasterAttempts,
-    /// Falsche Eingaben beim Wiederherstellen von Backups mit eigenem Passwort und bei „PIN vergessen?“.
+    /// Falsche Eingaben beim Wiederherstellen von Backups mit eigenem Passwort und falsche Master-Passwörter
+    /// bei offenem Tresor („PIN vergessen?“, Master-Passwort ändern).
     /// Eigener Zähler: Sie dürfen nie dazu führen, dass der Tresor gelöscht wird.
     restore_attempts: MasterAttempts,
     /// Wiederherstellen oder Bestätigen statt des Sperrbildschirms.
