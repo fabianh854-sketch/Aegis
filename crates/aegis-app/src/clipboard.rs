@@ -11,9 +11,19 @@ const RETRY: Duration = Duration::from_secs(1);
 pub trait Backend {
     /// Kopiert `text` geschützt (ohne Verlauf/Cloud). `Err`, wenn das nicht ging.
     fn set_secret(&mut self, text: &str) -> Result<(), ()>;
-    /// Aktueller Text. `None`, wenn nicht lesbar (gesperrt oder kein Text).
+    /// Aktueller Text, leer ohne Text. `None`, wenn nicht lesbar (gerade gesperrt).
     fn read(&mut self) -> Option<String>;
     fn clear(&mut self) -> bool;
+
+    /// Leert, wenn dort genau `text` liegt. Ist der Inhalt nicht lesbar, leert nur `always` trotzdem.
+    /// `false`: noch nicht erledigt, weil sich der Inhalt nicht lesen oder nicht leeren ließ.
+    fn clear_own(&mut self, text: &str, always: bool) -> bool {
+        match self.read().map(Zeroizing::new) {
+            Some(current) if current.as_str() != text => true,
+            None if !always => false,
+            _ => self.clear(),
+        }
+    }
 }
 
 /// Systemzwischenablage über arboard. Jeder Aufruf öffnet sie neu, damit sie nicht blockiert bleibt.
@@ -32,12 +42,35 @@ impl Backend for SystemClipboard {
     }
 
     fn read(&mut self) -> Option<String> {
-        arboard::Clipboard::new().ok()?.get_text().ok()
+        text_or_unreadable(arboard::Clipboard::new().ok()?.get_text(), has_text)
     }
 
     fn clear(&mut self) -> bool {
         arboard::Clipboard::new().and_then(|mut c| c.clear()).is_ok()
     }
+}
+
+/// arboard meldet `ContentNotAvailable` auch dann, wenn Text da ist und nur das Lesen scheitert. Das darf
+/// nicht als fremder Inhalt gelten, sonst bliebe ein kopiertes Passwort liegen.
+fn text_or_unreadable(read: Result<String, arboard::Error>, has_text: impl FnOnce() -> bool) -> Option<String> {
+    match read {
+        Ok(text) => Some(text),
+        Err(arboard::Error::ContentNotAvailable) if !has_text() => Some(String::new()),
+        Err(_) => None,
+    }
+}
+
+/// Ob gerade Text in der Zwischenablage liegt. Geht auch, während ein anderes Programm sie offen hält.
+#[cfg(windows)]
+fn has_text() -> bool {
+    use windows_sys::Win32::System::{DataExchange::IsClipboardFormatAvailable, Ole::CF_UNICODETEXT};
+    // SAFETY: Reiner Win32-Aufruf ohne Zeiger.
+    unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT.into()) != 0 }
+}
+
+#[cfg(not(windows))]
+fn has_text() -> bool {
+    false
 }
 
 impl Backend for Box<dyn Backend> {
@@ -49,6 +82,9 @@ impl Backend for Box<dyn Backend> {
     }
     fn clear(&mut self) -> bool {
         (**self).clear()
+    }
+    fn clear_own(&mut self, text: &str, always: bool) -> bool {
+        (**self).clear_own(text, always)
     }
 }
 
@@ -77,26 +113,18 @@ impl<B: Backend> ClipboardGuard<B> {
         if now < at {
             return Some(at - now);
         }
-        match self.backend.read().map(Zeroizing::new) {
-            None => Some(RETRY),
-            Some(current) => {
-                if self.holds(&current) {
-                    self.backend.clear();
-                }
-                self.forget();
-                None
-            }
+        let Some(held) = &self.held else { return None };
+        if !self.backend.clear_own(held, false) {
+            return Some(RETRY);
         }
+        self.forget();
+        None
     }
 
     /// Sperren/Beenden: leert, wenn unser Wert drin ist oder sich das nicht prüfen lässt.
     pub fn clear_now(&mut self) {
-        if self.held.is_none() {
-            return;
-        }
-        let foreign = matches!(self.backend.read().map(Zeroizing::new), Some(current) if !self.holds(&current));
-        if !foreign {
-            self.backend.clear();
+        if let Some(held) = &self.held {
+            self.backend.clear_own(held, true);
         }
         self.forget();
     }
@@ -109,10 +137,6 @@ impl<B: Backend> ClipboardGuard<B> {
         } else {
             self.forget();
         }
-    }
-
-    fn holds(&self, current: &str) -> bool {
-        self.held.as_deref().is_some_and(|h| h.as_str() == current)
     }
 
     fn forget(&mut self) {
@@ -130,6 +154,7 @@ mod tests {
         content: Option<String>,
         unreadable: bool,
         fail_set: bool,
+        fail_clear: bool,
         clears: usize,
     }
 
@@ -149,6 +174,9 @@ mod tests {
             }
         }
         fn clear(&mut self) -> bool {
+            if self.fail_clear {
+                return false;
+            }
             self.content = None;
             self.clears += 1;
             true
@@ -198,6 +226,29 @@ mod tests {
         assert_eq!(g.tick(secs(t0, 31)), None);
         drop(g);
         assert_eq!(fake.clears, 1);
+    }
+
+    #[test]
+    fn failed_clearing_is_tried_again() {
+        let mut fake = Fake::default();
+        let t0 = Instant::now();
+        let mut g = ClipboardGuard::new(&mut fake);
+        g.copy("pw", Some(S30), t0).unwrap();
+        g.backend.fail_clear = true;
+        assert_eq!(g.tick(secs(t0, 30)), Some(RETRY));
+        g.backend.fail_clear = false;
+        assert_eq!(g.tick(secs(t0, 31)), None);
+        drop(g);
+        assert_eq!(fake.content, None);
+    }
+
+    #[test]
+    fn text_that_cannot_be_read_is_not_foreign() {
+        let missing = || Err(arboard::Error::ContentNotAvailable);
+        assert_eq!(text_or_unreadable(Ok("pw".into()), || true), Some("pw".into()));
+        assert_eq!(text_or_unreadable(missing(), || false), Some(String::new()), "kein Text, etwa ein Bild");
+        assert_eq!(text_or_unreadable(missing(), || true), None, "Text da, Lesen gescheitert");
+        assert_eq!(text_or_unreadable(Err(arboard::Error::ClipboardOccupied), || false), None);
     }
 
     #[test]
