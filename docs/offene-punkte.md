@@ -20,4 +20,3 @@ Stand: 2026-12-24, geprüft am Code von v0.4.1 samt den danach übernommenen Än
 
 - **Updater:** Liegt der Zeitpunkt eines Installationsfehlers wegen einer falsch gestellten Uhr in der Zukunft, bleibt die Meldung bei jedem Start sichtbar, bis die Uhr ihn überholt hat. Das ist Absicht: lieber einmal zu viel.
 - **Release:** `release.ps1` lässt `min_secure` bestätigen, bevor die Signatur des alten Manifests geprüft ist. Geprüft wird sie danach, vor dem Signieren.
-- **Tresor:** Wird Aegis beim Anlegen des Tresors hart beendet, kann eine unvollständige Datei liegen bleiben.

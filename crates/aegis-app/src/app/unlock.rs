@@ -19,7 +19,7 @@ use super::{
     AegisApp, Nav, NOT_REMEMBERED,
 };
 use crate::{
-    attempts::{countdown, duration_text, wrong_inputs, MasterEntered, MasterFailure, PinFailure},
+    attempts::{countdown, duration_text, wrong_inputs, MasterEntered, MasterFailure},
     master_rules,
     task::Task,
 };
@@ -259,18 +259,7 @@ impl AegisApp {
                 self.pin.zeroize();
                 forget_text_edits(ctx, &[UNLOCK_PIN_ID]);
                 self.focus_pin = true;
-                let text = match self.pin_guard.fail(now) {
-                    PinFailure::Retry { left, then } => {
-                        retry_text("Falsche PIN", left, then, "hilft nur noch das Master-Passwort")
-                    }
-                    PinFailure::Wait(_) => format!("{} falsche PINs", self.pin_guard.failures()),
-                    PinFailure::Blocked => {
-                        // Sperre verwerfen: ab jetzt geht es nur noch mit dem Master-Passwort.
-                        self.pin_lock = None;
-                        "Zu viele falsche PINs – bitte mit dem Master-Passwort entsperren".to_string()
-                    }
-                };
-                self.set_status(text, true);
+                self.wrong_pin("Falsche PIN", "Zu viele falsche PINs – bitte mit dem Master-Passwort entsperren", now);
             }
             Ok(Err(e)) if kind == UnlockKind::Pin => {
                 // Z. B. wurde die Datei inzwischen mit einem anderen Master-Passwort gespeichert.
@@ -408,12 +397,15 @@ fn wrong_masters_text(count: u32) -> String {
     }
 }
 
+pub(super) fn wait_text(left: Duration) -> String {
+    format!("Nächster Versuch in {}", countdown(left))
+}
+
 /// Steht während einer Wartezeit an der Stelle des Knopfs, im Sperrbildschirm gleich hoch.
 pub(super) fn wait_notice(ui: &mut egui::Ui, left: Duration) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(320.0, theme::FIELD_HEIGHT), Sense::hover());
     ui.painter().rect(rect, Rounding::same(8.0), theme::SURFACE, Stroke::new(1.0_f32, theme::BORDER));
-    let text = format!("Nächster Versuch in {}", countdown(left));
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(15.0), theme::MUTED);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, wait_text(left), FontId::proportional(15.0), theme::MUTED);
     ui.ctx().request_repaint_after(left.min(Duration::from_millis(250)));
 }
 

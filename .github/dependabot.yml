@@ -1,0 +1,33 @@
+# Dependabot schlägt Updates als Pull Requests vor; gemergt wird nur von Hand nach den üblichen Prüfungen.
+#
+# Hier stehen nur die regelmäßigen Updates. Updates gegen bekannte Lücken kommen unabhängig davon sofort,
+# auch für indirekte Abhängigkeiten, sobald „Dependabot security updates“ in den Repo-Einstellungen an ist.
+
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    # Nur kleine, verträgliche Updates. Größere Sprünge (z. B. egui oder die Kryptografie-Crates) sind eigene
+    # Aufgaben. Die Einschränkung gilt laut GitHub nicht für Updates gegen bekannte Lücken.
+    allow:
+      - dependency-type: direct
+        update-types: ["version-update:semver-patch"]
+    # Neue Versionen erst nach einer Woche: Manipulierte Pakete fallen meist in den ersten Tagen auf.
+    cooldown:
+      default-days: 7
+    groups:
+      kleine-updates:
+        patterns: ["*"]
+
+  # Hält die fest eingetragenen Commits der GitHub Actions aktuell.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

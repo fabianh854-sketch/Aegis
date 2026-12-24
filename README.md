@@ -15,6 +15,9 @@ Aegis selbst arbeitet vollständig offline; nur der getrennte Updater (`aegis-up
 - `scripts/`: Skripte für Schlüssel, Release und Manifest-Erneuerung (PowerShell 7).
 - `docs/`: [Offene Punkte](docs/offene-punkte.md) und die Konzepte hinter größeren Änderungen (`docs/konzepte/`, Stand jeweils zum genannten Datum).
 - `deny.toml`: Prüft Lizenzen, Sicherheitslücken und verbotene Netzwerk-Crates.
+- `.github/`: Prüfungen bei Pull Requests, wöchentliche Suche nach bekannten Lücken in den Abhängigkeiten und Update-Vorschläge durch Dependabot.
+
+Sicherheitslücke gefunden? Bitte vertraulich melden, siehe [SECURITY.md](SECURITY.md).
 
 ## Installieren
 
@@ -112,7 +115,7 @@ Die Ausgabe muss „Signature and comment signature verified“ enthalten und un
 - Beim Start brauchst du dein Master-Passwort. Nach dem Sperren reicht die PIN mit 6 bis 12 Ziffern, höchstens 8 Stunden lang. Bestätige sie mit Enter.
 - **Automatisch sperren:** Ohne Eingabe sperrt Aegis nach 5 Minuten, auch minimiert. In den Einstellungen kannst du 1, 3, 5, 7 oder 10 Minuten wählen und mit „Übernehmen“ bestätigen. Steht in der Einstellungsdatei etwas anderes, gelten 5 Minuten. Ganz ausschalten lässt es sich nur bis zum nächsten Start.
 - Nach je 5 falschen Eingaben wartest du, bei PIN und Master-Passwort getrennt gezählt: 60 Sekunden, 3, 10 und 30 Minuten, 2 und 8 Stunden, 1 Tag. Danach hilft statt der PIN nur noch das Master-Passwort; beim Master-Passwort bleibt es bei 1 Tag. Der Zähler des Master-Passworts übersteht einen Neustart.
-- Auch bei offenem Tresor gelten diese Wartezeiten, wenn du das Master-Passwort änderst oder damit eine neue PIN setzt. Beide Stellen zählen zusammen und löschen nie den Tresor.
+- Auch bei offenem Tresor gelten diese Wartezeiten, wenn du das Master-Passwort änderst oder damit eine neue PIN setzt. Beide Stellen zählen zusammen und löschen nie den Tresor. Falsche Eingaben der aktuellen PIN beim Ändern zählen mit denen im Sperrbildschirm zusammen.
 - Nach dem Entsperren zeigt Aegis, wie viele falsche Eingaben es vorher gab.
 - **PIN vergessen?** Entsperre mit dem Master-Passwort und setze unter Einstellungen → „PIN ändern“ mit dem Master-Passwort eine neue. Lege danach eine neue Kopie des Tresors an: Ältere Backups verlangen auf einem neuen PC weiter die alte PIN.
 - Ein neues Master-Passwort braucht mindestens 12 Zeichen. Leicht erratbare (häufige Wörter und Namen, Zahlenreihen, Tastaturmuster, auch mit Anhängseln wie „2026!“) lehnt Aegis beim Anlegen und Ändern ab. Gut sind vier zufällige Wörter. Bestehende Master-Passwörter gelten weiter.
@@ -137,7 +140,9 @@ Läuft Aegis schon, holt ein weiterer Start das offene Fenster nach vorn, auch a
 ## Datenspeicherung
 
 Der Vault liegt unter `%APPDATA%\Aegis\vault.aegis`.
+Beim Anlegen und Speichern schreibt Aegis zuerst eine Hilfsdatei und benennt sie erst um, wenn sie vollständig ist. Geht der PC mittendrin aus, bleibt keine halbe Tresordatei zurück.
 Vor jedem Speichern wird die bisherige Datei als `vault.aegis.bak` gesichert.
+Eine Tresordatei darf höchstens 64 MB groß sein. Größere Dateien öffnet Aegis nicht und speichert sie auch nicht.
 Nach einem Wechsel des Master-Passworts wird auch das Backup ersetzt, damit keine Kopie mit dem alten Passwort bleibt.
 Den letzten Stand des Tresors merkt sich `%LOCALAPPDATA%\Aegis\vault-state.dat`. Beim Deinstallieren bleibt die Datei, solange auch der Tresor bleibt.
 Falsche Master-Passwörter zählt `vault.aegis.tries`, falsche Eingaben beim Wiederherstellen und bei offenem Tresor `vault.aegis.restore.tries`; nach dem Entsperren bzw. nach der nächsten richtigen Eingabe dort wird die Datei gelöscht.
