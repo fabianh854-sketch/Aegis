@@ -11,6 +11,7 @@ use eframe::egui::{self, Align2, FontId, Rounding, Sense, Stroke};
 use zeroize::Zeroize;
 
 use super::{
+    extra_key::OLD_UNINSTALLER,
     secret_fields::{
         code_field, forget_text_edits, password_input, UNLOCK_CODE_ID, UNLOCK_CONFIRM_ID, UNLOCK_PASSWORD_ID,
         UNLOCK_PIN_ID,
@@ -333,6 +334,7 @@ impl AegisApp {
         self.master_attempts.clear(session.path());
         self.pin_guard.reset();
         let remembered = session.is_remembered();
+        let extra_key_on = session.extra_key_start().is_some();
         let extra_key_stored = session.is_extra_key_stored();
         self.session = Some(session);
         self.gate = None;
@@ -346,6 +348,10 @@ impl AegisApp {
         self.status.clear();
         if !remembered {
             self.warn("Stand nicht gemerkt", NOT_REMEMBERED);
+        }
+        // Nur nach dem Master-Passwort, sonst käme der Hinweis bei jedem Entsperren wieder.
+        if extra_key_on && self.old_uninstaller && kind != UnlockKind::Pin {
+            self.warn("Deinstallation veraltet", OLD_UNINSTALLER);
         }
         if !extra_key_stored {
             self.warn(

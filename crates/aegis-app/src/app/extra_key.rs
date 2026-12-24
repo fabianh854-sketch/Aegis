@@ -147,6 +147,7 @@ impl AegisApp {
             Panel::Password(plan) if !busy => self.extra_key_waiting(plan, Instant::now()),
             _ => None,
         };
+        let old_uninstaller = self.old_uninstaller;
         let form = &mut self.extra_key;
         let mut action = None;
         match &form.panel {
@@ -174,6 +175,9 @@ impl AegisApp {
                 title(ui, heading, if plan == Plan::TurnOn { theme::DANGER } else { theme::TEXT });
                 for text in texts {
                     ui.label(RichText::new(*text).size(14.0));
+                }
+                if plan == Plan::TurnOn && old_uninstaller {
+                    ui.label(RichText::new(OLD_UNINSTALLER).size(14.0).color(theme::DANGER));
                 }
                 ui.add_space(4.0);
                 let hint = theme::muted("Master-Passwort", 15.0);
@@ -412,6 +416,12 @@ impl AegisApp {
 
 const KEEP_IT_SAFE: &str =
     "Bewahre den Notfallcode auf Papier auf, nicht auf diesem PC und nicht neben einer Kopie des Tresors.";
+
+/// Hinweis bei [`AegisApp::old_uninstaller`].
+pub(super) const OLD_UNINSTALLER: &str =
+    "Die Deinstallation auf diesem PC ist veraltet: Sie löscht die Zusatznummer auch dann, wenn du deinen Tresor \
+     behältst. Danach öffnet ihn nur noch der Notfallcode. Lade den aktuellen Installer von der Release-Seite, \
+     schließe Aegis und führe ihn einmal aus. Dein Tresor bleibt dabei, wie er ist.";
 
 /// Meldung für Einstellungen, die das Master-Passwort prüfen: Ohne die Nummer geht das nicht.
 pub(super) fn extra_key_problem(error: &AegisError) -> String {

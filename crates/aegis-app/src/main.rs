@@ -7,6 +7,7 @@ mod clipboard_process;
 mod generator;
 mod local_time;
 mod master_rules;
+mod old_uninstaller;
 mod pin_rules;
 mod settings;
 mod single_instance;

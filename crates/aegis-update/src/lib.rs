@@ -9,8 +9,8 @@ mod status;
 mod version;
 
 pub use files::{
-    write_atomic, APP_EXE, KEY_CHANGE_NAME, KEY_CHANGE_SIGNATURE_NAME, MANIFEST_NAME, SIGNATURE_NAME, UNINSTALL_KEY,
-    UPDATER_EXE,
+    write_atomic, APP_EXE, KEY_CHANGE_NAME, KEY_CHANGE_SIGNATURE_NAME, MANIFEST_NAME, SIGNATURE_NAME, UNINSTALLER,
+    UNINSTALL_KEY, UPDATER_EXE,
 };
 pub use key_change::{verify_key_change, KeyChange, KeySet};
 pub use keys::{MAIN_KEY_SERIAL, RECOVERY_KEYS, TRUSTED_KEYS};

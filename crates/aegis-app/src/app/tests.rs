@@ -7,7 +7,7 @@ use eframe::egui::Pos2;
 
 use super::{
     entries::COPIED_FOR,
-    extra_key::{Panel, Plan},
+    extra_key::{Panel, Plan, OLD_UNINSTALLER},
     pin::PinProof,
     update_check::UpdatePoll,
     *,
@@ -3310,4 +3310,47 @@ fn code_field_groups_the_input_and_keeps_it_out_of_the_clipboard() {
     assert_eq!(frame(vec![all, egui::Event::Paste("abcd-efgh".into())], true).0, "ABCD EFGH");
     let (after, enter) = frame(vec![press(egui::Key::Enter, egui::Modifiers::NONE)], false);
     assert!(enter && after == "ABCD EFGH");
+}
+
+/// Wer Aegis mit einem alten Installer eingerichtet hat, verlöre die Nummer beim Deinstallieren.
+#[test]
+fn old_uninstaller_is_pointed_out_before_switching_the_extra_key_on() {
+    let (mut app, ctx) = ready_to_draw("extra-old-uninstaller");
+    app.nav = Nav::Settings;
+    for old in [false, true] {
+        app.old_uninstaller = old;
+        app.extra_key.panel = Panel::Password(Plan::TurnOn);
+        assert_eq!(has(&texts_at(&mut app, &ctx, 1400.0), OLD_UNINSTALLER), old);
+        // Nur eine Warnung: Einschalten geht trotzdem, und Ausschalten braucht sie nicht.
+        app.extra_key.panel = Panel::Password(Plan::TurnOff);
+        assert!(!has(&texts_at(&mut app, &ctx, 1400.0), OLD_UNINSTALLER));
+    }
+    new_code(&mut app, &ctx, Plan::TurnOn);
+}
+
+/// Mit v0.4.5 ließ sich die Nummer schon ohne Warnung einschalten: Sie kommt dann nach dem Master-Passwort.
+#[test]
+fn old_uninstaller_is_reported_while_the_extra_key_is_on() {
+    let warned = |app: &AegisApp| app.messages.texts().contains(&OLD_UNINSTALLER);
+    let (app, ctx, _) = with_extra_key("extra-old-uninstaller-on");
+    let files = app.files.clone();
+    drop(app);
+    for old in [false, true] {
+        let mut app = app_at(files.clone());
+        app.old_uninstaller = old;
+        master(&mut app, &ctx, MASTER);
+        assert!(app.session.is_some());
+        assert_eq!(warned(&app), old);
+        // Wer die Meldung gelöscht hat, bekommt sie nicht bei jeder PIN wieder.
+        app.messages = Messages::default();
+        app.lock(&ctx);
+        pin(&mut app, &ctx, "482915");
+        assert!(app.session.is_some() && !warned(&app));
+    }
+
+    let (mut app, ctx) = ready("extra-old-uninstaller-off");
+    app.old_uninstaller = true;
+    app.lock(&ctx);
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_some() && !warned(&app), "ohne Zusatznummer geht nichts verloren");
 }

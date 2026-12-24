@@ -144,6 +144,7 @@ Standardmäßig aus. Eingeschaltet geht zusätzlich zum Master-Passwort eine zuf
 - Den Code kannst du mit Master-Passwort und PIN noch einmal anzeigen, mit dem Master-Passwort wechseln oder die Zusatznummer ausschalten. Nach einem Wechsel brauchen ältere Kopien weiter den alten Code.
 - Fehlt die Nummer oder ist der Code vertippt, zählt das nicht als falsches Master-Passwort.
 - Versionen vor v0.4.5 können einen Tresor mit Zusatznummer nicht öffnen und ändern ihn nicht.
+- **Mit v0.3.3 bis v0.3.6 installiert und seitdem nur über Aegis aktualisiert?** Dann ist die Deinstallation noch die alte: Sie löscht die Zusatznummer auch dann, wenn der Tresor bleibt, und er geht nur noch mit dem Notfallcode auf. Einmal den aktuellen Installer ausführen, das ersetzt sie. Aegis weist beim Einschalten und nach dem Entsperren darauf hin.
 
 **Grenzen:** Gegen Schadsoftware, die in deinem Windows-Konto läuft, hilft die Zusatznummer nicht. Dasselbe gilt für jemanden, der die ganze Festplatte und dein Windows-Passwort hat.
 

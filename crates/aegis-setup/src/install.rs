@@ -8,7 +8,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use aegis_update::{env_dir, instance, local_dir, roaming_dir, Version, APP_EXE, UNINSTALL_KEY, UPDATER_EXE};
+use aegis_update::{
+    env_dir, instance, local_dir, roaming_dir, Version, APP_EXE, UNINSTALLER, UNINSTALL_KEY, UPDATER_EXE,
+};
 
 use crate::payload::Payload;
 
@@ -17,7 +19,6 @@ const PUBLISHER: &str = "Aegis";
 const REPO_URL: &str = "https://github.com/fabianh854-sketch/Aegis";
 const SHELL_FOLDERS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
 const SHORTCUT: &str = "Aegis.lnk";
-pub const UNINSTALLER: &str = "uninstall.exe";
 /// Auch ein Aegis aus einem anderen Ordner (z. B. das Zip) zählt: Es benutzt denselben Tresor.
 const RUNNING: &str = "Aegis läuft gerade. Bitte Aegis schließen und erneut versuchen.";
 /// Alles, was im Programmordner von Aegis stammt. Nur diese Dateien (und ihre `.new`/`.old`-Reste
