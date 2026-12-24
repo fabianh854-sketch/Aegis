@@ -7,7 +7,7 @@ license.workspace = true
 [dependencies]
 aegis-ui = { path = "../aegis-ui" }
 aegis-update = { path = "../aegis-update" }
-eframe = "0.29"
+eframe = { version = "0.33", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
 # Der Installer ist nur für Windows gedacht (wie Aegis selbst).
 # Verknüpfungen (.lnk) im Startmenü und auf dem Desktop, ohne COM und ohne externe Befehle.
 mslnk = "0.1.8"

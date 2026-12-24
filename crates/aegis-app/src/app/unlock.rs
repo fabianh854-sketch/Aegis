@@ -7,7 +7,7 @@ use std::{
 
 use aegis_core::{AegisError, Backup, ExtraKey, Opened, Session};
 use aegis_ui::{motion, theme};
-use eframe::egui::{self, Align2, FontId, Rounding, Sense, Stroke};
+use eframe::egui::{self, Align2, FontId, Sense, Stroke, StrokeKind};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
@@ -477,7 +477,7 @@ pub(super) fn wait_text(left: Duration) -> String {
 /// Steht während einer Wartezeit an der Stelle des Knopfs, im Sperrbildschirm gleich hoch.
 pub(super) fn wait_notice(ui: &mut egui::Ui, left: Duration) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(320.0, theme::FIELD_HEIGHT), Sense::hover());
-    ui.painter().rect(rect, Rounding::same(8.0), theme::SURFACE, Stroke::new(1.0_f32, theme::BORDER));
+    ui.painter().rect(rect, 8.0, theme::SURFACE, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, wait_text(left), FontId::proportional(15.0), theme::MUTED);
     ui.ctx().request_repaint_after(left.min(Duration::from_millis(250)));
 }

@@ -27,7 +27,7 @@ use std::{
 
 use aegis_core::{KdfParams, PinLock, Session, Vault, VaultFiles};
 use aegis_ui::{icons, theme, window_buttons};
-use eframe::egui::{self, Align, Layout, Rect, Rounding, Stroke, UiBuilder, Vec2};
+use eframe::egui::{self, Align, Layout, Rect, UiBuilder, Vec2};
 
 use self::{
     entries::{Editor, Search},
@@ -255,15 +255,11 @@ impl AegisApp {
         self.poll_extra_key(ctx, now);
 
         // Ein Fenster ohne Windows-Rahmen: eigener Rand mit Radius 12 und eigene Titelleiste.
-        let window = egui::Frame::none()
-            .fill(theme::PANEL)
-            .stroke(Stroke::new(1.0_f32, theme::BORDER))
-            .rounding(Rounding::same(12.0));
         let mark = self
             .mark
             .get_or_insert_with(|| ctx.load_texture("aegis-mark", icons::mark_image(), egui::TextureOptions::LINEAR))
             .id();
-        egui::CentralPanel::default().frame(window).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(theme::window()).show(ctx, |ui| {
             let app_rect = ui.max_rect();
             let title_rect = Rect::from_min_size(app_rect.min, egui::vec2(app_rect.width(), TITLE_BAR_HEIGHT));
             let unlocked = self.session.is_some();

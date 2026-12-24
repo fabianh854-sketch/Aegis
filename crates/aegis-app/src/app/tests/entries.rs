@@ -120,7 +120,7 @@ fn icon_buttons_have_a_name_for_screen_readers() {
     save_entry(&mut app, "Bank");
     let names = |app: &mut AegisApp| -> Vec<String> {
         let update = frame(app, &ctx, Instant::now(), vec![]).accesskit_update.unwrap();
-        update.nodes.iter().filter_map(|(_, node)| node.name().map(str::to_owned)).collect()
+        update.nodes.iter().filter_map(|(_, node)| node.label().map(str::to_owned)).collect()
     };
     let list = names(&mut app);
     for name in ["Suchen", "Neuer Eintrag", "Zu Favoriten hinzufügen", "Details"] {
@@ -248,4 +248,19 @@ fn app_starts_without_pin_lock() {
     // Nach dem Start gibt es keine PIN-Sperre: zuerst ist immer das Master-Passwort nötig.
     let app = AegisApp::default();
     assert!(app.pin_lock.is_none() && app.session.is_none());
+}
+
+/// Auch die Lupe in der eingeklappten Seitenleiste zieht das Suchfeld auf, mit und ohne Bewegungen.
+#[test]
+fn search_opens_from_the_sidebar() {
+    for (name, ready) in [("side-search", ready_to_draw as fn(&str) -> _), ("side-search-moving", ready_to_animate)] {
+        let (mut app, ctx) = ready(name);
+        save_entry(&mut app, "Bank");
+        for _ in 0..3 {
+            frame(&mut app, &ctx, Instant::now(), vec![]);
+        }
+        click(&mut app, &ctx, egui::pos2(28.0, 87.0));
+        type_text(&mut app, &ctx, "ban");
+        assert_eq!(app.search.text, "ban", "{name}");
+    }
 }

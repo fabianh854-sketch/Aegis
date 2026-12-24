@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use aegis_ui::{motion, theme, window_buttons};
 use eframe::egui::{
-    self, Align, Align2, Color32, Id, Layout, Margin, Order, Painter, Pos2, Rect, RichText, Rounding, Sense, Shape,
-    Stroke, UiBuilder,
+    self, Align, Align2, Color32, Id, Layout, Margin, Order, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke,
+    UiBuilder,
 };
 
 use super::{widgets::ICON_STROKE, AegisApp};
@@ -175,7 +175,7 @@ impl AegisApp {
             .fixed_pos(corner)
             .fade_in(false)
             .enabled(self.messages.open);
-        let max_height = ctx.screen_rect().bottom() - corner.y - 16.0;
+        let max_height = ctx.content_rect().bottom() - corner.y - 16.0;
         let rect = area
             .show(ctx, |ui| {
                 motion::toward(ui, t, 0.75 + 0.25 * t, center, |ui| self.messages_card(ui, max_height)).response.rect
@@ -194,9 +194,9 @@ impl AegisApp {
     }
 
     fn messages_card(&mut self, ui: &mut egui::Ui, max_height: f32) -> egui::InnerResponse<()> {
-        let card = theme::floating_card().inner_margin(Margin { bottom: 4.0, ..Margin::same(theme::CARD_PADDING) });
+        let card = theme::floating_card(Margin { bottom: 4, ..Margin::same(theme::CARD_PADDING) });
         card.show(ui, |ui| {
-            let width = LIST_WIDTH - 2.0 * theme::CARD_PADDING;
+            let width = LIST_WIDTH - 2.0 * f32::from(theme::CARD_PADDING);
             ui.set_width(width);
             ui.spacing_mut().item_spacing = egui::vec2(12.0, 0.0);
             ui.horizontal(|ui| {
@@ -264,7 +264,7 @@ fn exclamation(painter: &Painter, center: Pos2, scale: f32, color: Color32) {
     let at = |y: f32| center + egui::vec2(0.0, y * scale);
     let width = 2.0 * scale.min(1.0);
     let stem = Rect::from_min_max(at(-4.6) - egui::vec2(width / 2.0, 0.0), at(1.2) + egui::vec2(width / 2.0, 0.0));
-    painter.rect_filled(stem, Rounding::same(width / 2.0), color);
+    painter.rect_filled(stem, width / 2.0, color);
     painter.circle_filled(at(4.0), 1.2 * scale, color);
 }
 
