@@ -307,7 +307,14 @@ impl Backup {
     /// Liest `source` und prüft Master-Passwort und PIN; geschrieben wird noch nichts. Es gilt die PIN
     /// aus dem Backup oder die aktuelle. Ein Backup aus der Zeit vor den PINs hat keine zum Prüfen.
     pub fn open(files: &VaultFiles, source: &Path, master: &[u8], pin: &[u8]) -> Result<Backup, AegisError> {
-        let content = Loaded::with_master(source, master)?;
+        let content = match Loaded::with_master(source, master) {
+            // Wie in `Session::open`: Öffnet das Passwort den Tresor oder seine Sicherung, ist es richtig. Nur
+            // wenn der Versuch auch am Tresor zählt; sonst ließe sich dessen Passwort hier nebenbei raten.
+            Err(AegisError::Crypto) if shares_password(files, source) && opens_vault(files, master) => {
+                return Err(AegisError::BackupDamaged)
+            }
+            result => result?,
+        };
         if content.vault.pin.is_some() {
             check_pin(pin, |pin| has_pin(&content.vault, pin) || has_pin_now(files, master, pin))?;
         }
@@ -356,6 +363,11 @@ fn has_pin_now(files: &VaultFiles, master: &[u8], pin: &[u8]) -> bool {
         freshness::check(current.vault.stamp.as_ref(), known.as_ref()) == Verdict::Accepted
             && has_pin(&current.vault, pin)
     })
+}
+
+/// Öffnet `master` den Tresor oder seine Sicherung? Der Stand zählt hier nicht. Langsam (Argon2).
+fn opens_vault(files: &VaultFiles, master: &[u8]) -> bool {
+    [&files.vault, &storage::backup_path(&files.vault)].iter().any(|path| Loaded::with_master(path, master).is_ok())
 }
 
 /// Hat `source` dasselbe Master-Passwort wie der Tresor oder seine Sicherung (gleiches Salz)? Dann ist
@@ -982,6 +994,55 @@ mod tests {
         assert!(Backup::open(&files, &source, b"master", b"482915").unwrap().restore().is_err());
         assert_eq!((fs::read(&files.vault).unwrap(), fs::read(&files.state).unwrap()), before);
         assert!(open(&files, b"master").is_ok());
+    }
+
+    /// Sonst würde das richtige Passwort als Fehlversuch zählen, nur weil das Backup kaputt ist.
+    #[test]
+    fn right_password_on_a_damaged_backup_is_reported_as_damage() {
+        let (files, old) = two_saves("r_broken");
+        let source = files.vault.with_file_name("kopie.aegis");
+        let open = |source: &Path, master: &[u8]| Backup::open(&files, source, master, b"482915").map(|_| ());
+        // Iterationen im Dateikopf, Nonce, Inhalt
+        for byte in [9, 40, old.len() - 1] {
+            let mut data = old.clone();
+            data[byte] ^= 0x02;
+            for path in [&source, &backup_path(&files.vault)] {
+                fs::write(path, &data).unwrap();
+                assert!(matches!(open(path, b"master"), Err(AegisError::BackupDamaged)), "Byte {byte}");
+                assert!(matches!(open(path, b"falsch"), Err(AegisError::Crypto)), "Byte {byte}");
+            }
+        }
+        // Ist auch der Tresor kaputt, zeigt die automatische Sicherung, dass das Passwort stimmt.
+        fs::write(backup_path(&files.vault), &old).unwrap();
+        fs::write(&files.vault, b"kaputt").unwrap();
+        assert!(matches!(open(&source, b"master"), Err(AegisError::BackupDamaged)));
+        assert!(matches!(open(&source, b"falsch"), Err(AegisError::Crypto)));
+    }
+
+    /// Nach dem Import eines fremden Tresors hat die Sicherung daneben noch das frühere Passwort.
+    #[test]
+    fn password_of_the_vault_is_never_wrong_at_its_automatic_backup() {
+        let (files, _) = two_saves("r_import");
+        let other = temp_files("r_import_other");
+        drop(Session::create(&other, b"anderes", &fast()).unwrap());
+        drop(Backup::open(&files, &other.vault, b"anderes", b"").unwrap().restore().unwrap());
+        let source = backup_path(&files.vault);
+        let open = |master: &[u8]| Backup::open(&files, &source, master, b"482915").map(|_| ());
+        assert!(matches!(open(b"anderes"), Err(AegisError::BackupDamaged)));
+        assert!(matches!(open(b"falsch"), Err(AegisError::Crypto)));
+        assert!(open(b"master").is_ok());
+    }
+
+    /// Versuche an einem fremden Backup zählen nicht am Tresor. Sie dürfen deshalb nicht verraten, ob das
+    /// Passwort zum Tresor passt.
+    #[test]
+    fn foreign_backup_does_not_confirm_the_password_of_the_vault() {
+        let (files, _) = two_saves("r_oracle");
+        let other = temp_files("r_oracle_other");
+        drop(Session::create(&other, b"anderes", &fast()).unwrap());
+        for master in [&b"master"[..], b"falsch"] {
+            assert!(matches!(Backup::open(&files, &other.vault, master, b"482915"), Err(AegisError::Crypto)));
+        }
     }
 
     #[test]
