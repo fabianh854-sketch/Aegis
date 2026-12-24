@@ -3,15 +3,40 @@
 //! Von einem minimierten Fenster behält Windows das letzte Bild und zeigt es in der Taskleiste, bei Alt+Tab
 //! und Win+Tab und kurz beim Wiederherstellen, auch wenn Aegis inzwischen gesperrt hat. Neu wird es nur,
 //! wenn das Fenster nicht minimiert ist. Aegis holt es deshalb nach dem Sperren unsichtbar zurück, zeichnet
-//! den Sperrbildschirm und minimiert es wieder.
+//! den Sperrbildschirm und minimiert es wieder ([`HiddenRedraw`]).
+//!
+//! Ist der Bildschirm aus, übernimmt Windows das neue Bild nicht in die Vorschau. Dort steht deshalb nur das
+//! Symbol von Aegis, bis das Fenster wieder offen ist ([`CoveredPreview`]).
 
 use windows_sys::Win32::{
     Foundation::{BOOL, HWND, S_OK},
     Graphics::Dwm::{
-        DwmFlush, DwmSetWindowAttribute, DWMWA_CLOAK, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWINDOWATTRIBUTE,
+        DwmFlush, DwmSetWindowAttribute, DWMWA_CLOAK, DWMWA_FORCE_ICONIC_REPRESENTATION,
+        DWMWA_TRANSITIONS_FORCEDISABLED, DWMWINDOWATTRIBUTE,
     },
     UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic, ShowWindow, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE},
 };
+
+/// Windows zeigt als Vorschau nur das Symbol, nicht das letzte Bild.
+pub struct CoveredPreview {
+    window: HWND,
+}
+
+impl CoveredPreview {
+    /// `None`, wenn das Hauptfenster nicht minimiert ist.
+    pub fn start() -> Option<Self> {
+        Self::of(main_window()?)
+    }
+
+    fn of(window: HWND) -> Option<Self> {
+        (is_minimized(window) && set(window, DWMWA_FORCE_ICONIC_REPRESENTATION, true)).then_some(Self { window })
+    }
+
+    /// Zeigt die Vorschau wieder, sobald das Fenster offen ist. `false`: Es ist noch minimiert.
+    pub fn uncover_if_open(&self) -> bool {
+        !is_minimized(self.window) && set(self.window, DWMWA_FORCE_ICONIC_REPRESENTATION, false)
+    }
+}
 
 /// Das Fenster ist zurückgeholt, aber nicht zu sehen. Beim Verwerfen wird es wieder minimiert.
 pub struct HiddenRedraw {
@@ -23,13 +48,13 @@ pub struct HiddenRedraw {
 impl HiddenRedraw {
     /// `None`, wenn das Hauptfenster nicht minimiert ist oder sich nicht verbergen lässt.
     pub fn start() -> Option<Self> {
-        Self::of(crate::single_instance::window::find(std::process::id())?)
+        Self::of(main_window()?)
     }
 
     fn of(window: HWND) -> Option<Self> {
         // SAFETY: Reine Win32-Aufrufe mit dem eigenen Fenster.
         let had_focus = unsafe {
-            if IsIconic(window) == 0 || !set(window, DWMWA_CLOAK, true) {
+            if !is_minimized(window) || !set(window, DWMWA_CLOAK, true) {
                 return None;
             }
             set(window, DWMWA_TRANSITIONS_FORCEDISABLED, true);
@@ -56,6 +81,15 @@ impl Drop for HiddenRedraw {
             set(self.window, DWMWA_TRANSITIONS_FORCEDISABLED, false);
         }
     }
+}
+
+fn main_window() -> Option<HWND> {
+    crate::single_instance::window::find(std::process::id())
+}
+
+fn is_minimized(window: HWND) -> bool {
+    // SAFETY: Reiner Win32-Aufruf; ein inzwischen geschlossenes Fenster gilt als nicht minimiert.
+    unsafe { IsIconic(window) != 0 }
 }
 
 fn set(window: HWND, attribute: DWMWINDOWATTRIBUTE, on: bool) -> bool {
@@ -96,16 +130,21 @@ mod tests {
             )
         };
         assert!(!window.is_null());
-        // SAFETY: Eigenes Fenster dieses Threads, auch in den Aufrufen unten.
-        let minimized = || unsafe { IsIconic(window) != 0 };
         assert!(HiddenRedraw::of(window).is_none(), "ein sichtbares Fenster bleibt, wie es ist");
-        assert!(!minimized());
+        assert!(CoveredPreview::of(window).is_none());
+        assert!(!is_minimized(window));
 
+        // SAFETY: Eigenes Fenster dieses Threads, auch unten.
         unsafe { ShowWindow(window, SW_SHOWMINNOACTIVE) };
+        let preview = CoveredPreview::of(window).unwrap();
         let redraw = HiddenRedraw::of(window).unwrap();
-        assert!(!minimized(), "nur so nimmt Windows ein neues Bild an");
+        assert!(!is_minimized(window), "nur so nimmt Windows ein neues Bild an");
         drop(redraw);
-        assert!(minimized());
+        assert!(is_minimized(window));
+
+        assert!(!preview.uncover_if_open(), "minimiert bleibt die Vorschau verdeckt");
+        unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+        assert!(preview.uncover_if_open());
         unsafe { DestroyWindow(window) };
     }
 }
