@@ -3,9 +3,7 @@
 
 use aegis_ui::{motion, theme};
 use aegis_update::UpdateStatus;
-use eframe::egui::{
-    self, epaint::Shadow, Align2, Color32, FontId, Id, Order, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke,
-};
+use eframe::egui::{self, Align2, Color32, FontId, Id, Order, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke};
 
 use super::{title_bar::app_version, update_check::BannerAction, widgets::ICON_STROKE, AegisApp};
 use crate::{
@@ -177,9 +175,7 @@ impl AegisApp {
         badge: &UpdateBadge,
         banner: &Banner,
     ) -> egui::InnerResponse<Option<BannerAction>> {
-        let shadow =
-            Shadow { offset: egui::vec2(0.0, 6.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(140) };
-        theme::card().shadow(shadow).show(ui, |ui| {
+        theme::floating_card().show(ui, |ui| {
             ui.set_width(CARD_WIDTH - 2.0 * theme::CARD_PADDING);
             ui.spacing_mut().item_spacing.y = 4.0;
             let alarming =
