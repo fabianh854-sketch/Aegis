@@ -22,6 +22,9 @@ def schliesse_dialog(pid):
     for h in windows_of(pid):
         try: win32gui.PostMessage(h,win32con.WM_CLOSE,0,0)
         except Exception: pass
+def vorn():
+    h=win32gui.GetForegroundWindow(); a=win32gui.FindWindow(None,"Aegis"); r=win32gui.GetWindowRect(a) if a else (0,0,0,0); m=win32gui.WindowFromPoint(((r[0]+r[2])//2,(r[1]+r[3])//2))
+    return {"vorn":(win32gui.GetWindowText(h),win32gui.GetClassName(h) if h else ""),"unter dem Klick":(win32gui.GetWindowText(m),win32gui.GetClassName(m) if m else ""),"Aegis":r}
 def section(f):
     print("\n=== "+f.__name__)
     try: f()
@@ -395,7 +398,9 @@ def u3_klick_ohne_update():
     ok("Aegis startet nach dem Klick neu", wait(lambda: [p.pid for p in procs("aegis.exe")] not in([],[pid]),90)); T="Kein Update installiert: Aegis ist aktuell"; da=find(A,T,40) is not None; shot("nichts-installiert")
     ok("neben dem Update-Symbol steht, dass nichts installiert wurde", da, alltext()); ok("und verschwindet nach ein paar Sekunden im Symbol", wait(lambda: T not in alltext(),8)); shot("nichts-installiert-danach"); ok("Dateien unverändert", sha(DIR/"aegis.exe")==vor)
     s=json.loads((DATA/"update.json").read_text("utf-8")); ok("update.json nennt das Ergebnis der Prüfung", s.get("found",{}).get("status")=="none", s)
-    ok("Symbol zeigt denselben Stand", find(A,"Updates: Aegis ist aktuell",5,exact=True,ctype="Button") is not None, alltext()); master_unlock(); ok("entsperren geht wie immer", has(A,"Neuer Eintrag",20), alltext()); close_all()
+    ok("Symbol zeigt denselben Stand", find(A,"Updates: Aegis ist aktuell",5,exact=True,ctype="Button") is not None, alltext()); print("VORN vor dem Tippen:", vorn()); erg=master_unlock(slow=15); print("VORN nach dem Tippen:", vorn(), "Ergebnis", erg); shot("nach-dem-tippen")
+    if not erg: print("ZWEITER VERSUCH"); erg=master_unlock(slow=20); print("Ergebnis", erg)
+    ok("entsperren geht wie immer", has(A,"Neuer Eintrag",20), alltext()); close_all()
 # ---- Lücken 19 bis 21, neu in v0.4.3
 import ctypes.wintypes as W
 class MBI(ctypes.Structure): _fields_=[("Base",ctypes.c_void_p),("AllocBase",ctypes.c_void_p),("AllocProt",W.DWORD),("Part",W.WORD),("Size",ctypes.c_size_t),("State",W.DWORD),("Protect",W.DWORD),("Type",W.DWORD)]
