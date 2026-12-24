@@ -51,6 +51,8 @@ pub(super) struct UnlockForm {
     pub(super) use_master: bool,
     /// Das PIN-Feld beim nächsten Zeichnen fokussieren.
     pub(super) focus_pin: bool,
+    /// Ebenso das Feld für das Master-Passwort.
+    pub(super) focus_password: bool,
 }
 
 /// Womit gerade entsperrt wird.
@@ -109,6 +111,9 @@ impl AegisApp {
         let first = motion::shifted(&mut ui, 1.0, shake, |ui| {
             ui.add_enabled(enabled, password_input(&mut self.unlock_form.password, UNLOCK_PASSWORD_ID))
         });
+        if enabled && std::mem::take(&mut self.unlock_form.focus_password) {
+            first.request_focus();
+        }
         let mut enter = first.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
         if first_start {
@@ -397,7 +402,7 @@ impl AegisApp {
         // Feld leeren, sonst verbraucht ein zweites Enter mit demselben Passwort den nächsten Versuch.
         self.unlock_form.password.zeroize();
         forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID]);
-        ctx.memory_mut(|m| m.request_focus(egui::Id::unique(UNLOCK_PASSWORD_ID)));
+        self.unlock_form.focus_password = true;
         self.reload_persisted(); // Löschen nur, wenn es wirklich noch eingeschaltet ist
         let text = match self.master_attempts.failure(self.persisted.delete_vault_after_failures) {
             MasterFailure::Retry { left, then } => {
