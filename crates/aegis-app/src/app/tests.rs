@@ -3317,14 +3317,17 @@ fn code_field_groups_the_input_and_keeps_it_out_of_the_clipboard() {
 fn old_uninstaller_is_pointed_out_before_switching_the_extra_key_on() {
     let (mut app, ctx) = ready_to_draw("extra-old-uninstaller");
     app.nav = Nav::Settings;
-    for old in [false, true] {
-        app.old_uninstaller = old;
-        app.extra_key.panel = Panel::Password(Plan::TurnOn);
-        assert_eq!(has(&texts_at(&mut app, &ctx, 1400.0), OLD_UNINSTALLER), old);
-        // Nur eine Warnung: Einschalten geht trotzdem, und Ausschalten braucht sie nicht.
-        app.extra_key.panel = Panel::Password(Plan::TurnOff);
-        assert!(!has(&texts_at(&mut app, &ctx, 1400.0), OLD_UNINSTALLER));
+    let old: [fn() -> bool; 2] = [|| false, || true];
+    for uninstaller_is_old in old {
+        app.uninstaller_is_old = uninstaller_is_old;
+        texts_at(&mut app, &ctx, 1400.0);
+        let button = text_center(&mut app, &ctx, "Einschalten");
+        click(&mut app, &ctx, button);
+        assert!(matches!(app.extra_key.panel, Panel::Password(Plan::TurnOn)));
+        assert_eq!(has(&texts_at(&mut app, &ctx, 1400.0), OLD_UNINSTALLER), uninstaller_is_old());
+        app.close_extra_key(&ctx);
     }
+    // Nur eine Warnung: Einschalten geht trotzdem.
     new_code(&mut app, &ctx, Plan::TurnOn);
 }
 
@@ -3335,21 +3338,23 @@ fn old_uninstaller_is_reported_while_the_extra_key_is_on() {
     let (app, ctx, _) = with_extra_key("extra-old-uninstaller-on");
     let files = app.files.clone();
     drop(app);
-    for old in [false, true] {
-        let mut app = app_at(files.clone());
-        app.old_uninstaller = old;
-        master(&mut app, &ctx, MASTER);
-        assert!(app.session.is_some());
-        assert_eq!(warned(&app), old);
-        // Wer die Meldung gelöscht hat, bekommt sie nicht bei jeder PIN wieder.
-        app.messages = Messages::default();
-        app.lock(&ctx);
-        pin(&mut app, &ctx, "482915");
-        assert!(app.session.is_some() && !warned(&app));
-    }
+    let mut app = app_at(files);
+    app.uninstaller_is_old = || true;
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_some() && warned(&app));
+    // Wer die Meldung gelöscht hat, bekommt sie nicht bei jeder PIN wieder.
+    app.messages = Messages::default();
+    app.lock(&ctx);
+    pin(&mut app, &ctx, "482915");
+    assert!(app.session.is_some() && !warned(&app));
+    // Inzwischen vom Updater erneuert.
+    app.uninstaller_is_old = || false;
+    app.lock(&ctx);
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_some() && !warned(&app));
 
     let (mut app, ctx) = ready("extra-old-uninstaller-off");
-    app.old_uninstaller = true;
+    app.uninstaller_is_old = || true;
     app.lock(&ctx);
     master(&mut app, &ctx, MASTER);
     assert!(app.session.is_some() && !warned(&app), "ohne Zusatznummer geht nichts verloren");

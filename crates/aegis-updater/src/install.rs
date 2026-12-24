@@ -12,10 +12,10 @@ use crate::{
     github::{is_allowed_url, ReleaseRef},
 };
 
-/// Die einzigen Dateien, die der Updater jemals schreibt oder ersetzt.
+/// Die einzigen Dateien, die ein Update schreibt oder ersetzt (dazu [`crate::uninstaller`]).
 const FILES: [&str; 2] = [APP_EXE, UPDATER_EXE];
 
-fn io_err(context: &str, e: io::Error) -> UpdateError {
+pub fn io_err(context: &str, e: io::Error) -> UpdateError {
     UpdateError::Io(format!("{context}: {e}"))
 }
 

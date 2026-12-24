@@ -83,6 +83,11 @@ impl Key {
     pub fn sign(&self, data: &[u8]) -> String {
         minisign::sign(Some(&self.0.pk), &self.0.sk, Cursor::new(data), None, None).unwrap().to_string()
     }
+
+    /// Mit signiertem Kommentar, wie beim Installer.
+    pub fn sign_as(&self, data: &[u8], comment: &str) -> String {
+        minisign::sign(Some(&self.0.pk), &self.0.sk, Cursor::new(data), Some(comment), None).unwrap().to_string()
+    }
 }
 
 /// Gültiges Manifest für `APP` und `UPDATER`.

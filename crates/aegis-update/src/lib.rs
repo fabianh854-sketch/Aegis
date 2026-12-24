@@ -6,6 +6,7 @@ mod key_change;
 mod keys;
 mod manifest;
 mod status;
+mod uninstaller;
 mod version;
 
 pub use files::{
@@ -20,4 +21,5 @@ pub use manifest::{
 pub use status::{
     env_dir, local_dir, now, read_status, roaming_dir, staging_dir, status_path, write_status, UpdateStatus,
 };
+pub use uninstaller::{is_outdated_uninstaller, setup_comment, setup_name, verify_setup};
 pub use version::{installed, Version};

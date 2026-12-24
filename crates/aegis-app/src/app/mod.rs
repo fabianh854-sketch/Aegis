@@ -44,7 +44,7 @@ use crate::{
     attempts::{MasterAttempts, MasterEntered, PinGuard},
     clipboard::{Backend, ClipboardGuard, SystemClipboard},
     clipboard_process::ProcessClipboard,
-    generator, old_uninstaller, settings,
+    generator, settings,
     task::Task,
     updates,
 };
@@ -211,8 +211,9 @@ pub struct AegisApp {
     new_pin: Zeroizing<String>,
     new_pin_confirm: Zeroizing<String>,
     extra_key: ExtraKeyForm,
-    /// Die Deinstallation auf diesem PC löscht die Zusatznummer auch dann, wenn der Tresor bleiben soll.
-    old_uninstaller: bool,
+    /// Löscht die Deinstallation auf diesem PC die Zusatznummer auch dann, wenn der Tresor bleiben soll?
+    /// Jedes Mal neu nachsehen: Der Updater kann sie gerade erneuert haben.
+    uninstaller_is_old: fn() -> bool,
     // Updates
     updater: Option<PathBuf>,
     update_poll: Option<UpdatePoll>,
@@ -330,7 +331,7 @@ impl Default for AegisApp {
             new_pin: Zeroizing::default(),
             new_pin_confirm: Zeroizing::default(),
             extra_key: ExtraKeyForm::default(),
-            old_uninstaller: false,
+            uninstaller_is_old: || false,
             updater: None,
             update_poll: None,
             update_status: None,
@@ -350,7 +351,7 @@ impl AegisApp {
         app.reload_persisted();
         app.load_master_attempts();
         app.check_extra_key();
-        app.old_uninstaller = old_uninstaller::is_installed();
+        app.uninstaller_is_old = updates::uninstaller_is_old;
         app.updater = updates::updater_path();
         updates::sync_registered_version();
         // Genau einmal und vor der Startprüfung lesen: Diese überschreibt update.json gleich.

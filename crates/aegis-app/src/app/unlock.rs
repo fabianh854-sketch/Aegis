@@ -350,7 +350,7 @@ impl AegisApp {
             self.warn("Stand nicht gemerkt", NOT_REMEMBERED);
         }
         // Nur nach dem Master-Passwort, sonst käme der Hinweis bei jedem Entsperren wieder.
-        if extra_key_on && self.old_uninstaller && kind != UnlockKind::Pin {
+        if extra_key_on && kind != UnlockKind::Pin && (self.uninstaller_is_old)() {
             self.warn("Deinstallation veraltet", OLD_UNINSTALLER);
         }
         if !extra_key_stored {

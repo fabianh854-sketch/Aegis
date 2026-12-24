@@ -11,7 +11,7 @@ use std::{
 pub const APP_EXE: &str = "aegis.exe";
 /// Der Updater, im selben Ordner wie die App.
 pub const UPDATER_EXE: &str = "aegis-updater.exe";
-/// Deinstallation: eine Kopie des Installers im Programmordner. Nur der Installer ersetzt sie, nicht der Updater.
+/// Deinstallation: eine Kopie des Installers im Programmordner. Updates ersetzen sie nur, wenn sie veraltet ist.
 pub const UNINSTALLER: &str = "uninstall.exe";
 /// Signiertes Manifest eines Releases.
 pub const MANIFEST_NAME: &str = "aegis-manifest.json";
