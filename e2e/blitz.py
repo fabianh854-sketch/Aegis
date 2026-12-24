@@ -1,0 +1,112 @@
+# Zwei Teile, je mit 0.4.6 und mit dem letzten Release (Name endet auf 043) als Vergleich:
+# blitz: Ist nach dem automatischen Sperren beim Wiederherstellen, Aufdecken oder in der Taskleistenvorschau kurz das alte Bild zu sehen?
+# einfuegen: Bleibt nach dem Einfügen eines Passworts aus einem anderen Programm eine Kopie im Speicher von Aegis?
+import base64, ctypes, io, json, subprocess, sys, threading, time
+from ctypes import wintypes
+import psutil, win32clipboard, win32con, win32gui, win32ui
+from PIL import Image, ImageChops, ImageStat
+from drv import *
+import shell
+u32=ctypes.windll.user32; NR=0
+# Bis v0.4.5 behält Windows das letzte Bild eines minimierten Fensters, auch nach dem Sperren. Sobald das behoben ist, auf True stellen.
+VORSCHAU_BEHOBEN=True
+DECKEL="import tkinter as t; r=t.Tk(); r.title('Deckel'); r.configure(bg='white'); r.attributes('-fullscreen',True,'-topmost',True); r.mainloop()"
+def bild(im,name):
+    global NR; NR+=1; o=io.BytesIO(); im.save(o,"JPEG",quality=85); x=base64.b64encode(o.getvalue()).decode()
+    print(f"@@IMG 8{NR:02d}-{name}"); [print("@@B "+x[i:i+3000]) for i in range(0,len(x),3000)]; print("@@END")
+def grab(box):
+    l,t,r,b=box; w,h=r-l,b-t; d=win32gui.GetDC(0); q=win32ui.CreateDCFromHandle(d); m=q.CreateCompatibleDC(); bm=win32ui.CreateBitmap(); bm.CreateCompatibleBitmap(q,w,h); m.SelectObject(bm); m.BitBlt((0,0),(w,h),q,(l,t),win32con.SRCCOPY)
+    raw=bm.GetBitmapBits(True); win32gui.DeleteObject(bm.GetHandle()); m.DeleteDC(); q.DeleteDC(); win32gui.ReleaseDC(0,d); return Image.frombuffer("RGB",(w,h),raw,"raw","BGRX",0,1)
+def abstand(a,b):
+    """Mittlerer Unterschied im Inhalt des Fensters, ohne Rand und Titelleiste."""
+    w,h=a.size; c=(20,45,w-20,h-20); return sum(ImageStat.Stat(ImageChops.difference(a.crop(c),b.crop(c))).mean)/3
+def film(box,los,sek=1.5):
+    F=[]; t=time.perf_counter(); los()
+    while time.perf_counter()-t<sek: F.append((round((time.perf_counter()-t)*1000),grab(box))); time.sleep(.004)
+    return F
+def werten(art,F,alt,vor):
+    """alt: Bild mit offenem Eintrag, vor: was vorher an der Stelle zu sehen war."""
+    A=[(ms,abstand(im,alt)) for ms,im in F]; treffer=[(ms,im) for (ms,im),(_,d) in zip(F,A) if d<2]; ende=F[-1][1]
+    fremd=[(ms,im) for (ms,im),(_,d) in zip(F,A) if d>=2 and abstand(im,vor)>=2 and abstand(im,ende)>=2]
+    print("BLITZ",VERS,art,"Bilder",len(F),"altes Bild bei ms",[ms for ms,_ in treffer][:20],"Übergang bei ms",[ms for ms,_ in fremd][:20],"Abstand altes/letztes Bild",round(abstand(ende,alt),1))
+    for ms,im in treffer[:2]: bild(im,f"{art}-altes-bild-{ms}ms")
+    for ms,im in fremd[:3]: bild(im,f"{art}-uebergang-{ms}ms")
+    bild(ende,f"{art}-ende"); ok(f"{art}: Gegenprobe, das Endbild ist ein anderes", abstand(ende,alt)>=2)
+    if VERS=="neu" and (VORSCHAU_BEHOBEN or art=="verdeckt"): ok(f"{art}: altes Bild mit dem Passwort blitzt nicht auf", not treffer, [ms for ms,_ in treffer][:20])
+def vorschau(h,groesse,name):
+    """So holt sich auch die Taskleiste ihr Vorschaubild. In Originalgröße, damit es sich vergleichen lässt."""
+    import tkinter as tk
+    class P(ctypes.Structure): _fields_=[("f",wintypes.DWORD),("dst",wintypes.RECT),("src",wintypes.RECT),("op",ctypes.c_ubyte),("vis",wintypes.BOOL),("client",wintypes.BOOL)]
+    w,hh=groesse; r=tk.Tk(); r.overrideredirect(True); r.configure(bg="white"); r.geometry(f"{w}x{hh}+20+20"); r.attributes("-topmost",True); r.update(); time.sleep(.3); r.update()
+    th=ctypes.c_void_p(); dwm=ctypes.windll.dwmapi; e=dwm.DwmRegisterThumbnail(wintypes.HWND(int(r.wm_frame(),16)),wintypes.HWND(h),ctypes.byref(th)); p=P(0x1|0x4|0x8,wintypes.RECT(0,0,w,hh),wintypes.RECT(),255,True,False); e2=dwm.DwmUpdateThumbnailProperties(th,ctypes.byref(p)) if not e else None
+    for _ in range(10): r.update(); time.sleep(.1)
+    im=grab((20,20,20+w,20+hh)); dwm.DwmUnregisterThumbnail(th); r.destroy(); print("VORSCHAU",VERS,name,"Fehler",e,e2); bild(im,"vorschau-"+name); return im
+def beobachten(box):
+    """Filmt nebenher: Ist beim Sperren etwas vom Fenster zu sehen, zuckt die Taskleiste, wechselt der Fokus?"""
+    L=shell.leiste(); halt=[False]; f=[]; l=[]; vo=[u32.GetForegroundWindow()]; vor=grab(box); lv=grab(L); dicht=lambda a,b: sum(ImageStat.Stat(ImageChops.difference(a,b)).mean)/3; t=time.time()
+    def lauf():
+        nonlocal lv
+        while not halt[0]:
+            d=dicht(grab(box),vor); g=grab(L); d2=dicht(g,lv); v=u32.GetForegroundWindow()
+            if d>=1: f.append((round(time.time()-t,2),round(d,1)))
+            if d2>=.02: l.append((round(time.time()-t,2),round(d2,2))); lv=g; len(l)<4 and bild(g,f"leiste-{len(l)}")
+            if v!=vo[-1]: vo.append(v)
+            time.sleep(.004)
+    th=threading.Thread(target=lauf); th.start()
+    def ende(): halt[0]=True; th.join(); return f[:10],l[:12],vo
+    return ende
+def eine_minute():
+    st=DATA/"settings.json"; schliessen(); d=json.loads(st.read_text("utf-8")) if st.is_file() else {}; d["auto_lock_minutes"]=1; st.write_text(json.dumps(d),"utf-8"); start_app(); master_unlock(MASTER); has(A,"Testkonto",20)
+def b1_blitz():
+    eine_minute()
+    for art in("minimiert","verdeckt"):
+        nav("list"); click(A,"Details",ctype="Button"); click(A,"Anzeigen",exact=True,ctype="Button"); mouse.move(coords=(5,5)); time.sleep(1.5); clear_front(); time.sleep(.5)
+        h=win(A).handle; box=win32gui.GetWindowRect(h); alt=grab(box); bild(alt,art+"-eintrag-offen"); g=alt.size; t0=time.time()
+        if art=="minimiert":
+            u32.ShowWindow(h,6); time.sleep(1.5); v=vorschau(h,g,"vor-dem-sperren"); print("Vorschau vor dem Sperren, Abstand zum offenen Eintrag",round(abstand(v,alt),1))
+        else: deckel=subprocess.Popen([sys.executable,"-c",DECKEL]); time.sleep(4)
+        B=beobachten(box) if art=="minimiert" else None
+        ok(f"{art}: sperrt nach 1 Minute", wait(lambda: not offen(),90), f"{time.time()-t0:.0f} s"); time.sleep(2)
+        if art=="minimiert":
+            f,l,vo=B(); print("BEIM SPERREN",VERS,"Bilder mit Änderung am Platz des Fensters",f,"Taskleiste",l,"Vordergrund",vo)
+            if VERS=="neu": ok("minimiert: beim Sperren ist kein Fenster zu sehen", not f, f); ok("minimiert: beim Sperren behält das andere Programm den Fokus", len(set(vo))==1, vo); ok("minimiert: bleibt minimiert", bool(u32.IsIconic(h)))
+            for n,im in shell.ansichten(A).items(): bild(im,"danach-"+n)
+            v=vorschau(h,g,"nach-dem-sperren"); a=abstand(v,alt); print("Vorschau nach dem Sperren, Abstand zum offenen Eintrag",round(a,1))
+            if VERS=="neu" and VORSCHAU_BEHOBEN: ok("Vorschaubild nach dem Sperren zeigt nicht mehr den offenen Eintrag", a>=2, round(a,1))
+        vor=grab(box); F=film(box,(lambda: u32.ShowWindowAsync(h,9)) if art=="minimiert" else deckel.kill); werten(art,F,alt,vor); ok(f"{art}: danach gesperrt", has(A,"Gib deine PIN ein",5)); pin(PIN); has(A,"Testkonto",20)
+def lege(t):
+    c=win32clipboard; c.OpenClipboard(); c.EmptyClipboard(); c.SetClipboardText(t,13); c.CloseClipboard()
+def e1_einfuegen():
+    E={"^v":"Einfueg-Aa71x","+{INSERT}":"Einfueg-Bb82y"}; N={f"{p}/{k}":p.encode(k) for p in E.values() for k in("utf-8","utf-16le")}; frisch()
+    for i,(tasten,p) in enumerate(E.items()):
+        nav("list"); click(A,"Neuer Eintrag",30,ctype="Button"); put(A,0,f"Eingefuegt{i}"); lege(p); click_el(edits(A)[2]); keyboard.send_keys(tasten); time.sleep(.8); click(A,"Speichern",ctype="Button"); ok(f"{tasten}: Eintrag gespeichert", has(A,f"Eingefuegt{i}",10)); h,j=scan(N); print("EINFUEGEN",VERS,tasten,"offen",{k:len(v) for k,v in h.items()},j); ok(f"{tasten}: Gegenprobe, eingefügtes Passwort ist im offenen Tresor", f"{p}/utf-8" in h, list(h))
+    ok("fremder Text bleibt nach dem Einfügen in der Zwischenablage", clip()==p); sperre(); h,j=scan(N); print("EINFUEGEN",VERS,"gesperrt",{k:len(v) for k,v in h.items()},j)
+    if VERS=="neu": ok("gesperrt: kein eingefügtes Passwort im Speicher", not h, (list(h),j))
+    pin(PIN); has(A,"Testkonto",20)
+def e2_tasten():
+    nav("list"); click(A,"Neuer Eintrag",30,ctype="Button"); wert=lambda: edits(A)[0].iface_value.CurrentValue or ""
+    for tasten,weg in(("^c",0),("^{INSERT}",0),("^x",1),("+{DELETE}",1)):
+        T="Kopie "+tasten.strip("^+{}")+"7"; put(A,0,T); lege("vorher"); keyboard.send_keys("^a"); keyboard.send_keys(tasten); ok(f"{tasten}: Text ist in der Zwischenablage", wait(lambda: clip()==T,5), clip()); f=str(formate()); ok(f"{tasten}: nicht im Verlauf von Win+V", "ExcludeClipboardContentFromMonitorProcessing" in f or "CanIncludeInClipboardHistory" in f, f); time.sleep(.4); ok(f"{tasten}: Feld danach richtig", wert()==("" if weg else T), wert())
+    lege("ab "); put(A,0,"x"); keyboard.send_keys("^a{DELETE}"); auf=lambda v,f: u32.keybd_event(v,u32.MapVirtualKeyW(v,0),f,0); n=0; t=time.time(); auf(0x11,0)
+    while time.time()-t<2: auf(0x56,0); n+=1; time.sleep(.033)
+    auf(0x56,2); auf(0x11,2); t=time.time(); l=-1
+    while len(wert())!=l: l=len(wert()); time.sleep(.25)
+    dt=time.time()-t; print("HALTEN",VERS,"Drücke",n,"eingefügt",l//3,f"ruhig nach {dt:.1f} s"); ok("Strg+V 2 s gehalten: Text kommt an, Aegis ist danach gleich wieder bereit", l>=9 and dt<3, (n,l,round(dt,1)))
+def e3_nur_im_feld():
+    def lauschen(f):
+        eigen={p.pid for p in procs("aegis.exe")}; cmd=set(); halt=[False]
+        def lauf():
+            alt=set(psutil.pids())
+            while not halt[0]:
+                jetzt=set(psutil.pids())
+                for x in jetzt-alt:
+                    try:
+                        q=psutil.Process(x)
+                        if q.name().lower()=="aegis.exe": cmd.add(" ".join(q.cmdline()[1:]))
+                    except Exception: pass
+                alt=jetzt
+        th=threading.Thread(target=lauf); th.start(); time.sleep(.5); f(); time.sleep(1); halt[0]=True; th.join(); return cmd
+    def zehnmal():
+        for _ in range(10): keyboard.send_keys("^v"); time.sleep(.2)
+    click_el(edits(A)[0]); a=lauschen(zehnmal); schliessen(); start_app(); master_unlock(MASTER); has(A,"Testkonto",20); nav("list"); time.sleep(1); b=lauschen(zehnmal); print("PROZESSE",VERS,"im Feld",a,"ohne Feld",b)
+    if VERS=="neu": ok("Gegenprobe: im Feld liest der Hilfsprozess", "--clipboard-get" in a, a); ok("ohne Feld wird die Zwischenablage nicht gelesen", not b, b)
