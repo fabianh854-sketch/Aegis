@@ -41,6 +41,9 @@ Aegis sie ab. Ein Backup holt der Nutzer nur bewusst zurück, mit Master-Passwor
 - **Raten:** Hat das Backup dasselbe Salz wie der Tresor, zählen falsche Master-Passwörter beim Tresor mit,
   einschließlich „Löschen nach 5“. Fehler an anderen Backups und falsche PINs haben einen eigenen Zähler mit
   denselben Wartezeiten und löschen nie den Tresor.
+- **Beschädigtes Backup:** Öffnet es sich nicht, prüft Aegis bei gleichem Salz, ob das Passwort den Tresor oder
+  seine Sicherung öffnet. Dann war es richtig und zählt nicht. Bei anderem Salz unterbleibt das: Sonst ließe
+  sich das Passwort des Tresors dort raten, ohne dass es bei ihm zählt.
 - **Dateien bis v0.3.6** haben keinen Stand: nach dem Update einmal bestätigen, ohne PIN.
 
 ## Grenzen

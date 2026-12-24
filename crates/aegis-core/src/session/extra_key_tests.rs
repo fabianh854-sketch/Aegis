@@ -5,7 +5,10 @@ use super::{
     *,
 };
 use crate::{
-    storage::{backup_path, replaced_path, tests::temp_files},
+    storage::{
+        backup_path, replaced_path,
+        tests::{crash_while_saving, temp_files},
+    },
     vault::Entry,
 };
 
@@ -558,4 +561,111 @@ fn guesses_at_copies_with_the_number_count_for_the_vault() {
     let copy = files.vault.with_file_name("kopie.aegis");
     fs::copy(&files.vault, &copy).unwrap();
     assert!(shares_password(&files, &copy));
+}
+
+/// Sonst bliebe nach einem Absturz eine Kopie liegen, die allein mit dem Master-Passwort aufgeht.
+#[test]
+fn copy_that_cannot_be_replaced_after_a_crash_is_removed() {
+    let mut files = temp_files("x_foreign");
+    // So lang, dass der Tresor sich noch schreiben lässt, der längere Name der Temp-Datei für `.bak` aber nicht.
+    files.vault = files.vault.with_file_name("v".repeat(231));
+    let mut s = Session::create(&files, MASTER, &fast()).unwrap();
+    s.commit(vault("A")).unwrap();
+    let plain = fs::read(&files.vault).unwrap();
+    let code = turn_on(&mut s);
+    drop(s);
+    let backup = backup_path(&files.vault);
+    fs::write(&backup, plain).unwrap();
+    key_store::save(&files.key, &[Stored::new(&key(&code), Switching)]).unwrap();
+    drop(ready(Session::open(&files, MASTER)));
+    assert!(!backup.exists(), "Sicherung ohne Zusatznummer liegt noch da");
+    assert_eq!(stored(&files), [(code[..4].to_string(), Active)]);
+}
+
+/// Ohne Notfallcode ist ein Backup ohne Nummer der einzige Weg zurück. Dass sie danach aus ist, muss der
+/// Nutzer aber vorher wissen.
+#[test]
+fn backup_says_when_the_number_is_lost_by_restoring() {
+    let (files, mut s) = plain("x_lose");
+    let copy = files.vault.with_file_name("kopie.aegis");
+    fs::copy(&files.vault, &copy).unwrap();
+    assert!(!Backup::open(&files, &copy, MASTER, PIN).unwrap().turns_extra_key_off(), "der Tresor hat keine");
+    turn_on(&mut s);
+    drop(s);
+    assert!(!Backup::open(&files, &copy, MASTER, PIN).unwrap().turns_extra_key_off(), "die Nummer bleibt");
+    fs::write(&files.key, "kaputt").unwrap();
+    let backup = Backup::open(&files, &copy, MASTER, PIN).unwrap();
+    assert!(backup.turns_extra_key_off());
+    assert_eq!(backup.restore().unwrap().extra_key_start(), None);
+}
+
+/// Der PC ging früher einmal beim Speichern aus. Die Hilfsdateien von damals öffnen sich noch ohne die neue
+/// Nummer oder enthalten die alte.
+#[test]
+fn every_switch_removes_files_left_by_a_crash() {
+    let (files, mut s) = plain("x_left");
+    for step in 0..3 {
+        let data = fs::read(&files.vault).unwrap();
+        let mut left = vec![
+            crash_while_saving(&files.vault, &data),
+            crash_while_saving(&backup_path(&files.vault), &data),
+            crash_while_saving(&files.key, b"halb"),
+        ];
+        if let Ok(numbers) = fs::read(&files.key) {
+            left.push(crash_while_saving(&files.key, &numbers));
+        }
+        match step {
+            0 | 1 => drop(turn_on(&mut s)),
+            _ => turn_off(&mut s),
+        }
+        assert!(left.iter().all(|path| !path.exists()), "Schritt {step}");
+    }
+}
+
+#[test]
+fn copy_left_by_a_crash_is_reported_after_a_switch() {
+    let (files, mut s) = plain("x_stuck");
+    let stuck = files.vault.with_file_name("vault.aegis.0011223344556677.tmp");
+    fs::create_dir(&stuck).unwrap(); // lässt sich nicht als Datei löschen
+    let switch = s.extra_key_job().turn_on(MASTER, &fast()).unwrap();
+    let outcome = s.switch_extra_key(&switch, switch.code().unwrap()).unwrap();
+    assert_eq!(outcome, MasterChange::BackupNotRemoved(stuck));
+    assert_eq!(version(&files.vault), 2);
+}
+
+/// Hilfsdateien von `vault-key.dat` verschwinden beim Öffnen, aber erst, wenn die Nummer sicher gespeichert
+/// ist: Bis dahin könnten sie die letzte Kopie sein.
+#[test]
+fn opening_removes_old_numbers_only_when_the_right_one_is_stored() {
+    let (files, code) = protected("x_left_open");
+    let numbers = fs::read(&files.key).unwrap();
+    let lock = ready(Session::open(&files, MASTER)).pin_key().wrap(PIN, &fast()).unwrap();
+    let left = crash_while_saving(&files.key, &numbers);
+    fs::remove_file(&files.key).unwrap();
+    drop(lock.unlock(PIN).unwrap());
+    assert!(left.exists(), "die Nummer ist sonst nirgends");
+    drop(ready(Session::open_with_code(&files, MASTER, Some(&key(&code)))));
+    assert!(!left.exists() && files.key.exists());
+    let left = crash_while_saving(&files.key, &numbers);
+    drop(ready(Session::open(&files, MASTER)));
+    assert!(!left.exists());
+}
+
+/// Wie ohne Zusatznummer: Das richtige Passwort an einem beschädigten Backup ist kein Fehlversuch.
+#[test]
+fn right_password_on_a_damaged_backup_is_no_wrong_guess() {
+    let (files, code) = protected("x_bak_damaged");
+    let copy = files.vault.with_file_name("kopie.aegis");
+    let mut data = fs::read(&files.vault).unwrap();
+    *data.last_mut().unwrap() ^= 1;
+    fs::write(&copy, data).unwrap();
+    let open = |master: &[u8], code: Option<&ExtraKey>| {
+        Backup::open_with_code(&files, &copy, master, PIN, code).map(drop).unwrap_err()
+    };
+    assert!(matches!(open(MASTER, None), AegisError::BackupDamaged));
+    assert!(matches!(open(b"falsch", None), AegisError::Crypto));
+    // Auch wenn nur der eingetippte Notfallcode die Nummer liefert.
+    fs::remove_file(&files.key).unwrap();
+    assert!(matches!(open(MASTER, Some(&key(&code))), AegisError::BackupDamaged));
+    assert!(matches!(open(b"falsch", Some(&key(&code))), AegisError::Crypto));
 }

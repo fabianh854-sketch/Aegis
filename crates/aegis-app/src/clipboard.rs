@@ -101,6 +101,16 @@ impl<B: Backend> ClipboardGuard<B> {
         self.forget();
     }
 
+    /// Sperren ohne automatisches Leeren: Der Text bleibt in der Zwischenablage, nur Aegis vergisst ihn.
+    /// Läuft für ihn noch eine Frist, endet sie sofort, denn danach könnte ihn niemand mehr erkennen.
+    pub fn let_go(&mut self) {
+        if self.clear_at.is_some() {
+            self.clear_now();
+        } else {
+            self.forget();
+        }
+    }
+
     fn holds(&self, current: &str) -> bool {
         self.held.as_deref().is_some_and(|h| h.as_str() == current)
     }

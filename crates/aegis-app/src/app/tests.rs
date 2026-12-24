@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use aegis_core::AegisError;
 use eframe::egui::Pos2;
 
 use super::{
@@ -970,6 +971,33 @@ fn ctrl_c_and_ctrl_x_on_a_shown_password_use_the_protected_clipboard() {
     }
 }
 
+/// Ohne automatisches Leeren bleibt der Text beim Sperren in der Zwischenablage, Aegis selbst vergisst ihn.
+#[test]
+fn lock_forgets_the_copied_password_even_without_clearing() {
+    let (mut app, ctx) = ready_to_draw("copy-lock-keep");
+    let clipboard = MemoryClipboard::default();
+    app.clipboard = ClipboardGuard::new(Box::new(clipboard.clone()));
+    app.settings.clear_clipboard = false;
+    app.copy_secret(&ctx, "Sehr-Geheim-7");
+    app.lock(&ctx);
+    assert_eq!(clipboard.content.borrow().as_deref(), Some("Sehr-Geheim-7"), "Einstellung ist aus");
+    // Leeren wirkt nur auf einen Wert, den Aegis noch kennt.
+    app.clipboard.clear_now();
+    assert_eq!(clipboard.content.borrow().as_deref(), Some("Sehr-Geheim-7"), "Aegis kennt das Passwort noch");
+}
+
+/// Mit Frist kopiert, danach das Leeren ausgeschaltet: Die Frist gilt weiter und endet spätestens beim Sperren.
+#[test]
+fn lock_clears_a_copy_whose_time_is_still_running() {
+    let (mut app, ctx) = ready_to_draw("copy-lock-timer");
+    let clipboard = MemoryClipboard::default();
+    app.clipboard = ClipboardGuard::new(Box::new(clipboard.clone()));
+    app.copy_secret(&ctx, "Sehr-Geheim-7");
+    app.settings.clear_clipboard = false;
+    app.lock(&ctx);
+    assert_eq!(*clipboard.content.borrow(), None);
+}
+
 #[test]
 fn generated_password_cannot_be_selected_and_copied() {
     let (mut app, ctx) = ready_to_draw("generator-copy");
@@ -1724,6 +1752,37 @@ fn failures_at_another_backup_never_delete_the_vault() {
     master_at(&mut app, &ctx, MASTER, now);
     assert_eq!(titles(&app), ["Alt", "Neu"]);
     drop(other_ctx);
+}
+
+/// Das richtige Master-Passwort zählt auch an einem beschädigten Backup nicht als falsch.
+#[test]
+fn damaged_backup_never_deletes_the_vault() {
+    let (mut app, ctx, copy) = with_copy("restore-damaged");
+    app.persisted.delete_vault_after_failures = true;
+    let automatic = aegis_core::automatic_backup(&vault_path(&app)).unwrap();
+    for path in [&copy, &automatic] {
+        let mut data = fs::read(path).unwrap();
+        *data.last_mut().unwrap() ^= 1;
+        fs::write(path, data).unwrap();
+    }
+    let now = Instant::now();
+    for source in [&copy, &automatic] {
+        for _ in 0..6 {
+            check_backup_at(&mut app, &ctx, source, (MASTER, "482915"), now);
+            assert_eq!(app.status, AegisError::BackupDamaged.to_string());
+        }
+    }
+    assert_eq!((app.master_attempts.count(), app.restore_attempts.count()), (0, 0), "das Passwort war richtig");
+
+    // Falsche Passwörter zählen weiter, und das richtige dazwischen setzt den Zähler nicht zurück.
+    for _ in 0..4 {
+        check_backup_at(&mut app, &ctx, &copy, ("falsch", "482915"), now);
+    }
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
+    assert_eq!(app.master_attempts.count(), 4);
+    assert!(vault_path(&app).exists());
+    check_backup_at(&mut app, &ctx, &copy, ("falsch", "482915"), now);
+    assert!(!vault_path(&app).exists(), "fünf falsche Passwörter löschen den Tresor wie bisher");
 }
 
 /// Neuer PC oder gelöschter Stand: Rückfrage, und ohne PIN geht nichts auf.
@@ -2554,10 +2613,12 @@ fn headings_stay_in_place_when_the_page_changes() {
 fn restore_form_leaves_room_for_the_message() {
     let (mut app, ctx, _) = with_copy("restore-room");
     app.open_restore(&ctx);
-    let text = "Falsches Master-Passwort oder beschädigte Datei – noch 4 Versuche, dann 60 Sekunden Wartezeit";
-    app.set_status(text, true);
-    let message = place(&drawn(&mut app, &ctx), text);
-    assert!(message.bottom() <= 552.0, "{message:?}");
+    let wrong = "Falsches Master-Passwort oder beschädigte Datei – noch 4 Versuche, dann 60 Sekunden Wartezeit";
+    for text in [wrong, &AegisError::BackupDamaged.to_string()] {
+        app.set_status(text, true);
+        let message = place(&drawn(&mut app, &ctx), text);
+        assert!(message.bottom() <= 552.0, "{message:?}");
+    }
 }
 
 /// Texte auf einem Sperrbildschirm, die nicht auf der Mitte des Fensters stehen. Geprüft wird jede Zeile
@@ -2622,8 +2683,10 @@ fn lock_screens_are_centered_except_for_field_labels_and_cards() {
     assert_eq!(off_center(&mut app, &ctx), ["Master-Passwort"]);
 
     app.open_restore(&ctx);
-    app.set_status(wrong, true);
-    assert_eq!(off_center(&mut app, &ctx), ["Master-Passwort", "PIN"]);
+    for message in [wrong, &AegisError::BackupDamaged.to_string()] {
+        app.set_status(message, true);
+        assert_eq!(off_center(&mut app, &ctx), ["Master-Passwort", "PIN"]);
+    }
     check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), Instant::now());
     let card = off_center(&mut app, &ctx);
     assert!(matches!(&card[..], [stand, text] if stand.starts_with("Stand: ") && text.starts_with("Dein jetziger")));
@@ -3112,6 +3175,31 @@ fn backup_on_a_new_pc_needs_the_code() {
     settle(&mut app, &ctx);
     assert_eq!(titles(&app), ["Bank"]);
     assert_eq!(app.session.as_ref().unwrap().extra_key_start().as_deref(), Some(&code[..4]));
+}
+
+/// Ein Backup ohne Zusatznummer schaltet sie aus, wenn sie auf diesem PC fehlt. Das steht vor dem Bestätigen da.
+#[test]
+fn restoring_warns_before_the_number_is_lost() {
+    for lost in [false, true] {
+        let (mut app, ctx) = ready_to_draw("extra-restore-off");
+        let copy = vault_path(&app).with_file_name("kopie.aegis");
+        fs::copy(vault_path(&app), &copy).unwrap();
+        new_code(&mut app, &ctx, Plan::TurnOn);
+        app.lock(&ctx);
+        if lost {
+            fs::write(&app.files.as_ref().unwrap().key, "kaputt").unwrap();
+        }
+        let now = Instant::now();
+        check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
+        assert!(matches!(app.gate, Some(Gate::Backup { .. })), "{}", app.status);
+        let texts = drawn_texts(&mut app, &ctx).join(" ").replace('\n', " ");
+        assert_eq!(texts.contains("Die Zusatznummer ist danach aus"), lost, "{texts}");
+        let cancel = place(&drawn(&mut app, &ctx), "Abbrechen");
+        assert!(cancel.bottom() <= 552.0, "passt nicht ins Fenster: {cancel:?}");
+        app.restore_backup(&ctx, now);
+        settle(&mut app, &ctx);
+        assert_eq!(app.session.as_ref().unwrap().extra_key_start().is_none(), lost);
+    }
 }
 
 #[test]

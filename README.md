@@ -143,7 +143,7 @@ Standardmäßig aus. Eingeschaltet geht zusätzlich zum Master-Passwort eine zuf
 - **Kopien von vorher** öffnen sich weiter allein mit dem Master-Passwort. Lösche sie und lege neue an.
 - Den Code kannst du mit Master-Passwort und PIN noch einmal anzeigen, mit dem Master-Passwort wechseln oder die Zusatznummer ausschalten. Nach einem Wechsel brauchen ältere Kopien weiter den alten Code.
 - Fehlt die Nummer oder ist der Code vertippt, zählt das nicht als falsches Master-Passwort.
-- Versionen vor v0.4.3 können einen Tresor mit Zusatznummer nicht öffnen und ändern ihn nicht.
+- Versionen vor v0.4.4 können einen Tresor mit Zusatznummer nicht öffnen und ändern ihn nicht.
 
 **Grenzen:** Gegen Schadsoftware, die in deinem Windows-Konto läuft, hilft die Zusatznummer nicht. Dasselbe gilt für jemanden, der die ganze Festplatte und dein Windows-Passwort hat.
 
@@ -154,7 +154,7 @@ Läuft Aegis schon, holt ein weiterer Start das offene Fenster nach vorn, auch a
 ## Datenspeicherung
 
 Der Vault liegt unter `%APPDATA%\Aegis\vault.aegis`.
-Beim Anlegen und Speichern schreibt Aegis zuerst eine Hilfsdatei und benennt sie erst um, wenn sie vollständig ist. Geht der PC mittendrin aus, bleibt keine halbe Tresordatei zurück.
+Beim Anlegen und Speichern schreibt Aegis zuerst eine Hilfsdatei und benennt sie erst um, wenn sie vollständig ist. Geht der PC mittendrin aus, bleibt keine halbe Tresordatei zurück. Eine liegen gebliebene Hilfsdatei löscht Aegis beim nächsten Entsperren, sobald der Tresor selbst aufgegangen ist, und bei jedem Wechsel von Master-Passwort oder Zusatznummer.
 Vor jedem Speichern wird die bisherige Datei als `vault.aegis.bak` gesichert.
 Eine Tresordatei darf höchstens 64 MB groß sein. Größere Dateien öffnet Aegis nicht und speichert sie auch nicht.
 Nach einem Wechsel des Master-Passworts oder der Zusatznummer wird auch das Backup ersetzt, damit keine Kopie mit dem alten Schlüssel bleibt.

@@ -46,7 +46,7 @@ fn vault_of_v0_3_6_opens_after_the_update_with_the_master_password_alone() {
     assert_eq!(session.vault().entries.len(), 2);
 }
 
-/// Tresor mit Zusatznummer, wie v0.5.0 ihn schreibt (nur Testdaten, Passwort und PIN wie oben).
+/// Tresor mit Zusatznummer, wie v0.4.4 ihn schreibt (nur Testdaten, Passwort und PIN wie oben).
 const WITH_EXTRA_KEY: &[u8] = include_bytes!("fixtures/vault-extra-key.bin");
 const CODE: &str = "BF8CMVZ6EZE3CY1SCMFW0M97BYGS643Q";
 

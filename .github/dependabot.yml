@@ -14,6 +14,13 @@ updates:
     allow:
       - dependency-type: direct
         update-types: ["version-update:semver-patch"]
+    # minisign (nur Signierwerkzeug und Tests) bleibt vorerst auf 0.10.0: Ab 0.10.1 muss beim Erzeugen von
+    # Schlüsseln `KeyAlgorithm::Ed25519` angegeben werden, sonst entsteht ein Schlüsseltyp, den installierte
+    # Versionen nicht prüfen können. Der Wechsel ist eine eigene Aufgabe. `update-types` statt `versions`,
+    # damit Updates gegen bekannte Lücken weiterhin kommen.
+    ignore:
+      - dependency-name: minisign
+        update-types: ["version-update:semver-patch"]
     # Neue Versionen erst nach einer Woche: Manipulierte Pakete fallen meist in den ersten Tagen auf.
     cooldown:
       default-days: 7

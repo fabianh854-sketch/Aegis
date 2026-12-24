@@ -46,6 +46,10 @@ pub(super) struct Form {
 /// Zeichnet ein Feld des Formulars; `true` nach Enter.
 type FormField = fn(&mut AegisApp, &mut egui::Ui, bool) -> bool;
 
+/// Warnung vor einem Backup ohne Zusatznummer, wenn die des Tresors auf diesem PC fehlt.
+const NUMBER_LOST: &str = "Dieses Backup hat keine, und die deines Tresors fehlt auf diesem PC. Mit dem Notfallcode \
+                           kannst du stattdessen deinen jetzigen Tresor entsperren.";
+
 /// Unter diesem Namen zählen Fehlversuche beim Wiederherstellen (`vault.aegis.restore.tries`).
 pub(super) fn attempts_key(files: &VaultFiles) -> PathBuf {
     let mut name = files.vault.as_os_str().to_owned();
@@ -414,7 +418,8 @@ impl AegisApp {
     }
 
     fn backup_view(&mut self, ui: &mut egui::Ui, now: Instant) {
-        let Some(Gate::Backup { stand, .. }) = &self.gate else { return };
+        let Some(Gate::Backup { backup, stand }) = &self.gate else { return };
+        let turns_off = backup.turns_extra_key_off();
         let replaces = self.files.as_ref().is_ok_and(|f| f.vault.exists());
         let text = if replaces {
             "Dein jetziger Tresor wird ersetzt. Alles, was du nach diesem Stand gespeichert hast, fehlt danach. \
@@ -423,6 +428,10 @@ impl AegisApp {
             "Der Tresor wird auf diesem PC eingerichtet. Es gelten Master-Passwort und PIN aus dem Backup."
         };
         lock_card(ui, Some(stand), text, 14.0, theme::MUTED);
+        if turns_off {
+            ui.add_space(LOCK_FIELD_GAP);
+            lock_card(ui, Some("Die Zusatznummer ist danach aus"), NUMBER_LOST, 14.0, theme::DANGER);
+        }
         ui.add_space(LOCK_FORM_GAP);
         if unlock_button(ui, "Wiederherstellen", false).clicked() {
             self.restore_backup(ui.ctx(), now);
