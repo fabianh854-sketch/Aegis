@@ -675,5 +675,6 @@ PARTS={"frist":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"frist043":[m1_ein
 import zusatz; zusatz.__dict__.update({k:v for k,v in globals().items() if not k.startswith("__")})
 import altdein; altdein.__dict__.update({k:v for k,v in globals().items() if not k.startswith("__")})
 import blitz; blitz.__dict__.update({k:v for k,v in globals().items() if not k.startswith("__")})
+PARTS["ohnefokus"]=[m1_einrichten,blitz.f1_ohne_fokus]
 for f in PARTS[PART]: section(f)
 finish()
