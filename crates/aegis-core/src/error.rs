@@ -5,8 +5,9 @@ pub enum AegisError {
     #[error("Dateifehler: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("Datenfehler: {0}")]
-    Json(#[from] serde_json::Error),
+    /// Ohne den Fehler von serde_json: Dessen Text zitiert Werte aus dem entschlüsselten Tresor.
+    #[error("Datenfehler: Der Inhalt ist nicht lesbar")]
+    Json,
 
     #[error("Keine Zufallsquelle verfügbar")]
     Random,
@@ -61,4 +62,10 @@ pub enum AegisError {
 
     #[error("In einem anderen Aegis-Fenster wurde inzwischen gespeichert. Bitte sperren, neu entsperren und die Änderung wiederholen")]
     ChangedElsewhere,
+}
+
+impl From<serde_json::Error> for AegisError {
+    fn from(_: serde_json::Error) -> Self {
+        AegisError::Json
+    }
 }
