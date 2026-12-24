@@ -77,7 +77,12 @@ def click_el(e):
     clear_front()
     time.sleep(.3); r = e.rectangle(); press((r.left + r.right)//2, (r.top + r.bottom)//2)
 def click(title, name, t=20, exact=False, ctype=None):
-    e = find(title, name, t, exact, ctype)
+    for versuch in range(3):  # Ein Element kann zwischen Finden und Klicken ungültig werden (COMError).
+        e = find(title, name, t, exact, ctype)
+        try:
+            if e is not None: e.rectangle()
+            break
+        except Exception: time.sleep(.5)
     if e is None: dump(title); shot("missing"); raise RuntimeError(f"{name!r} fehlt in {title!r}")
     click_el(e)
 def edits(title): return [e for c, _, e in els(title) if c == "Edit"]

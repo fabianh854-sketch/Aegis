@@ -21,7 +21,7 @@ jobs:
         with: { name: out, path: C:\out, retention-days: 1 }
   e2e:
     needs: build
-    strategy: { fail-fast: false, matrix: { part: [lock, upd] } }
+    strategy: { fail-fast: false, matrix: { part: [bremse] } }
     runs-on: windows-latest
     timeout-minutes: 45
     env: { GH_TOKEN: "${{ github.token }}", GALLIUM_DRIVER: llvmpipe, PYTHONUTF8: "1" }

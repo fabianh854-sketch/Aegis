@@ -300,12 +300,15 @@ def l6_karte_verschluesselung():
     e=[find(A,x,3,exact=True).rectangle() for x in("Dein Tresor ist verschlüsselt","XChaCha20-Poly1305")]; ok("Karte steht ganz im Fenster", all(x.top>r.top+100 and x.bottom<r.bottom and x.right<r.right for x in e), [(x.top-r.top,x.bottom-r.top) for x in e])
     for _ in range(12): wheel(120); time.sleep(.1)
     time.sleep(1.5); nav("list")
+def ohne_knopf(n):
+    """Formular da, Knopf weg. Die Restzeit an seiner Stelle ist nur gemalt, für UI Automation unsichtbar: siehe Bild."""
+    time.sleep(1); shot("ohne-"+n.lower()); return len(edits(A))>0 and find(A,n,1,exact=True,ctype="Button") is None
 def l7_master_aendern_bremst():
     N="Neues-Probe-Wort-9!"
     def formular():
         nav("set"); time.sleep(1); has(A,"Einstellungen",5)
         if not edits(A): click(A,"Master-Passwort ändern",ctype="Button"); time.sleep(1.5)
-    wartet=lambda: find(A,"Nächster Versuch in",3) is not None and find(A,"Speichern",1,exact=True,ctype="Button") is None
+    wartet=lambda: ohne_knopf("Speichern")
     formular(); put(A,0,MASTER); put(A,1,"Sommer2026!!!"); put(A,2,"Sommer2026!!!"); click(A,"Speichern",exact=True,ctype="Button"); ok("auch beim Ändern: leicht erratbares abgelehnt", has(A,"Zu leicht zu erraten",10), alltext()[:300]); put(A,1,N); put(A,2,N)
     for i in range(5):
         ok(f"Versuch {i+1} ist möglich", find(A,"Speichern",5,exact=True,ctype="Button") is not None); put(A,0,"falsch-falsch-%d"%i); click(A,"Speichern",exact=True,ctype="Button"); time.sleep(3)
@@ -330,8 +333,8 @@ def l8_pin_aendern_bremst():
     nav("lock"); has(A,"Gib deine PIN ein",5); pin("840237"); ok("Sperrbildschirm zählt weiter: noch 1 Versuch", has(A,"noch 1 Versuch,",10), alltext()); pin(PIN); ok("richtige PIN entsperrt", has(A,"Testkonto",20))
     formular()
     for i in range(5): speichern("8402%d7"%i,n,n)
-    t=time.time(); shot("pin-aendern-wartezeit"); ok("nach 5 falschen PINs Wartezeit statt „Speichern“", find(A,"Nächster Versuch in",3) is not None and find(A,"Speichern",1,exact=True,ctype="Button") is None, alltext()[:500]); ok("Tresor ist noch da", (DATA/"vault.aegis").is_file())
-    nav("lock"); has(A,"Gib deine PIN ein",5); ok("die Wartezeit gilt auch im Sperrbildschirm", find(A,"Nächster Versuch in",3) is not None and find(A,"Entsperren",1,exact=True,ctype="Button") is None, alltext())
+    t=time.time(); shot("pin-aendern-wartezeit"); ok("nach 5 falschen PINs Wartezeit statt „Speichern“", has(A,"5 falsche PINs",3) and ohne_knopf("Speichern"), alltext()[:500]); ok("Tresor ist noch da", (DATA/"vault.aegis").is_file())
+    nav("lock"); has(A,"Gib deine PIN ein",5); ok("die Wartezeit gilt auch im Sperrbildschirm", ohne_knopf("Entsperren"), alltext())
     ok("Wartezeit endet nach etwa 60 s", wait(lambda: find(A,"Entsperren",.5,exact=True,ctype="Button"),80) and time.time()-t>50, f"{time.time()-t:.0f} s")
     pin(PIN); ok("alte PIN gilt weiter", has(A,"Testkonto",20), alltext()[:300]); nav("list")
 def l9_groessengrenze():
@@ -400,6 +403,7 @@ PARTS={"main":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,s5_gru
  "von040":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
  "von038":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
  "von036":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
+ "bremse":[l1_einrichten,l8_pin_aendern_bremst,l7_master_aendern_bremst],
  "lock":[l1_einrichten,l2_liste_rollt,l3_meldungen,l4_weiches_scrollen,l5_doppelter_start,l6_karte_verschluesselung,s7_auto_sperre_minimiert,s7a_sperrzeit_eine_minute,l8_pin_aendern_bremst,l9_groessengrenze,l7_master_aendern_bremst],"setup":[s13_installer],"upd":[u1_neuer_updater_holt_echtes_041,u2_updater_bei_laufendem_aegis,u3_klick_ohne_update]}
 for f in PARTS[PART]: section(f)
 finish()
