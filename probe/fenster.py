@@ -17,6 +17,7 @@ def dib(bw,bh):
     b=BI(40,bw,-bh,1,32); p=ctypes.c_void_p(); m=g.CreateDIBSection(None,ctypes.byref(b),0,ctypes.byref(p),None,0); ctypes.memmove(p,bytes([40,160,40,255])*(bw*bh),bw*bh*4); return m
 def proc(wnd,m,wp,lp):
     global alt
+    if m==6 and wp&0xffff and variante.startswith('schirm') and variante!='schirm' and not geheim: attr(7,0); attr(10,0)
     if m==0x0F:
         ps=ctypes.create_string_buffer(96); dc=u.BeginPaint(wnd,ps); r=W.RECT(); u.GetClientRect(wnd,ctypes.byref(r))
         b=g.CreateSolidBrush(0xFFFFFF if titel=="Andere" else 0x2020E0 if geheim else 0x28A028); u.FillRect(dc,ctypes.byref(r),b); g.DeleteObject(b)
@@ -38,6 +39,14 @@ def sperren():
     if variante=="nichts": malen()
     elif variante=="verstecken": u.ShowWindow(H,0); u.ShowWindow(H,7)
     elif variante.startswith("iconic"): attr(7,1); attr(10,1); log("ungültig",d.DwmInvalidateIconicBitmaps(H)); alt=True
+    elif variante.startswith("schirm"):  # wie "tarnen", davor die Vorschau verdecken
+        q=lambda n: int.from_bytes(z[n:n+8],"little")
+        if variante!="schirm": attr(7,1)
+        if variante=="schirm-beide": attr(10,1)
+        attr(3,1); attr(13,1); u.ShowWindow(H,4); malen()
+        for i in range(3):
+            z=ctypes.create_string_buffer(292); z[0:4]=(292).to_bytes(4,"little"); r=d.DwmGetCompositionTimingInfo(None,z); t=time.perf_counter(); f=d.DwmFlush(); log("Takt",hex(r&0xffffffff),"cRefresh",q(36),"qpcCompose",q(48),"cFrame",q(56),"DwmFlush",hex(f&0xffffffff),round((time.perf_counter()-t)*1000,1),"ms")
+        u.ShowWindow(H,7); d.DwmFlush(); attr(13,0); attr(3,0)
     elif variante=="tarnen":
         attr(3,1); attr(13,1); u.ShowWindow(H,4); malen(); d.DwmFlush(); u.ShowWindow(H,7); d.DwmFlush(); attr(13,0); attr(3,0)
     elif variante=="tarnen50":  # wie in Aegis: dazwischen vergehen ein paar Bilder

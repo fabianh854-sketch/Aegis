@@ -49,7 +49,7 @@ use crate::{
     attempts::{MasterAttempts, MasterEntered, PinGuard},
     clipboard::{Backend, ClipboardGuard, SystemClipboard},
     clipboard_process::ProcessClipboard,
-    hidden_redraw::HiddenRedraw,
+    hidden_redraw::{CoveredPreview, HiddenRedraw},
     settings,
     task::Task,
     updates,
@@ -112,6 +112,8 @@ pub struct AegisApp {
     forget_frames: u8,
     /// Solange diese Bilder entstehen, ist ein minimiertes Fenster unsichtbar zurückgeholt.
     hidden_redraw: Option<HiddenRedraw>,
+    /// Nach dem Sperren im minimierten Zustand, bis das Fenster wieder offen ist.
+    covered_preview: Option<CoveredPreview>,
     clipboard: ClipboardGuard<Box<dyn Backend>>,
     generated: Generated,
     // Einstellungen
@@ -171,6 +173,7 @@ impl Default for AegisApp {
             last_activity: Instant::now(),
             forget_frames: 0,
             hidden_redraw: None,
+            covered_preview: None,
             clipboard: ClipboardGuard::new(Box::new(ProcessClipboard::new(SystemClipboard))),
             generated: Generated::default(),
             settings: Settings { auto_lock: true, clear_clipboard: true },

@@ -1,6 +1,6 @@
 import traceback, json, re, win32clipboard, win32con, win32file, win32gui, win32process
 from drv import *
-NEU=r"C:\out\neu"; ALT=r"C:\out\alt"; PART=sys.argv[1]; OLDV={"von036":"0.3.6","von037":"0.3.7","von038":"0.3.8","von039":"0.3.9","von040":"0.4.0","von041":"0.4.1","von042":"0.4.2","von043":"0.4.3","von044":"0.4.4"}.get(PART,"@REL@"); OLDSETUP=rf"C:\old\aegis-v{OLDV}-setup.exe"; STATE=LOCAL/"Aegis"/"vault-state.dat"
+NEU=r"C:\out\neu"; ALT=r"C:\out\alt"; PART=sys.argv[1]; OLDV={"von036":"0.3.6","von037":"0.3.7","von038":"0.3.8","von039":"0.3.9","von040":"0.4.0","von041":"0.4.1","von042":"0.4.2","von043":"0.4.3","von044":"0.4.4","altdein":"0.3.6"}.get(PART,"@REL@"); OLDSETUP=rf"C:\old\aegis-v{OLDV}-setup.exe"; STATE=LOCAL/"Aegis"/"vault-state.dat"
 S="Aegis Setup"; U="Aegis deinstallieren"; A="Aegis"
 MASTER="Probe-Tresor-2026!"; WEAK="240812"; PIN="739164"; SECRET="Geheim-Wort-77x"
 LOCK=LOCAL/"Aegis"/"running.lock"
@@ -41,7 +41,10 @@ def scroll():
     time.sleep(.8)
 def nav(which): at(A,28,{"search":87,"list":133,"fav":179,"gen":225,"set":271,"lock":514}[which])
 def toggle(label):
-    e=find(A,label,15); r=win(A).rectangle(); y=(e.rectangle().top+e.rectangle().bottom)//2+(10 if label in("Automatisch sperren","Tresor nach 5","Zwischenablage nach") else 0)
+    e=find(A,label,15); r=win(A).rectangle()
+    for _,n,x in els(A):  # ab 0.4.6 trägt auch der Schalter selbst den Namen
+        if label in n and x.rectangle().left>r.right-120: click_el(x); time.sleep(.7); return
+    y=(e.rectangle().top+e.rectangle().bottom)//2+(10 if label in("Automatisch sperren","Tresor nach 5","Zwischenablage nach") else 0)
     press(r.right-50,y); time.sleep(.7)
 def wizard(exe, desktop=None, upd=False, start=True):
     subprocess.Popen([exe]); win(S,40)
@@ -127,6 +130,8 @@ def s5_grundfunktionen():
     click(A,"Details",ctype="Button"); put(A,1,"geaendert"); click(A,"Zurück",ctype="Button"); ok("Zurück verwirft keine Änderungen", has(A,"Änderungen verwerfen",5) and find(A,"Speichern",1) is not None); shot("verwerfen")
     click(A,"Änderungen verwerfen",ctype="Button"); ok("Verwerfen stellt den alten Stand her", has(A,"fabelwesen",5) and not find(A,"geaendert",1))
     click(A,"Neuer Eintrag",ctype="Button"); put(A,0,"Zweites"); put(A,2,"abc"); click(A,"Speichern",ctype="Button"); ok("zweiter Eintrag gespeichert", has(A,"Zweites"))
+    rollen={nm:c for c,nm,e in els(A) if nm in("Suchen","Alle Einträge","Favoriten","Passwortgenerator","Einstellungen","Sperren","Seitenleiste ausklappen")}; ok("Knöpfe der Seitenleiste sind für Vorleseprogramme Schaltflächen", len(rollen)==7 and set(rollen.values())=={"Button"}, rollen)
+    nav("search"); ok("Lupe in der Seitenleiste öffnet das Suchfeld", wait(lambda: edits(A),4)); time.sleep(1); ok("und es bleibt offen", len(edits(A))==1); keyboard.send_keys("testk"); time.sleep(1); ok("Suche über die Seitenleiste filtert", has(A,"Testkonto",3) and not find(A,"Zweites",1)); keyboard.send_keys("{ESC}"); time.sleep(.8)
     ok("Suchfeld ist zuerst zu", not edits(A)); click(A,"Suchen",exact=True,ctype="Button"); time.sleep(.5); keyboard.send_keys("testk"); time.sleep(1); ok("Suche filtert", has(A,"Testkonto",3) and not find(A,"Zweites",1)); shot("suche")
     keyboard.send_keys("{ESC}"); time.sleep(.8); ok("Esc schließt die Suche", not edits(A) and has(A,"Zweites",3))
     ds=[e for c,nm,e in els(A) if c=="Button" and nm=="Details"]; click_el(ds[-1]); click(A,"Löschen"); click(A,"Wirklich löschen"); ok("Eintrag löschen", not find(A,"Zweites",2) and has(A,"Testkonto",5))
@@ -641,6 +646,7 @@ def h5_update_nach_kopieren():
     ok("App startet neu, nur einmal", wait(lambda: len(procs("aegis.exe"))==1,30)); ok("Zwischenablage ist leer", not clip()); master_unlock(); ok("Tresor öffnet", has(A,"Testkonto",30), alltext()[:300])
 from zusatz import *
 from blitz import *
+from altdein import *
 PARTS={"frist":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"frist043":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"kopie":[m1_einrichten,m1b_weitere_eintraege,m2_messen],"kopie043":[m1_einrichten,m1b_weitere_eintraege,m2_messen],"helfer":[m1_einrichten,m1b_weitere_eintraege,h1_formate_und_dauer,h2_hilfsprozess_direkt,h3_fremder_inhalt,h4_schliessen_nach_kopieren,h6_nicht_lesbar_und_festgehalten,h7_hinweis_schalter],"helfer043":[m1_einrichten,m1b_weitere_eintraege,h1_formate_und_dauer,h3_fremder_inhalt,h6_nicht_lesbar_und_festgehalten],"helferupd":[h5_update_nach_kopieren],"main":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,s5_grundfunktionen,s5a_favoriten,s5b_alte_datei,s5c_backup_wiederherstellen,s5d_stand_fehlt,s5e_pin_vergessen,s6_pin_sperre],
  "rest":[l1_einrichten,s8_neustart_und_einstellungen,s9_tresor_loeschen,s10_deinstallieren_mit_tresor_behalten,s11_neu_installieren_und_alter_tresor,s12_alles_loeschen],
  "von037":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
@@ -654,8 +660,9 @@ PARTS={"frist":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"frist043":[m1_ein
  "von036":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
  "rand":[l1_einrichten,r1_rand],
  "ohne":[m1_einrichten,o0_vorbereiten],"ohne043":[m1_einrichten,o0_vorbereiten],
+ "altdein":[s1_alte_version_mit_tresor,a1_alte_deinstallation_warnt,a2_updater_erneuert_sie,a3_deinstallieren,a4_deinstallieren_waehrend_des_ladens],
  "offen":[m1_einrichten,l11_oft],"offen043":[m1_einrichten,l11_oft],
- "blitz":[m1_einrichten,b1_blitz],"blitz043":[m1_einrichten,b1_blitz],"einfuegen":[m1_einrichten,e1_einfuegen,e2_tasten,e3_nur_im_feld],"einfuegen043":[m1_einrichten,e1_einfuegen],
+ "blitz":[m1_einrichten,b1_blitz],"blitz043":[m1_einrichten,b1_blitz],"schirm":[m1_einrichten,b2_ohne_anzeige],"einfuegen":[m1_einrichten,e1_einfuegen,e2_tasten,e3_nur_im_feld],"einfuegen043":[m1_einrichten,e1_einfuegen],
  "bremse":[l1_einrichten,l8_pin_aendern_bremst,l7_master_aendern_bremst],
  "lock":[l1_einrichten,l2_liste_rollt,l3_meldungen,l4_weiches_scrollen,l5_doppelter_start,l6_karte_verschluesselung,s7_auto_sperre_minimiert,s7a_sperrzeit_eine_minute,l10_verdeckt_und_minimiert,l11_offener_eintrag,l8_pin_aendern_bremst,l9_groessengrenze,l7_master_aendern_bremst],"setup":[s13_installer],
  "zusatz":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,z1_update_aendert_nichts,z2_einschalten,z3_neustart,z4_anzeigen_und_auto_sperre],
@@ -666,6 +673,7 @@ PARTS={"frist":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"frist043":[m1_ein
  "neupc":[l1_einrichten,z2_einschalten,n1_nummer_fehlt,n2_neuer_pc,n3_deinstallieren_behaelt,n4_tresor_loeschen,n5_alles_loeschen],
  "luecken":[l1_einrichten,g1_beschaedigtes_backup,g2_reste_nach_absturz,g3_kopiertes_passwort],"upd":[u1_neuer_updater_holt_echtes_letztes_release,u2_updater_bei_laufendem_aegis,u3_klick_ohne_update]}
 import zusatz; zusatz.__dict__.update({k:v for k,v in globals().items() if not k.startswith("__")})
+import altdein; altdein.__dict__.update({k:v for k,v in globals().items() if not k.startswith("__")})
 import blitz; blitz.__dict__.update({k:v for k,v in globals().items() if not k.startswith("__")})
 for f in PARTS[PART]: section(f)
 finish()

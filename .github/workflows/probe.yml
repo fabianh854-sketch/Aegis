@@ -5,6 +5,17 @@ on:
 permissions:
   contents: read
 jobs:
+  varianten:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy: { fail-fast: false, matrix: { v: ["schirm schirm-force", "schirm-beide"] } }
+    env: { PYTHONUTF8: "1" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: pip install pywinauto==0.6.9 pillow pywin32 numpy
+      - run: python schirm.py ${{ matrix.v }}
+        working-directory: probe
   build:
     runs-on: windows-latest
     timeout-minutes: 40
@@ -21,7 +32,7 @@ jobs:
         with: { name: out, path: C:\out, retention-days: 1 }
   e2e:
     needs: build
-    strategy: { fail-fast: false, matrix: { part: [lock, blitz, blitz043] } }
+    strategy: { fail-fast: false, matrix: { part: [schirm, blitz] } }
     runs-on: windows-latest
     timeout-minutes: 45
     env: { GH_TOKEN: "${{ github.token }}", GALLIUM_DRIVER: llvmpipe, PYTHONUTF8: "1" }

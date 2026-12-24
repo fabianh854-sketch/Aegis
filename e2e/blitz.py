@@ -74,6 +74,43 @@ def b1_blitz():
             v=vorschau(h,g,"nach-dem-sperren"); a=abstand(v,alt); print("Vorschau nach dem Sperren, Abstand zum offenen Eintrag",round(a,1))
             if VERS=="neu" and VORSCHAU_BEHOBEN: ok("Vorschaubild nach dem Sperren zeigt nicht mehr den offenen Eintrag", a>=2, round(a,1))
         vor=grab(box); F=film(box,(lambda: u32.ShowWindowAsync(h,9)) if art=="minimiert" else deckel.kill); werten(art,F,alt,vor); ok(f"{art}: danach gesperrt", has(A,"Gib deine PIN ein",5)); pin(PIN); has(A,"Testkonto",20)
+def anzeige():
+    """Meldet laufend, ob Windows den Bildschirm für ausgeschaltet hält: 0 aus, 1 an, 2 gedimmt."""
+    class G(ctypes.Structure): _fields_=[("a",wintypes.DWORD),("b",wintypes.WORD),("c",wintypes.WORD),("d",ctypes.c_ubyte*8)]
+    CB=ctypes.WINFUNCTYPE(wintypes.ULONG,ctypes.c_void_p,wintypes.ULONG,ctypes.c_void_p)
+    class P(ctypes.Structure): _fields_=[("cb",CB),("ctx",ctypes.c_void_p)]
+    v=[]; f=CB(lambda c,t,x: (v.append(ctypes.c_uint32.from_address(x+20).value) if x else None,0)[1]); par=P(f,None); h=ctypes.c_void_p()
+    g=G(0x6fe69556,0x704a,0x47a0,(ctypes.c_ubyte*8)(0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47)); e=ctypes.windll.powrprof.PowerSettingRegisterNotification(ctypes.byref(g),2,ctypes.byref(par),ctypes.byref(h)); time.sleep(.5); print("ANZEIGE Anmeldung",e,v); v.append(-1) if not v else None
+    anzeige.halten=(f,par,h); return v
+def gesperrt_windows():
+    """Ist die Windows-Sitzung gesperrt? (WTSSessionInfoEx, 0 heißt gesperrt)"""
+    b=ctypes.c_void_p(); n=wintypes.DWORD()
+    if not ctypes.windll.wtsapi32.WTSQuerySessionInformationW(None,wintypes.DWORD(0xFFFFFFFF),25,ctypes.byref(b),ctypes.byref(n)): return None
+    x=ctypes.c_int32.from_address(b.value+16).value; ctypes.windll.wtsapi32.WTSFreeMemory(b); return x==0
+def als_system(befehl):
+    """Nur auf dem Wegwerf-Rechner der Prüfung: ein Befehl mit Systemrechten, um die eigene Sitzung wieder zu öffnen."""
+    for a in(["schtasks","/create","/f","/tn","probe","/ru","SYSTEM","/sc","once","/st","00:00","/tr",befehl],["schtasks","/run","/tn","probe"]): r=subprocess.run(a,capture_output=True,text=True,errors="replace"); print("SYSTEM",befehl,r.returncode,(r.stdout+r.stderr).strip()[:200])
+def entsperre_windows():
+    sid=wintypes.DWORD(); ctypes.windll.kernel32.ProcessIdToSessionId(ctypes.windll.kernel32.GetCurrentProcessId(),ctypes.byref(sid))
+    als_system(f"tscon {sid.value} /dest:console")
+    if wait(lambda: gesperrt_windows() is False,8): return True
+    print("tsdiscon",subprocess.run(["tsdiscon",str(sid.value)],capture_output=True,text=True,errors="replace")); time.sleep(3); als_system(f"tscon {sid.value} /dest:console"); return wait(lambda: gesperrt_windows() is False,15)
+def b2_ohne_anzeige():
+    """Sperren, während der Bildschirm aus oder Windows gesperrt ist: Dort zeichnet Windows womöglich nichts, das alte Bild dürfte trotzdem nicht bleiben."""
+    eine_minute(); V=anzeige()
+    for art in("bildschirm-aus","windows-gesperrt"):
+        nav("list"); click(A,"Details",ctype="Button"); click(A,"Anzeigen",exact=True,ctype="Button"); mouse.move(coords=(5,5)); time.sleep(1.5); clear_front(); time.sleep(.5)
+        h=win(A).handle; box=win32gui.GetWindowRect(h); alt=grab(box); bild(alt,art+"-eintrag-offen"); g=alt.size; t0=time.time(); u32.ShowWindow(h,6); time.sleep(1.5); v=vorschau(h,g,art+"-vorher"); a=abstand(v,alt); ok(f"{art}: Gegenprobe, vorher zeigt die Vorschau den offenen Eintrag", a<2, round(a,1))
+        if art=="bildschirm-aus": u32.PostMessageW(0xFFFF,0x112,0xF170,2); aus=lambda: V[-1]==0
+        else: print("LockWorkStation",u32.LockWorkStation()); aus=lambda: gesperrt_windows()
+        ok(f"{art}: Zustand ist erreicht", wait(aus,15), (V,gesperrt_windows())); ok(f"{art}: Aegis ist da noch offen", offen()); print("ZUSTAND",art,"nach",round(time.time()-t0),"s",V,gesperrt_windows())
+        ok(f"{art}: sperrt nach 1 Minute", wait(lambda: not offen(),100), f"{time.time()-t0:.0f} s"); time.sleep(3); ok(f"{art}: Zustand hielt bis nach dem Sperren", aus(), (V,gesperrt_windows()))
+        if art=="bildschirm-aus": u32.mouse_event(1,5,5,0,0); u32.PostMessageW(0xFFFF,0x112,0xF170,-1); ok("Bildschirm wieder an", wait(lambda: V[-1]!=0,15), V)
+        elif not entsperre_windows(): ok("Windows wieder entsperrt", False); return
+        time.sleep(2); ok(f"{art}: Aegis bleibt minimiert", bool(u32.IsIconic(h))); v=vorschau(h,g,art+"-nachher"); a=abstand(v,alt); ok(f"{art}: Vorschaubild zeigt nicht mehr den offenen Eintrag", a>=2, round(a,1))
+        for n,im in shell.ansichten(A).items(): bild(im,f"{art}-{n}")
+        vor=grab(box); F=film(box,lambda: u32.ShowWindowAsync(h,9)); werten(art,F,alt,vor); ok(f"{art}: danach gesperrt", has(A,"Gib deine PIN ein",5)); pin(PIN); has(A,"Testkonto",20)
+        time.sleep(1); clear_front(); auf=grab(box); u32.ShowWindow(h,6); time.sleep(1.5); a=abstand(vorschau(h,g,art+"-wieder-offen"),auf); ok(f"{art}: danach zeigt die Vorschau wieder das Fenster", a<2, round(a,1)); u32.ShowWindow(h,9); time.sleep(1)
 def lege(t):
     c=win32clipboard; c.OpenClipboard(); c.EmptyClipboard(); c.SetClipboardText(t,13); c.CloseClipboard()
 def e1_einfuegen():
