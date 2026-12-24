@@ -14,10 +14,10 @@ jobs:
       - run: cargo test -p aegis-app --bin aegis-app --locked --no-run
       - shell: pwsh
         run: |
-          foreach ($i in 1..15) { cargo test -p aegis-app --bin aegis-app --locked spur -- --nocapture 2>&1 | Select-String 'SPUR' | ForEach-Object Line }
+          foreach ($i in 1..6) { cargo test -p aegis-app --bin aegis-app --locked spur -- --nocapture 2>&1 | Select-String 'SPUR' | ForEach-Object Line }
           '== mit Vordergrundfenster in diesem Prozess'
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr w); [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();'
           $f = New-Object Windows.Forms.Form; $f.Show(); [Windows.Forms.Application]::DoEvents(); [W.U]::SetForegroundWindow($f.Handle); [Windows.Forms.Application]::DoEvents()
           "Form $($f.Handle) vorn $([W.U]::GetForegroundWindow())"
-          foreach ($i in 1..15) { cargo test -p aegis-app --bin aegis-app --locked spur -- --nocapture 2>&1 | Select-String 'SPUR' | ForEach-Object Line; [Windows.Forms.Application]::DoEvents() }
+          foreach ($i in 1..6) { cargo test -p aegis-app --bin aegis-app --locked spur -- --nocapture 2>&1 | Select-String 'SPUR' | ForEach-Object Line; [Windows.Forms.Application]::DoEvents() }

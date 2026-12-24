@@ -148,34 +148,67 @@ mod tests {
         unsafe { DestroyWindow(window) };
     }
 
-    /// Nur für den Probelauf: Wer ist bei jedem Schritt vorn?
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowsHookExW(id: i32, f: unsafe extern "system" fn(i32, usize, isize) -> isize, m: *mut core::ffi::c_void, t: u32) -> *mut core::ffi::c_void;
+        fn UnhookWindowsHookEx(h: *mut core::ffi::c_void) -> i32;
+        fn SetForegroundWindow(h: HWND) -> i32;
+        fn GetActiveWindow() -> HWND;
+        fn GetWindowPlacement(h: HWND, p: *mut [u32; 11]) -> i32;
+        fn SetWindowPlacement(h: HWND, p: *const [u32; 11]) -> i32;
+        fn PeekMessageW(m: *mut [usize; 8], h: HWND, a: u32, b: u32, r: u32) -> i32;
+        fn DispatchMessageW(m: *const [usize; 8]) -> isize;
+    }
+    unsafe extern "system" fn cbt(code: i32, _: usize, _: isize) -> isize {
+        isize::from(code == 5) // HCBT_ACTIVATE
+    }
+    fn pump() {
+        let mut m = [0usize; 8];
+        unsafe { while PeekMessageW(&mut m, std::ptr::null_mut(), 0, 0, 1) != 0 { DispatchMessageW(&m); } }
+    }
+    /// Nur für den Probelauf: Welcher Weg holt das Fenster zurück, ohne den Fokus zu nehmen?
     #[test]
     fn spur() {
         let fg = || unsafe { GetForegroundWindow() } as usize;
-        for ex in [WS_EX_TOOLWINDOW, WS_EX_TOOLWINDOW | 0x0800_0000] {
-            for wait in [0u64, 300] {
-                let (none, style) = (std::ptr::null_mut(), WS_OVERLAPPEDWINDOW | WS_VISIBLE);
-                let before = fg();
-                let w = unsafe {
-                    CreateWindowExW(ex, w!("STATIC"), w!(""), style, 0, 0, 200, 200, none, none, none, std::ptr::null())
-                };
-                let made = fg();
-                unsafe { ShowWindow(w, SW_SHOWMINNOACTIVE) };
-                let mini = fg();
-                std::thread::sleep(std::time::Duration::from_millis(wait));
-                let late = fg();
-                let redraw = HiddenRedraw::of(w).unwrap();
-                let back = fg();
-                let had = redraw.had_focus;
-                drop(redraw);
-                let me = w as usize;
-                let n = |x: usize| if x == me { "ICH".into() } else { x.to_string() };
-                println!(
-                    "SPUR ex={ex:x} warte={wait} vorher={} erzeugt={} minimiert={} spaeter={} had={had} zurueck={} ende={} minimiert_am_ende={}",
-                    n(before), n(made), n(mini), n(late), n(back), n(fg()), is_minimized(w)
-                );
-                unsafe { DestroyWindow(w) };
+        for art in ["wie-jetzt", "ohne-cloak", "haken", "placement", "zurueckgeben"] {
+            let (none, style) = (std::ptr::null_mut(), WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+            let w = unsafe {
+                CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), style, 0, 0, 200, 200, none, none, none, std::ptr::null())
+            };
+            pump();
+            unsafe { ShowWindow(w, 6) }; // wie der Knopf Minimieren: Windows aktiviert das naechste Fenster
+            for _ in 0..30 { pump(); std::thread::sleep(std::time::Duration::from_millis(10)); }
+            let (before, act) = (fg(), unsafe { GetActiveWindow() } as usize);
+            let me = w as usize;
+            unsafe {
+                if art != "ohne-cloak" { set(w, DWMWA_CLOAK, true); }
+                match art {
+                    "haken" => {
+                        let h = SetWindowsHookExW(5, cbt, none, windows_sys::Win32::System::Threading::GetCurrentThreadId());
+                        assert!(!h.is_null());
+                        ShowWindow(w, SW_SHOWNOACTIVATE);
+                        UnhookWindowsHookEx(h);
+                    }
+                    "placement" => {
+                        let mut p = [0u32; 11];
+                        p[0] = 44;
+                        GetWindowPlacement(w, &mut p);
+                        p[2] = 4;
+                        SetWindowPlacement(w, &p);
+                    }
+                    _ => { ShowWindow(w, SW_SHOWNOACTIVATE); }
+                }
             }
+            let (back, open) = (fg(), !is_minimized(w));
+            if art == "zurueckgeben" && back == me { unsafe { SetForegroundWindow(before as HWND) }; }
+            for _ in 0..5 { pump(); std::thread::sleep(std::time::Duration::from_millis(10)); }
+            let later = fg();
+            unsafe { ShowWindow(w, SW_SHOWMINNOACTIVE) };
+            for _ in 0..5 { pump(); std::thread::sleep(std::time::Duration::from_millis(10)); }
+            let n = |x: usize| if x == me { "ICH" } else if x == 0 { "keins" } else if x == before { "ANDERES" } else { "?" };
+            println!("SPUR {art}: vorher={} aktiv={} zurueck={} offen={open} spaeter={} ende={} minimiert={}", n(before), n(act), n(back), n(later), n(fg()), is_minimized(w));
+            unsafe { DestroyWindow(w) };
+            pump();
         }
     }
 }
