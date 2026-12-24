@@ -1,0 +1,32 @@
+name: Probe
+on:
+  push:
+    branches: [claude/probe-schirm]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  e2e:
+    strategy: { fail-fast: false, matrix: { part: [schirm] } }
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env: { GH_TOKEN: "${{ github.token }}", GALLIUM_DRIVER: llvmpipe, PYTHONUTF8: "1" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: out, path: C:\out, run-id: 51649506509, github-token: "${{ github.token }}" }
+      - run: pip install pywinauto==0.6.9 pillow psutil pywin32 argon2-cffi pynacl
+      - run: ./e2e/mesa.ps1
+      - run: |
+          foreach ($v in '0.3.6','0.3.7','0.3.8','0.3.9','0.4.0','0.4.1','0.4.2','0.4.3','0.4.4') { gh release download "v$v" --repo fabianh854-sketch/Aegis --pattern 'aegis*setup.exe' --dir C:\old }
+          gh release download v0.4.4 --repo fabianh854-sketch/Aegis --pattern 'aegis.exe' --dir C:\v044
+          $rel = gh api repos/fabianh854-sketch/Aegis/releases/latest --jq .tag_name
+          "letztes Release: $rel"
+          gh release download $rel --repo fabianh854-sketch/Aegis --pattern 'aegis*.exe' --dir C:\oldrel
+          Copy-Item C:\oldrel\aegis*setup.exe C:\old -Force
+          foreach ($f in 'e2e/full.py','e2e/zusatz.py','e2e/altdein.py') { (Get-Content $f -Raw).Replace('@REL@', $rel.TrimStart('v')) | Set-Content $f -NoNewline -Encoding utf8NoBOM }
+          mkdir C:\t -Force
+      - run: python e2e/${{ matrix.part == 'einzel' && 'einzel.py' || 'full.py' }} ${{ matrix.part }}
+      - if: startsWith(matrix.part, 'ohne')
+        run: python e2e/ohneuia.py ${{ matrix.part }}
