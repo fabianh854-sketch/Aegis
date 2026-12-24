@@ -567,9 +567,13 @@ fn guesses_at_copies_with_the_number_count_for_the_vault() {
 #[test]
 fn copy_that_cannot_be_replaced_after_a_crash_is_removed() {
     let mut files = temp_files("x_foreign");
-    // So lang, dass der Tresor sich noch schreiben lässt, der längere Name der Temp-Datei für `.bak` aber nicht.
-    files.vault = files.vault.with_file_name("v".repeat(231));
     let mut s = Session::create(&files, MASTER, &fast()).unwrap();
+    // So lang, dass der Tresor sich noch schreiben lässt, der längere Name der Temp-Datei für `.bak` aber nicht.
+    // Angelegt wird er vorher: Das geht unter Windows nur mit höchstens 260 Zeichen im ganzen Pfad.
+    let long = files.vault.with_file_name("v".repeat(231));
+    fs::rename(&files.vault, &long).unwrap();
+    files.vault = long;
+    s.files = files.clone();
     s.commit(vault("A")).unwrap();
     let plain = fs::read(&files.vault).unwrap();
     let code = turn_on(&mut s);
