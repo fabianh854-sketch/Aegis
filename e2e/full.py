@@ -655,7 +655,7 @@ PARTS={"frist":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"frist043":[m1_ein
  "von036":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
  "rand":[l1_einrichten,r1_rand],
  "ohne":[m1_einrichten,o0_vorbereiten],"ohne043":[m1_einrichten,o0_vorbereiten],
- "altdein":[s1_alte_version_mit_tresor,a1_alte_deinstallation_warnt,a2_updater_erneuert_sie,a3_deinstallieren],
+ "altdein":[s1_alte_version_mit_tresor,a1_alte_deinstallation_warnt,a2_updater_erneuert_sie,a3_deinstallieren,a4_deinstallieren_waehrend_des_ladens],
  "offen":[m1_einrichten,l11_oft],"offen043":[m1_einrichten,l11_oft],
  "blitz":[m1_einrichten,b1_blitz],"blitz043":[m1_einrichten,b1_blitz],"einfuegen":[m1_einrichten,e1_einfuegen,e2_tasten,e3_nur_im_feld],"einfuegen043":[m1_einrichten,e1_einfuegen],
  "bremse":[l1_einrichten,l8_pin_aendern_bremst,l7_master_aendern_bremst],
