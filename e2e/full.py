@@ -477,9 +477,9 @@ def melde(n,h,j,rein=True):
     print("MESSUNG",VERS,n,{k:[x[:4] for x in v] for k,v in h.items()},j)
     if VERS=="neu" and rein: ok(f"{n}: kein kopiertes Passwort im Speicher", not h, (list(h),j))
 def m2_messen():
-    # „Leeren“ bleibt gespeichert: Runde 1 an, vor Runde 2 aus, vor Runde 3 wieder an, vor Runde 4 aus.
+    # „Leeren“ gilt nur bis zum Schließen, nach jedem Start ist es wieder an.
     for runde in range(4):
-        frisch(an=runde==0); seen=set()
+        frisch(an=runde%2==0); seen=set()
         for i in range(len(PW)):
             p=kopiere(i); seen.add(p); h,j=suche(); print("OFFEN",VERS,p[:6],list(h)); sperre(); c=clip(); ok("Zwischenablage nach dem Sperren wie eingestellt", bool(c)==(runde%2==1), bool(c))
             melde(f"Runde {runde+1} {p[:6]} gesperrt, Leeren {'aus' if runde%2 else 'an'}",*suche()); pin(PIN); has(A,"Testkonto",20)
@@ -573,7 +573,7 @@ def h5_update_nach_kopieren():
     wizard(ALT+r"\setup.exe"); ok("Installation (als 0.4.1 ausgegeben)", has(S,"ist installiert",30)); wizard_end(); win(A,30); click(A,"Später",45,exact=True,ctype="Button"); find(A,"bestätigen",20)
     put(A,0,MASTER); put(A,1,MASTER); keyboard.send_keys("{ENTER}"); find(A,"PIN festlegen",60); put(A,0,PIN); put(A,1,PIN); keyboard.send_keys("{ENTER}"); click(A,"Neuer Eintrag",30,ctype="Button"); put(A,0,"Testkonto"); put(A,2,SECRET); click(A,"Speichern",ctype="Button"); has(A,"Testkonto")
     click(A,"Updates: Update auf",ctype="Button"); b=find(A,"Jetzt aktualisieren",10,ctype="Button").rectangle(); keyboard.send_keys("{ESC}"); time.sleep(.8); u=find(A,"Updates: Update auf",10,ctype="Button").rectangle()
-    m=lambda r: ((r.left+r.right)//2,(r.top+r.bottom)//2); click(A,"Details",ctype="Button"); click(A,"Passwort kopieren",ctype="Button"); voll=clip(); press(*m(u)); press(*m(b)); shot("nach-klick")
+    m=lambda r: ((r.left+r.right)//2,(r.top+r.bottom)//2); click(A,"Details",ctype="Button"); click(A,"Passwort kopieren",ctype="Button"); voll=clip(); click(A,"Zurück",ctype="Button"); press(*m(u)); press(*m(b)); shot("nach-klick")
     ok("war kopiert", voll==SECRET); ok("aegis.exe ist das echte 0.4.3", wait(lambda: sha(DIR/"aegis.exe")==sha(r"C:\old43\aegis.exe"),120)); ok("Updater ist der echte 0.4.3", wait(lambda: sha(DIR/"aegis-updater.exe")==sha(r"C:\old43\aegis-updater.exe"),20))
     ok("App startet neu, nur einmal", wait(lambda: len(procs("aegis.exe"))==1,30)); ok("Zwischenablage ist leer", not clip()); master_unlock(); ok("Tresor öffnet", has(A,"Testkonto",30), alltext()[:300])
 PARTS={"frist":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"frist043":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"kopie":[m1_einrichten,m1b_weitere_eintraege,m2_messen],"kopie043":[m1_einrichten,m1b_weitere_eintraege,m2_messen],"helfer":[m1_einrichten,m1b_weitere_eintraege,h1_formate_und_dauer,h2_hilfsprozess_direkt,h3_fremder_inhalt,h4_schliessen_nach_kopieren,h6_nicht_lesbar_und_festgehalten],"helfer043":[m1_einrichten,m1b_weitere_eintraege,h1_formate_und_dauer,h3_fremder_inhalt,h6_nicht_lesbar_und_festgehalten],"helferupd":[h5_update_nach_kopieren],"main":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,s5_grundfunktionen,s5a_favoriten,s5b_alte_datei,s5c_backup_wiederherstellen,s5d_stand_fehlt,s5e_pin_vergessen,s6_pin_sperre],
