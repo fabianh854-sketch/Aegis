@@ -671,6 +671,7 @@ const UNINSTALL_STEPS: [&str; 3] = ["Bestätigen", "Entfernen", "Fertig"];
 /// Titelleiste: Schild, „Aegis Setup“ und Version links, Minimieren und Schließen rechts.
 fn title_bar(ui: &mut egui::Ui, rect: Rect, mark: egui::TextureId, version: &str, closable: bool) {
     let drag = ui.interact(rect, egui::Id::unique("title_bar"), Sense::click_and_drag());
+    drag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TitleBar, true, "Aegis Setup"));
     if drag.drag_started_by(egui::PointerButton::Primary) {
         ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
     }
@@ -774,6 +775,7 @@ fn checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str, hint: Option<&str>
         .horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             let (rect, mut response) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::click());
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *value, label));
             let text = ui
                 .vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
@@ -840,6 +842,27 @@ mod tests {
             reflow(text),
             vec!["Apache License\nVersion 2.0", "1. Definitions.", "\"License\" shall mean the terms."]
         );
+    }
+
+    /// Vorleseprogramme erfahren, was ein Kästchen ist, wie es heißt und ob es angehakt ist.
+    #[test]
+    fn checkbox_and_title_bar_have_a_role_and_a_name() {
+        use egui::accesskit::{Action, Role, Toggled};
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let bar = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(720.0, 40.0));
+            title_bar(ui, bar, egui::TextureId::default(), "v1.2.3", true);
+            checkbox(ui, &mut true, "Im Startmenü", None);
+        });
+        output.textures_delta.clear();
+        let nodes = output.platform_output.accesskit_update.unwrap().nodes;
+        let find = |role: Role| nodes.iter().find(|(_, node)| node.role() == role).map(|(_, node)| node).unwrap();
+        assert_eq!(find(Role::TitleBar).label(), Some("Aegis Setup"));
+        assert_eq!(find(Role::CheckBox).label(), Some("Im Startmenü"));
+        assert_eq!(find(Role::CheckBox).toggled(), Some(Toggled::True));
+        let unknown = |node: &egui::accesskit::Node| node.role() == Role::Unknown;
+        assert!(!nodes.iter().any(|(_, node)| node.supports_action(Action::Click) && unknown(node)));
     }
 
     #[test]
