@@ -181,6 +181,41 @@ fn revealed_password(name: &str) -> (AegisApp, egui::Context, MemoryClipboard) {
     (app, ctx, clipboard)
 }
 
+/// egui soll die Zwischenablage nie selbst lesen. Aegis übersetzt die Tasten und liest sie dafür selbst.
+#[test]
+fn clipboard_keys_go_through_aegis() {
+    use egui::{Event, Key, Modifiers};
+    let (mut app, ctx, clipboard) = revealed_password("clipboard-keys");
+    *clipboard.content.borrow_mut() = Some("Zeile 1\r\nZeile 2".into());
+    let mut hook = |key, modifiers: Modifiers| {
+        let event = Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        let mut input = egui::RawInput { events: vec![event.clone()], ..Default::default() };
+        eframe::App::raw_input_hook(&mut app, &ctx, &mut input);
+        input.events.retain(|e| *e != event);
+        input.events
+    };
+    let ctrl = Modifiers { ctrl: true, ..Modifiers::COMMAND };
+    let paste = [Event::Paste("Zeile 1\nZeile 2".into())];
+    assert_eq!(hook(Key::V, ctrl), paste);
+    assert_eq!(hook(Key::Insert, Modifiers::SHIFT), paste);
+    assert_eq!(hook(Key::Paste, Modifiers::NONE), paste);
+    assert_eq!(hook(Key::C, ctrl), [Event::Copy]);
+    assert_eq!(hook(Key::Insert, ctrl), [Event::Copy]);
+    assert_eq!(hook(Key::X, ctrl), [Event::Cut]);
+    assert_eq!(hook(Key::Delete, Modifiers::SHIFT), [Event::Cut]);
+    // AltGr+V, Umschalt+V und V allein sind keine Befehle.
+    for modifiers in [ctrl | Modifiers::ALT, Modifiers::SHIFT, Modifiers::NONE] {
+        assert_eq!(hook(Key::V, modifiers), []);
+    }
+
+    // Ohne Feld, in das der Text könnte, bleibt die Zwischenablage zu.
+    ctx.memory_mut(|m| m.stop_text_input());
+    let event = Event::Key { key: Key::V, physical_key: None, pressed: true, repeat: false, modifiers: ctrl };
+    let mut input = egui::RawInput { events: vec![event], ..Default::default() };
+    eframe::App::raw_input_hook(&mut app, &ctx, &mut input);
+    assert_eq!(input.events, []);
+}
+
 #[test]
 fn ctrl_c_and_ctrl_x_on_a_shown_password_use_the_protected_clipboard() {
     for (name, event) in [("ctrl-c", egui::Event::Copy), ("ctrl-x", egui::Event::Cut)] {

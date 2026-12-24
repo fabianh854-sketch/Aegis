@@ -139,6 +139,11 @@ impl<B: Backend> ClipboardGuard<B> {
         }
     }
 
+    /// Text zum Einfügen, leer ohne Text oder wenn er sich gerade nicht lesen lässt.
+    pub fn read(&mut self) -> Zeroizing<String> {
+        Zeroizing::new(self.backend.read().unwrap_or_default())
+    }
+
     fn forget(&mut self) {
         self.held = None;
         self.clear_at = None;
