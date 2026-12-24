@@ -100,7 +100,7 @@ def b2_ohne_anzeige():
     eine_minute(); V=anzeige()
     for art in("bildschirm-aus","windows-gesperrt"):
         nav("list"); click(A,"Details",ctype="Button"); click(A,"Anzeigen",exact=True,ctype="Button"); mouse.move(coords=(5,5)); time.sleep(1.5); clear_front(); time.sleep(.5)
-        h=win(A).handle; box=win32gui.GetWindowRect(h); alt=grab(box); bild(alt,art+"-eintrag-offen"); g=alt.size; t0=time.time(); u32.ShowWindow(h,6); time.sleep(1.5); v=vorschau(h,g,art+"-vorher"); a=abstand(v,alt); ok(f"{art}: Gegenprobe, vorher zeigt die Vorschau den offenen Eintrag", a<2, round(a,1))
+        h=win(A).handle; box=win32gui.GetWindowRect(h); alt=grab(box); bild(alt,art+"-eintrag-offen"); g=alt.size; t0=time.time(); u32.ShowWindow(h,6); time.sleep(1.5); v=vorschau(h,g,art+"-vorher"); a=abstand(v,alt); gv=shell.ansichten(A).get("grosse-vorschau") if art=="bildschirm-aus" else None; gv and (bild(gv,"grosse-vorschau-vorher"), print("Große Vorschau vor dem Sperren, Abstand",round(abstand(gv.crop(box),alt),1))); t0=time.time(); ok(f"{art}: Gegenprobe, vorher zeigt die Vorschau den offenen Eintrag", a<2, round(a,1))
         if art=="bildschirm-aus": u32.PostMessageW(0xFFFF,0x112,0xF170,2); aus=lambda: V[-1]==0
         else: print("LockWorkStation",u32.LockWorkStation()); aus=lambda: gesperrt_windows()
         ok(f"{art}: Zustand ist erreicht", wait(aus,15), (V,gesperrt_windows())); ok(f"{art}: Aegis ist da noch offen", offen()); print("ZUSTAND",art,"nach",round(time.time()-t0),"s",V,gesperrt_windows())
@@ -108,7 +108,9 @@ def b2_ohne_anzeige():
         if art=="bildschirm-aus": u32.mouse_event(1,5,5,0,0); u32.PostMessageW(0xFFFF,0x112,0xF170,-1); ok("Bildschirm wieder an", wait(lambda: V[-1]!=0,15), V)
         elif not entsperre_windows(): ok("Windows wieder entsperrt", False); return
         time.sleep(2); ok(f"{art}: Aegis bleibt minimiert", bool(u32.IsIconic(h))); v=vorschau(h,g,art+"-nachher"); a=abstand(v,alt); ok(f"{art}: Vorschaubild zeigt nicht mehr den offenen Eintrag", a>=2, round(a,1))
-        for n,im in shell.ansichten(A).items(): bild(im,f"{art}-{n}")
+        for n,im in shell.ansichten(A).items():
+            bild(im,f"{art}-{n}")
+            if n=="grosse-vorschau": ok(f"{art}: auch die große Vorschau zeigt nicht den offenen Eintrag", abstand(im.crop(box),alt)>=2, round(abstand(im.crop(box),alt),1))
         vor=grab(box); F=film(box,lambda: u32.ShowWindowAsync(h,9)); werten(art,F,alt,vor); ok(f"{art}: danach gesperrt", has(A,"Gib deine PIN ein",5)); pin(PIN); has(A,"Testkonto",20)
         time.sleep(1); clear_front(); auf=grab(box); u32.ShowWindow(h,6); time.sleep(1.5); a=abstand(vorschau(h,g,art+"-wieder-offen"),auf); ok(f"{art}: danach zeigt die Vorschau wieder das Fenster", a<2, round(a,1)); u32.ShowWindow(h,9); time.sleep(1)
 def p1_plus():

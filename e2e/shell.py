@@ -30,5 +30,9 @@ def ansichten(titel):
     taste(0x12); time.sleep(.05); taste(9); taste(9,True); time.sleep(1.2); out["alt-tab"]=grab(schirm()); taste(0x1B); taste(0x1B,True); taste(0x12,True); time.sleep(.6)
     taste(0x5B); taste(9); taste(9,True); taste(0x5B,True); time.sleep(2); out["win-tab"]=grab(schirm()); taste(0x1B); taste(0x1B,True); time.sleep(1)
     k=knopf(titel)
-    if k: u32.SetCursorPos(k[0]-6,k[1]); time.sleep(.1); u32.mouse_event(1,3,0,0,0); time.sleep(.1); u32.mouse_event(1,3,0,0,0); time.sleep(1.6); out["taskleiste"]=grab(schirm()); schliessen_vorschau()
+    if k: u32.SetCursorPos(k[0]-6,k[1]); time.sleep(.1); u32.mouse_event(1,3,0,0,0); time.sleep(.1); u32.mouse_event(1,3,0,0,0); time.sleep(1.6); out["taskleiste"]=grab(schirm())
+    if k:  # auf dem Vorschaubild stehen bleiben: Windows zeigt dann das ganze Fenster an seinem Platz
+        u32.SetCursorPos(k[0],leiste()[1]-80)
+        for _ in range(3): u32.mouse_event(1,2,0,0,0); time.sleep(.1)
+        time.sleep(2); out["grosse-vorschau"]=grab(schirm()); schliessen_vorschau()
     return out
