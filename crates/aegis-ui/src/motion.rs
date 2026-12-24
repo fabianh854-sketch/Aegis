@@ -1,7 +1,9 @@
 //! Kurze, ruhige Übergänge. Alle Dauern hängen an `Style::animation_time`: Steht sie auf 0, springt
 //! alles sofort ans Ziel. Neu gezeichnet wird nur, solange sich wirklich etwas bewegt.
 
-use eframe::egui::{self, emath::TSTransform, Align, Color32, Id, Layout, Pos2, Rect, Response, UiBuilder, Vec2};
+use eframe::egui::{
+    self, emath::TSTransform, Align, AsIdSalt, Color32, Id, IdSalt, Layout, Pos2, Rect, Response, UiBuilder, Vec2,
+};
 
 /// Wert für `Style::animation_time`, auf den sich die Dauern unten beziehen.
 pub(crate) const ANIMATION_TIME: f32 = 0.12;
@@ -28,7 +30,7 @@ const SHAKE: f32 = 0.35;
 
 /// Dauer in Sekunden nach Berücksichtigung von `Style::animation_time`.
 pub fn duration(ctx: &egui::Context, seconds: f32) -> f32 {
-    seconds * ctx.style().animation_time / ANIMATION_TIME
+    seconds * ctx.global_style().animation_time / ANIMATION_TIME
 }
 
 /// 0 bis 1, je nachdem, wie lange `on` schon gilt. Für Farben unter der Maus.
@@ -92,17 +94,10 @@ struct Roll {
 /// Rollt einen Scrollbereich. Das Mausrad verschiebt das Ziel um `wheel`. Bei einer Liste gleich hoher
 /// Felder im Abstand `pitch` rückt es auf das nächste ganze Feld, wenn es danach oder nach dem Ziehen
 /// zwischen zwei Feldern liegt. Der Inhalt folgt wie an einer Feder ohne Nachschwingen: Er läuft sanft an
-/// und aus, und ein neues Ziel gibt keinen Ruck. Bekommt den Stand `offset` und gibt den neuen zurück.
-/// Verschiebt etwas anderes den Inhalt oder gilt `held` (Maustaste gedrückt), bricht die Bewegung ab.
-pub(crate) fn roll(
-    ctx: &egui::Context,
-    id: Id,
-    offset: f32,
-    max: f32,
-    pitch: Option<f32>,
-    wheel: f32,
-    held: bool,
-) -> f32 {
+/// und aus, und ein neues Ziel gibt keinen Ruck. Bekommt den Stand `offset`, den neuen liefert [`rolled`]
+/// im nächsten Durchlauf. Verschiebt etwas anderes den Inhalt oder gilt `held` (Maustaste gedrückt),
+/// bricht die Bewegung ab.
+pub(crate) fn roll(ctx: &egui::Context, id: Id, offset: f32, max: f32, pitch: Option<f32>, wheel: f32, held: bool) {
     let id = id.with("roll");
     let now = ctx.input(|i| i.time);
     let rest = Roll { offset, target: offset, speed: 0.0, at: now, scrolled: now, stiffness: SETTLE };
@@ -146,7 +141,11 @@ pub(crate) fn roll(
         ctx.request_repaint();
     }
     ctx.data_mut(|d| d.insert_temp(id, state));
-    state.offset
+}
+
+/// Stand, auf dem ein Scrollbereich in diesem Durchlauf stehen soll. Beim ersten Mal `None`.
+pub(crate) fn rolled(ctx: &egui::Context, id: Id) -> Option<f32> {
+    ctx.data(|d| d.get_temp::<Roll>(id.with("roll"))).map(|r| r.offset)
 }
 
 /// Farbe zwischen `from` und `to`.
@@ -184,13 +183,13 @@ pub fn forget_all(ctx: &egui::Context) {
 /// Hashwert eines Inhalts und seit wann (egui-Zeit) er zu sehen ist.
 #[derive(Clone, Copy)]
 struct Known {
-    key: Id,
+    key: IdSalt,
     since: f64,
 }
 
 /// Seit wann `key` unter dieser `id` gilt. Beim ersten Mal „schon immer“.
-fn unchanged_since(ctx: &egui::Context, id: Id, key: impl std::hash::Hash) -> f64 {
-    let key = Id::new(key);
+fn unchanged_since(ctx: &egui::Context, id: Id, key: impl AsIdSalt) -> f64 {
+    let key = IdSalt::new(key);
     let now = ctx.input(|i| i.time);
     ctx.data_mut(|data| {
         let known = data.get_temp_mut_or_insert_with(id, || Known { key, since: f64::NEG_INFINITY });
@@ -203,12 +202,12 @@ fn unchanged_since(ctx: &egui::Context, id: Id, key: impl std::hash::Hash) -> f6
 
 /// Deckkraft für einen Inhalt, der mit jedem neuen `key` frisch eingeblendet wird. Gemerkt wird nur
 /// ein Hashwert, deshalb gehören keine Geheimnisse in `key`.
-pub fn appear(ctx: &egui::Context, id: Id, key: impl std::hash::Hash) -> f32 {
+pub fn appear(ctx: &egui::Context, id: Id, key: impl AsIdSalt) -> f32 {
     progress(ctx, unchanged_since(ctx, id, key), APPEAR)
 }
 
 /// Seitlicher Versatz, der nach jedem neuen `key` kurz hin und her schwingt.
-pub fn shake(ctx: &egui::Context, id: Id, key: impl std::hash::Hash) -> f32 {
+pub fn shake(ctx: &egui::Context, id: Id, key: impl AsIdSalt) -> f32 {
     let t = linear(ctx, unchanged_since(ctx, id, key), SHAKE);
     (t * 3.0 * std::f32::consts::TAU).sin() * 7.0 * (1.0 - t)
 }
@@ -238,7 +237,7 @@ pub fn toward<R>(ui: &mut egui::Ui, opacity: f32, scale: f32, point: Pos2, add: 
 /// Klappt einen Bereich auf und zu. Beim Zuklappen ist er noch kurz zu sehen, nimmt aber keine
 /// Eingaben mehr an.
 pub fn reveal(ui: &mut egui::Ui, id: &str, open: bool, add: impl FnOnce(&mut egui::Ui)) {
-    let id = Id::new(id);
+    let id = Id::unique(id);
     let t = switch(ui.ctx(), id, open);
     let area = ui.available_rect_before_wrap();
     let mut builder = UiBuilder::new().max_rect(area).layout(Layout::top_down(Align::Min));
@@ -260,7 +259,13 @@ pub fn reveal(ui: &mut egui::Ui, id: &str, open: bool, add: impl FnOnce(&mut egu
             ui.scroll_to_rect(area.with_max_y(area.top() + known * t), None);
         }
     }
+    // Ein gesperrtes Textfeld mit Fokus nimmt in egui noch einen Durchlauf lang Eingaben an, deshalb bekommt
+    // ein Bereich beim Zuklappen gar keine zu sehen.
+    let events = if open { Vec::new() } else { ui.input_mut(|i| std::mem::take(&mut i.events)) };
     add(&mut child);
+    if !open {
+        ui.input_mut(|i| i.events = events);
+    }
     let height = child.min_rect().height();
     ui.data_mut(|d| d.insert_temp(id, height));
     ui.advance_cursor_after_rect(Rect::from_min_size(area.min, egui::vec2(area.width(), height * t)));
@@ -269,20 +274,21 @@ pub fn reveal(ui: &mut egui::Ui, id: &str, open: bool, add: impl FnOnce(&mut egu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::run_ui;
 
     /// Ein Durchlauf zur Zeit `time`; gibt den Wert und die Wartezeit bis zum nächsten Bild zurück.
     fn at<R>(ctx: &egui::Context, time: f64, mut run: impl FnMut(&mut egui::Ui) -> R) -> (R, std::time::Duration) {
         let mut result = None;
         let input = egui::RawInput { time: Some(time), ..Default::default() };
-        let out = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| result = Some(run(ui)));
+        let out = run_ui(ctx, input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| result = Some(run(ui)));
         });
         (result.unwrap(), out.viewport_output[&egui::ViewportId::ROOT].repaint_delay)
     }
 
     fn animated() -> egui::Context {
         let ctx = egui::Context::default();
-        ctx.style_mut(|s| s.animation_time = ANIMATION_TIME);
+        ctx.global_style_mut(|s| s.animation_time = ANIMATION_TIME);
         // egui zeichnet nach dem Start von selbst ein paar Mal neu.
         for k in 0..5 {
             at(&ctx, f64::from(k) * 0.01, |_| ());
@@ -293,7 +299,7 @@ mod tests {
     #[test]
     fn new_content_appears_once_and_then_rests() {
         let ctx = animated();
-        let step = |time, key: u32| at(&ctx, time, |ui| appear(ui.ctx(), Id::new("x"), key));
+        let step = |time, key: u32| at(&ctx, time, |ui| appear(ui.ctx(), Id::unique("x"), key));
         assert_eq!(step(1.0, 1).0, 1.0, "am Anfang ohne Bewegung");
         assert_eq!(step(2.0, 2).0, 0.0);
         let (half, delay) = step(2.1, 2);
@@ -308,8 +314,8 @@ mod tests {
     #[test]
     fn without_animation_time_everything_is_there_at_once() {
         let ctx = animated();
-        ctx.style_mut(|s| s.animation_time = 0.0);
-        let id = Id::new("x");
+        ctx.global_style_mut(|s| s.animation_time = 0.0);
+        let id = Id::unique("x");
         for (time, on) in [(1.0, false), (1.01, true), (1.02, false)] {
             let (values, _) = at(&ctx, time, |ui| {
                 let ctx = ui.ctx();

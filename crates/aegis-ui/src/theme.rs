@@ -2,7 +2,8 @@
 //! Die Farbwerte sind aus oklch-Angaben nach sRGB umgerechnet. Hintergrund und Flächen sind ein
 //! dezentes Dunkelgrau, etwas heller als im Entwurf.
 
-use eframe::egui::{self, Color32, FontFamily, FontId, Margin, RichText, Rounding, Stroke, TextStyle, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, Stroke, TextStyle, Vec2};
+use winit::platform::windows::WindowExtWindows;
 
 use crate::motion;
 
@@ -49,7 +50,7 @@ pub fn install_fonts(ctx: &egui::Context) {
         ("source_serif", include_bytes!("../../aegis-app/assets/fonts/SourceSerif4-Regular.ttf")),
     ];
     for (name, bytes) in files {
-        fonts.font_data.insert(name.to_owned(), FontData::from_static(bytes));
+        fonts.font_data.insert(name.to_owned(), FontData::from_static(bytes).into());
     }
 
     // Standardschrift und Monospace zuerst auf IBM Plex, die egui-Schriften bleiben als Ausweichliste.
@@ -63,6 +64,17 @@ pub fn install_fonts(ctx: &egui::Context) {
     fonts.families.insert(sans_medium(), vec!["plex_sans_medium".to_owned(), "plex_sans".to_owned()]);
     fonts.families.insert(mono_medium(), vec!["plex_mono_medium".to_owned(), "plex_mono".to_owned()]);
     ctx.set_fonts(fonts);
+}
+
+/// Bereitet App und Installer beim Start vor: Schriften, Aussehen und Fenster.
+pub fn init(cc: &eframe::CreationContext<'_>) {
+    install_fonts(&cc.egui_ctx);
+    apply(&cc.egui_ctx);
+    // eframe schaltet für Fenster ohne Windows-Rahmen einen Schatten ein. Er ist eckig und zieht oben eine
+    // Linie, das passt nicht zu den runden Ecken.
+    if let Some(window) = cc.winit_window() {
+        window.set_undecorated_shadow(false);
+    }
 }
 
 /// Setzt das dunkle Farbschema, die Schriftgrößen und Abstände passend zum Entwurf.
@@ -86,9 +98,12 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals(v);
 
     // Das Mausrad wertet `scroll_area_with` selbst aus, sonst würde egui zusätzlich rollen.
-    ctx.options_mut(|o| o.line_scroll_speed = 0.0);
+    ctx.options_mut(|o| o.input_options.line_scroll_speed = 0.0);
+    // Die Symbole sind auf halbe Pixel genau gezeichnet. egui würde nur ihre waagerechten und senkrechten
+    // Linien verschieben und sie damit verziehen.
+    ctx.tessellation_options_mut(|o| o.round_line_segments_to_pixels = false);
 
-    ctx.style_mut(|s| {
+    ctx.global_style_mut(|s| {
         s.animation_time = motion::ANIMATION_TIME;
         s.spacing.item_spacing = egui::vec2(10.0, 8.0);
         s.spacing.button_padding = egui::vec2(14.0, 6.0);
@@ -107,7 +122,7 @@ fn widget(w: &mut egui::style::WidgetVisuals, fill: Color32) {
     w.bg_fill = fill;
     w.weak_bg_fill = fill;
     w.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    w.rounding = Rounding::same(8.0);
+    w.corner_radius = CornerRadius::same(8);
     w.fg_stroke = Stroke::new(1.0_f32, TEXT);
     w.expansion = 0.0; // sonst springt der Rahmen unter der Maus um 1 px; stattdessen wechselt die Farbe
 }
@@ -141,7 +156,7 @@ pub struct Button {
     text: RichText,
     look: Look,
     min_size: Vec2,
-    rounding: f32,
+    corner_radius: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -156,7 +171,7 @@ enum Look {
 
 impl Button {
     fn new(text: RichText, look: Look) -> Self {
-        Self { text, look, min_size: egui::vec2(0.0, 36.0), rounding: 8.0 }
+        Self { text, look, min_size: egui::vec2(0.0, 36.0), corner_radius: 8 }
     }
 
     /// Gefüllter Knopf in `fill` mit eigener Schriftgröße.
@@ -169,8 +184,8 @@ impl Button {
         self
     }
 
-    pub fn rounding(mut self, rounding: f32) -> Self {
-        self.rounding = rounding;
+    pub fn corner_radius(mut self, corner_radius: u8) -> Self {
+        self.corner_radius = corner_radius;
         self
     }
 }
@@ -181,28 +196,41 @@ impl egui::Widget for Button {
         let id = ui.next_auto_id();
         let last = ui.ctx().read_response(id);
         let (over, down) = last.map_or((false, false), |r| {
-            (r.enabled && (r.hovered() || r.has_focus()), r.enabled && r.is_pointer_button_down_on())
+            (r.enabled() && (r.hovered() || r.has_focus()), r.enabled() && r.is_pointer_button_down_on())
         });
         let over = motion::hover(ui.ctx(), id, over);
         let down = motion::hover(ui.ctx(), id.with("down"), down);
 
+        // Gesperrt verblassen nur Fläche und Rahmen: Halb durchsichtige Schrift wäre auf dem Grün kaum zu lesen.
+        let opacity = ui.opacity();
+        let fade = if ui.is_enabled() { 1.0 } else { ui.visuals().disabled_alpha() };
+        ui.set_opacity(opacity / fade);
+
         let button = match self.look {
             Look::Filled(fill) => {
                 let fill = motion::mix(motion::mix(fill, Color32::WHITE, 0.22 * over), Color32::BLACK, 0.18 * down);
-                egui::Button::new(self.text).fill(fill).stroke(Stroke::NONE)
+                egui::Button::new(self.text).fill(fill.gamma_multiply(fade)).stroke(Stroke::NONE)
             }
             Look::Outlined => {
                 let fill = motion::mix(motion::mix(Color32::TRANSPARENT, SURFACE_HI, over), BORDER, 0.6 * down);
                 let border = motion::mix(BORDER, MUTED, 0.45 * over);
-                egui::Button::new(self.text).fill(fill).stroke(Stroke::new(1.0_f32, border))
+                egui::Button::new(self.text)
+                    .fill(fill.gamma_multiply(fade))
+                    .stroke(Stroke::new(1.0_f32, border.gamma_multiply(fade)))
             }
             Look::Link(color) => {
                 let lit = if color == MUTED { TEXT } else { motion::mix(color, Color32::WHITE, 0.5) };
                 let color = motion::mix(motion::mix(color, lit, over), color, 0.6 * down);
-                return ui.add(egui::Button::new(self.text.color(color)).frame(false).small());
+                egui::Button::new(self.text.color(color)).frame(false).small()
             }
         };
-        ui.add(button.min_size(self.min_size).rounding(self.rounding))
+        let button = match self.look {
+            Look::Link(_) => button,
+            _ => button.min_size(self.min_size).corner_radius(self.corner_radius),
+        };
+        let response = ui.add(button);
+        ui.set_opacity(opacity);
+        response
     }
 }
 
@@ -224,28 +252,45 @@ pub fn link_button(text: impl Into<String>, color: Color32, size: f32) -> Button
 // ---- Flächen und Felder --------------------------------------------------
 
 /// Innenabstand aller Karten.
-pub const CARD_PADDING: f32 = 16.0;
+pub const CARD_PADDING: i8 = 16;
+
+/// Fläche des ganzen Fensters mit Radius 12. Der Rahmen liegt knapp außerhalb, zu sehen ist er nur an den
+/// runden Ecken.
+pub fn window() -> egui::Frame {
+    egui::Frame::new().fill(PANEL).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(12).outer_margin(-1)
+}
 
 /// Fläche ohne Rahmen mit Radius 12 (Generator-Karte, Verschlüsselungs-Hinweis).
 pub fn plain_card(fill: Color32) -> egui::Frame {
-    egui::Frame::none().fill(fill).rounding(Rounding::same(12.0)).inner_margin(Margin::same(CARD_PADDING))
+    egui::Frame::new().fill(fill).corner_radius(12).inner_margin(CARD_PADDING)
+}
+
+/// Fläche mit 1 px breitem Rahmen. `padding` zählt ab dem äußeren Rand: egui rechnet den Rahmen sonst dazu,
+/// und der Inhalt stünde nicht bündig mit Flächen ohne Rahmen.
+pub fn outlined(fill: Color32, border: Color32, corner_radius: u8, padding: Margin) -> egui::Frame {
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0_f32, border))
+        .corner_radius(corner_radius)
+        .inner_margin(padding - 1)
 }
 
 /// Kleine Karte mit Rahmen, z. B. für das Formular „Master-Passwort ändern“.
 pub fn card() -> egui::Frame {
-    egui::Frame::none()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0_f32, BORDER))
-        .rounding(Rounding::same(12.0))
-        .inner_margin(Margin::same(CARD_PADDING))
+    card_with(Margin::same(CARD_PADDING))
+}
+
+/// Wie [`card`] mit eigenem Innenabstand.
+pub fn card_with(padding: Margin) -> egui::Frame {
+    outlined(SURFACE, BORDER, 12, padding)
 }
 
 /// Karte, die über dem Fenster schwebt, z. B. die Liste der Meldungen.
-pub fn floating_card() -> egui::Frame {
-    card().shadow(egui::epaint::Shadow {
-        offset: egui::vec2(0.0, 6.0),
-        blur: 24.0,
-        spread: 0.0,
+pub fn floating_card(padding: Margin) -> egui::Frame {
+    card_with(padding).shadow(egui::epaint::Shadow {
+        offset: [0, 6],
+        blur: 24,
+        spread: 0,
         color: Color32::from_black_alpha(140),
     })
 }
@@ -297,6 +342,8 @@ fn scroll_area_with<R>(ui: &mut egui::Ui, pitch: Option<f32>, add_contents: impl
         bar_inner_margin: SCROLL_BAR_GAP,
         bar_outer_margin: 0.0,
         handle_min_length: 32.0,
+        fade: egui::style::ScrollFadeStyle { strength: 0.0, ..Default::default() },
+        kinetic: egui::style::KineticScrollStyle { rubber_band: false, ..Default::default() },
         ..egui::style::ScrollStyle::solid()
     };
     let v = &mut style.visuals;
@@ -305,10 +352,15 @@ fn scroll_area_with<R>(ui: &mut egui::Ui, pitch: Option<f32>, add_contents: impl
         [(&mut v.widgets.inactive, BORDER), (&mut v.widgets.hovered, MUTED), (&mut v.widgets.active, MUTED)]
     {
         w.bg_fill = color;
-        w.rounding = Rounding::same(SCROLL_BAR_WIDTH / 2.0);
+        w.corner_radius = (SCROLL_BAR_WIDTH / 2.0).into();
     }
 
-    let output = egui::ScrollArea::vertical().auto_shrink([false, true]).show(&mut outer, |ui| {
+    let id = outer.scope_id();
+    let mut area = egui::ScrollArea::vertical().auto_shrink([false, true]);
+    if let Some(offset) = motion::rolled(ui.ctx(), id) {
+        area = area.vertical_scroll_offset(offset);
+    }
+    let output = area.show(&mut outer, |ui| {
         ui.set_style(content_style);
         // Passt alles ohne Scrollen, bleibt die Spur leer, statt dass der Inhalt breiter wird.
         ui.set_max_width(rect.width());
@@ -318,12 +370,7 @@ fn scroll_area_with<R>(ui: &mut egui::Ui, pitch: Option<f32>, add_contents: impl
     let held = ui.input(|i| i.pointer.any_down());
     let step = pitch.unwrap_or(WHEEL_STEP);
     let wheel = if ui.rect_contains_pointer(lane) { -step * ui.input(wheel_lines) } else { 0.0 };
-    let mut state = output.state;
-    let offset = motion::roll(ui.ctx(), output.id, state.offset.y, max, pitch, wheel, held);
-    if offset != state.offset.y {
-        state.offset.y = offset;
-        state.store(ui.ctx(), output.id);
-    }
+    motion::roll(ui.ctx(), id, output.state.unclamped_offset().y, max, pitch, wheel, held);
     ui.advance_cursor_after_rect(outer.min_rect().intersect(rect));
     output.inner
 }
@@ -331,7 +378,7 @@ fn scroll_area_with<R>(ui: &mut egui::Ui, pitch: Option<f32>, add_contents: impl
 /// Rasten des Mausrads in diesem Durchlauf, nach oben positiv. Bei Touchpads auch Bruchteile davon.
 fn wheel_lines(input: &egui::InputState) -> f32 {
     let lines = |event: &egui::Event| match event {
-        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta, modifiers } if modifiers.is_none() => {
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta, modifiers, .. } if modifiers.is_none() => {
             delta.y
         }
         _ => 0.0,
@@ -346,13 +393,14 @@ pub const FIELD_HEIGHT: f32 = 44.0;
 pub fn input(text: &mut String) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(text)
         .font(FontId::proportional(15.0))
-        .margin(Margin::symmetric(14.0, 12.0))
+        .margin(Margin::symmetric(14, 12))
         .desired_width(f32::INFINITY)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::run_ui;
 
     #[test]
     fn colors_do_not_follow_the_windows_theme() {
@@ -362,8 +410,8 @@ mod tests {
             apply(&ctx);
             // Das Windows-Design meldet egui erst mit dem ersten Durchlauf, also nach `apply`.
             let input = egui::RawInput { system_theme: Some(system), ..Default::default() };
-            let _ = ctx.run(input, |_| {});
-            let style = ctx.style();
+            let _ = run_ui(&ctx, input, |_| {});
+            let style = ctx.global_style();
             assert_eq!(style.visuals.extreme_bg_color, SURFACE, "Eingabefelder bei {system:?}");
             assert_eq!(style.visuals.override_text_color, Some(TEXT), "Text bei {system:?}");
             assert_eq!(style.spacing.item_spacing, egui::vec2(10.0, 8.0), "Abstände bei {system:?}");
@@ -381,11 +429,10 @@ mod tests {
             time += wait;
             let mut area = egui::Rect::NOTHING;
             let input = egui::RawInput { time: Some(time), events, ..Default::default() };
-            let shapes = ctx
-                .run(input, |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| area = ui.add(secondary_button("Text")).rect);
-                })
-                .shapes;
+            let shapes = run_ui(&ctx, input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| area = ui.add(secondary_button("Text")).rect);
+            })
+            .shapes;
             let button = shapes.iter().find_map(|s| match &s.shape {
                 egui::Shape::Rect(r) if r.rect == area => Some(r.fill),
                 _ => None,
@@ -400,5 +447,23 @@ mod tests {
             fill(vec![], 0.016);
         }
         assert_eq!(fill(vec![], 0.016), SURFACE_HI);
+    }
+
+    #[test]
+    fn disabled_buttons_keep_readable_text() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        apply(&ctx);
+        let shapes = run_ui(&ctx, egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| ui.add_enabled(false, accent_button("Text")));
+        })
+        .shapes;
+        let faded = ACCENT.gamma_multiply(0.5);
+        assert!(shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == faded)), "Fläche verblasst");
+        let text = shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((t.galley.job.sections[0].format.color, t.opacity_factor)),
+            _ => None,
+        });
+        assert_eq!(text, Some((ACCENT_TEXT, 1.0)), "Schrift bleibt");
     }
 }

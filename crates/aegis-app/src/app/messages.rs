@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use aegis_ui::{motion, theme, window_buttons};
 use eframe::egui::{
-    self, Align, Align2, Color32, Id, Layout, Margin, Order, Painter, Pos2, Rect, RichText, Rounding, Sense, Shape,
-    Stroke, UiBuilder,
+    self, Align, Align2, Color32, Id, Layout, Margin, Order, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke,
+    UiBuilder,
 };
 
 use super::{widgets::ICON_STROKE, AegisApp};
@@ -128,12 +128,12 @@ impl AegisApp {
         let ctx = ui.ctx().clone();
         let center = mark_center(title);
         let spot = Rect::from_center_size(center, egui::Vec2::splat(28.0));
-        let response = ui.interact(spot, Id::new("messages_mark"), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Meldungen"));
+        let response = ui.interact(spot, Id::unique("messages_mark"), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Meldungen"));
 
         let over = motion::hover_of(ui, &response);
         let open = motion::switch(&ctx, response.id.with("open"), self.messages.open);
-        let in_line = if self.status.is_empty() { "" } else { self.status.as_str() };
+        let in_line = if self.status.text.is_empty() { "" } else { self.status.text.as_str() };
         let alarm = motion::switch(&ctx, response.id.with("alarm"), self.messages.alarm(in_line));
         let scale = pulse(&ctx, now, self.messages.arrived);
         let color = motion::mix(theme::MUTED, theme::TEXT, over.max(open));
@@ -150,7 +150,7 @@ impl AegisApp {
                 self.messages.open = false;
             } else {
                 self.messages.open();
-                self.status_until = self.status_until.min(now); // steht jetzt in der Liste
+                self.status.until = self.status.until.min(now); // steht jetzt in der Liste
             }
         }
         if !self.messages.open {
@@ -160,7 +160,7 @@ impl AegisApp {
 
     /// Die Liste unter dem Symbol. Sie wächst weich aus ihm heraus und schrumpft wieder hinein.
     pub(super) fn messages_list(&mut self, ctx: &egui::Context, title: Rect) {
-        let t = motion::switch(ctx, Id::new("messages_list"), self.messages.open);
+        let t = motion::switch(ctx, Id::unique("messages_list"), self.messages.open);
         if t == 0.0 {
             if std::mem::take(&mut self.messages.clearing) {
                 self.messages.list.clear();
@@ -169,13 +169,13 @@ impl AegisApp {
         }
         let center = mark_center(title);
         let corner = egui::pos2(title.right() - 12.0, title.bottom() + 2.0);
-        let area = egui::Area::new(Id::new("messages_area"))
+        let area = egui::Area::new(Id::unique("messages_area"))
             .order(Order::Foreground)
             .pivot(Align2::RIGHT_TOP)
             .fixed_pos(corner)
             .fade_in(false)
             .enabled(self.messages.open);
-        let max_height = ctx.screen_rect().bottom() - corner.y - 16.0;
+        let max_height = ctx.content_rect().bottom() - corner.y - 16.0;
         let rect = area
             .show(ctx, |ui| {
                 motion::toward(ui, t, 0.75 + 0.25 * t, center, |ui| self.messages_card(ui, max_height)).response.rect
@@ -194,9 +194,9 @@ impl AegisApp {
     }
 
     fn messages_card(&mut self, ui: &mut egui::Ui, max_height: f32) -> egui::InnerResponse<()> {
-        let card = theme::floating_card().inner_margin(Margin { bottom: 4.0, ..Margin::same(theme::CARD_PADDING) });
+        let card = theme::floating_card(Margin { bottom: 4, ..Margin::same(theme::CARD_PADDING) });
         card.show(ui, |ui| {
-            let width = LIST_WIDTH - 2.0 * theme::CARD_PADDING;
+            let width = LIST_WIDTH - 2.0 * f32::from(theme::CARD_PADDING);
             ui.set_width(width);
             ui.spacing_mut().item_spacing = egui::vec2(12.0, 0.0);
             ui.horizontal(|ui| {
@@ -264,7 +264,7 @@ fn exclamation(painter: &Painter, center: Pos2, scale: f32, color: Color32) {
     let at = |y: f32| center + egui::vec2(0.0, y * scale);
     let width = 2.0 * scale.min(1.0);
     let stem = Rect::from_min_max(at(-4.6) - egui::vec2(width / 2.0, 0.0), at(1.2) + egui::vec2(width / 2.0, 0.0));
-    painter.rect_filled(stem, Rounding::same(width / 2.0), color);
+    painter.rect_filled(stem, width / 2.0, color);
     painter.circle_filled(at(4.0), 1.2 * scale, color);
 }
 

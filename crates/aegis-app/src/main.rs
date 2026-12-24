@@ -26,7 +26,7 @@ static ALLOC: aegis_core::ZeroizingAlloc = aegis_core::ZeroizingAlloc(std::alloc
 fn main() -> eframe::Result {
     // Von Aegis selbst gestartet, nur für die Zwischenablage: ohne Fenster, Sperre und Dateien.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if let Some(code) = clipboard_process::serve(&args, std::io::stdin(), &mut SystemClipboard) {
+    if let Some(code) = clipboard_process::serve(&args, std::io::stdin(), std::io::stdout(), &mut SystemClipboard) {
         std::process::exit(code);
     }
     // Die Sperre gilt bis zum Ende von `main`, also auch noch beim Aufräumen nach dem Schließen.
@@ -57,14 +57,16 @@ fn main() -> eframe::Result {
         // Dithering legt Rauschen auch auf durchsichtige Pixel: die Flächen außerhalb der runden
         // Fensterecken wären dann als gesprenkeltes Quadrat sichtbar.
         dithering: false,
+        // Strg+C, X und V übersetzt Aegis selbst: egui läse die Zwischenablage im eigenen Prozess, und davon
+        // bliebe eine Kopie im Speicher.
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     eframe::run_native(
         "Aegis",
         options,
         Box::new(|cc| {
-            theme::install_fonts(&cc.egui_ctx);
-            theme::apply(&cc.egui_ctx);
+            theme::init(cc);
             Ok(Box::new(AegisApp::new()))
         }),
     )

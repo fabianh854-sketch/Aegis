@@ -4,15 +4,16 @@ use std::time::Duration;
 
 use aegis_core::{Entry, Session};
 use aegis_ui::{motion, theme};
-use eframe::egui::{self, lerp, Align, FontId, Id, Layout, Margin, Rect, Rounding, Stroke, UiBuilder};
+use eframe::egui::{self, lerp, Align, FontId, Id, Layout, Margin, Rect, Stroke, StrokeKind, UiBuilder};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
+    navigation::Nav,
     widgets::{
         avatar, copy_button, draw_icon, eye_button, icon_button, star_button, strength_bars, text_button, Icon,
         HEADER_GAP, HEADER_HEIGHT,
     },
-    AegisApp, Nav,
+    AegisApp,
 };
 
 /// Platz für Stern und „Details“ rechts in einer Zeile, samt Abständen.
@@ -29,6 +30,15 @@ const ROW_DELAY: f32 = 0.035;
 const LAST_DELAYED_ROW: usize = 8;
 /// Breite des aufgeklappten Suchfelds; zugeklappt ist es so groß wie die Lupe.
 const SEARCH_WIDTH: f32 = 220.0;
+
+/// Suche in der Liste.
+#[derive(Default)]
+pub(super) struct Search {
+    pub(super) text: String,
+    /// Das Suchfeld ist aufgeklappt; sonst steht dort nur die Lupe.
+    pub(super) open: bool,
+    focus: bool,
+}
 
 /// Zeile der Liste. `shown` ist 1, solange der Eintrag passt, und geht sonst gegen 0.
 struct Row {
@@ -76,7 +86,7 @@ pub(super) const COPIED_FOR: f64 = 2.0;
 impl AegisApp {
     pub(super) fn entries_view(&mut self, ui: &mut egui::Ui) {
         let only_favorites = self.nav == Nav::Favorites;
-        let query = self.search.to_lowercase();
+        let query = self.search.text.to_lowercase();
         let Some(vault) = self.session.as_ref().map(Session::vault) else { return };
         // Beim Suchen klappen unpassende Zeilen zu und passende wieder auf. Auf einer neuen Seite steht
         // die Liste dagegen sofort richtig da.
@@ -87,7 +97,7 @@ impl AegisApp {
                 && (query.is_empty()
                     || e.title.to_lowercase().contains(&query)
                     || e.username.to_lowercase().contains(&query));
-            let shown = motion::switch_or_snap(ui.ctx(), Id::new(("row", only_favorites, index)), matches, snap);
+            let shown = motion::switch_or_snap(ui.ctx(), Id::unique(("row", only_favorites, index)), matches, snap);
             if shown > 0.0 {
                 let (title, username) = (e.title.clone(), e.username.clone());
                 rows.push(Row { index, title, username, favorite: e.favorite, matches, shown });
@@ -108,9 +118,9 @@ impl AegisApp {
         });
         ui.add_space(HEADER_GAP);
 
-        let opacity = motion::appear(ui.ctx(), Id::new("list_empty"), rows.is_empty());
+        let opacity = motion::appear(ui.ctx(), Id::unique("list_empty"), rows.is_empty());
         if rows.is_empty() {
-            let text = match (self.search.is_empty(), only_favorites) {
+            let text = match (self.search.text.is_empty(), only_favorites) {
                 (false, _) => "Keine Treffer",
                 (true, true) => "Noch keine Favoriten. Klicke bei einem Eintrag auf den Stern.",
                 (true, false) => "Noch keine Einträge",
@@ -131,7 +141,7 @@ impl AegisApp {
                     ui.add_space(ROW_GAP * above * row.shown);
                     above = above.max(row.shown);
                     let delay = motion::duration(ui.ctx(), ROW_DELAY * n.min(LAST_DELAYED_ROW) as f32);
-                    let since = self.page_since + f64::from(delay);
+                    let since = self.shown.since + f64::from(delay);
                     let arrived = motion::progress(ui.ctx(), since, motion::APPEAR);
                     match entry_row(ui, row, arrived, area) {
                         Some(RowClick::Details) => open_index = Some(row.index),
@@ -165,15 +175,15 @@ impl AegisApp {
     }
 
     pub(super) fn open_search(&mut self) {
-        self.search_open = true;
-        self.focus_search = true;
+        self.search.open = true;
+        self.search.focus = true;
     }
 
     /// Lupe, die sich beim Klick nach links zum Suchfeld mit Kreuz aufzieht. Klappt ohne Suchtext von
     /// selbst wieder zu; mit Suchtext bleibt es offen, damit immer zu sehen ist, warum Einträge fehlen.
     fn search_field(&mut self, ui: &mut egui::Ui) {
-        let id = Id::new("entry_search");
-        let open = motion::switch(ui.ctx(), id, self.search_open);
+        let id = Id::unique("entry_search");
+        let open = motion::switch(ui.ctx(), id, self.search.open);
         if open == 0.0 {
             if icon_button(ui, Icon::Search, "Suchen", 36.0, false) {
                 self.open_search();
@@ -181,16 +191,16 @@ impl AegisApp {
             return;
         }
 
-        if std::mem::take(&mut self.focus_search) {
+        if std::mem::take(&mut self.search.focus) {
             ui.memory_mut(|m| m.request_focus(id));
         }
-        let focused = self.search_open && ui.memory(|m| m.has_focus(id));
+        let focused = self.search.open && ui.memory(|m| m.has_focus(id));
         let (rect, _) = ui.allocate_exact_size(egui::vec2(lerp(36.0..=SEARCH_WIDTH, open), 36.0), egui::Sense::hover());
         let border = Stroke::new(1.0_f32, if focused { theme::ACCENT } else { theme::BORDER });
-        ui.painter().rect(rect, 8.0, theme::SURFACE.gamma_multiply(open), border);
+        ui.painter().rect(rect, 8.0, theme::SURFACE.gamma_multiply(open), border, StrokeKind::Inside);
         let color = motion::mix(theme::TEXT, theme::MUTED, open);
         draw_icon(ui.painter(), Icon::Search, egui::pos2(rect.left() + 18.0, rect.center().y), color);
-        if !self.search_open {
+        if !self.search.open {
             return; // klappt gerade zu: nur noch Rahmen und Lupe
         }
 
@@ -202,26 +212,25 @@ impl AegisApp {
             let mut close = false;
             let cross = full.with_min_x(full.right() - 32.0);
             let cross = ui.interact(cross, id.with("close"), egui::Sense::click());
-            cross.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Suche schließen"));
+            cross.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Suche schließen"));
             let color = motion::mix(theme::MUTED, theme::TEXT, motion::hover_of(ui, &cross));
             draw_icon(ui.painter(), Icon::Close, cross.rect.center(), color);
             close |= cross.on_hover_text("Suche schließen").clicked();
 
             let text = full.with_min_x(full.left() + 34.0).with_max_x(full.right() - 34.0);
-            let field = egui::TextEdit::singleline(&mut self.search)
+            let field = egui::TextEdit::singleline(&mut self.search.text)
                 .id(id)
-                .frame(false)
-                .margin(Margin::ZERO)
+                .frame(egui::Frame::NONE)
                 .hint_text(theme::muted("Suchen", 14.0))
                 .font(FontId::proportional(14.0))
-                .vertical_align(Align::Center);
+                .align(egui::Align2::LEFT_CENTER);
             let field = ui.put(text, field);
             close |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
-            close || (self.search.is_empty() && !field.has_focus())
+            close || (self.search.text.is_empty() && !field.has_focus())
         });
         if field.inner {
-            self.search.zeroize();
-            self.search_open = false;
+            self.search.text.zeroize();
+            self.search.open = false;
             ui.ctx().request_repaint();
         }
     }
@@ -267,7 +276,7 @@ impl AegisApp {
                 if ui.add(theme::accent_button("Speichern")).clicked() {
                     save = true;
                 }
-                let opacity = motion::switch(ui.ctx(), Id::new("confirm_discard"), confirm_discard);
+                let opacity = motion::switch(ui.ctx(), Id::unique("confirm_discard"), confirm_discard);
                 if confirm_discard {
                     ui.scope(|ui| {
                         ui.multiply_opacity(opacity);
@@ -293,7 +302,7 @@ impl AegisApp {
         let index = editor.index;
         let copied = editor.copied.map(|c| c.field);
         let done = |ctx: &egui::Context, field| {
-            motion::morph(ctx, Id::new(("copied", index, field as u8)), copied == Some(field))
+            motion::morph(ctx, Id::unique(("copied", index, field as u8)), copied == Some(field))
         };
 
         // Titel und Benutzername nebeneinander, 20 px Abstand.
@@ -322,36 +331,31 @@ impl AegisApp {
 
         // Das Auge zum Anzeigen steht im Feld, „Kopieren“ wie beim Benutzernamen daneben.
         ui.label(theme::muted("Passwort", 13.0));
-        let password_id = Id::new("entry_password");
+        let password_id = Id::unique("entry_password");
         let focused = ui.memory(|m| m.has_focus(password_id));
         let empty = editor.entry.password.is_empty();
         let done = done(ui.ctx(), Field::Password);
         if field_with_copy(ui, "Passwort kopieren", empty, done, |ui| {
-            egui::Frame::none()
-                .fill(theme::SURFACE)
-                .stroke(Stroke::new(1.0_f32, if focused { theme::ACCENT } else { theme::BORDER }))
-                .rounding(Rounding::same(8.0))
-                .inner_margin(Margin::symmetric(14.0, 12.0))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        let width = ui.available_width() - 40.0;
-                        ui.add(
-                            egui::TextEdit::singleline(&mut editor.entry.password)
-                                .id(password_id)
-                                .frame(false)
-                                .margin(Margin::ZERO)
-                                .password(!editor.reveal)
-                                .font(FontId::monospace(15.0))
-                                .desired_width(width),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if eye_button(ui, editor.reveal) {
-                                editor.reveal = !editor.reveal;
-                            }
-                        });
+            let border = if focused { theme::ACCENT } else { theme::BORDER };
+            theme::outlined(theme::SURFACE, border, 8, Margin::symmetric(14, 12)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let width = ui.available_width() - 40.0;
+                    ui.add(
+                        egui::TextEdit::singleline(&mut editor.entry.password)
+                            .id(password_id)
+                            .frame(egui::Frame::NONE)
+                            .password(!editor.reveal)
+                            .font(FontId::monospace(15.0))
+                            .desired_width(width),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if eye_button(ui, editor.reveal) {
+                            editor.reveal = !editor.reveal;
+                        }
                     });
                 });
+            });
         }) {
             copy = Some(Field::Password);
         }
@@ -364,7 +368,7 @@ impl AegisApp {
         ui.add(
             egui::TextEdit::multiline(&mut editor.entry.notes)
                 .font(FontId::proportional(15.0))
-                .margin(Margin::symmetric(14.0, 12.0))
+                .margin(Margin::symmetric(14, 12))
                 .desired_width(f32::INFINITY)
                 .min_size(egui::vec2(0.0, notes_height)),
         );
@@ -387,7 +391,7 @@ impl AegisApp {
         editor.confirm_discard = changed && (editor.confirm_discard || back);
         if discard || (back && !changed) {
             self.editor = None;
-            self.status.clear();
+            self.status.text.clear();
         }
         if let (Some(field), Some(editor)) = (copy, self.editor.as_mut()) {
             editor.copied = Some(Copied { field, at: now });
@@ -476,12 +480,11 @@ fn entry_row(ui: &mut egui::Ui, row: &Row, arrived: f32, area: Rect) -> Option<R
     let offset = egui::vec2(0.0, 14.0 * (1.0 - arrived));
     let click = motion::shifted(&mut ui_row, arrived * edge, offset, |ui| {
         let pointed = row.matches && ui.rect_contains_pointer(rect);
-        let over = motion::hover(ui.ctx(), Id::new(("row_hover", row.index)), pointed);
+        let over = motion::hover(ui.ctx(), Id::unique(("row_hover", row.index)), pointed);
         let fill = motion::mix(theme::SURFACE, theme::SURFACE_HI, over);
         let border = motion::mix(theme::BORDER, theme::MUTED, 0.45 * over);
-        // Der Rahmen liegt ganz innen und auf ganzen Pixeln, damit er scharf ist und der Abstand stimmt.
-        let field = ui.painter().round_rect_to_pixels(rect).shrink(0.5);
-        ui.painter().rect(field, 10.0, fill, Stroke::new(1.0_f32, border));
+        // Der Rahmen liegt ganz innen, damit der Abstand stimmt.
+        ui.painter().rect(rect, 10.0, fill, Stroke::new(1.0_f32, border), StrokeKind::Inside);
 
         let mut click = None;
         ui.spacing_mut().item_spacing.x = 14.0;
@@ -491,7 +494,7 @@ fn entry_row(ui: &mut egui::Ui, row: &Row, arrived: f32, area: Rect) -> Option<R
             // Langer Text endet vor den Knöpfen, statt sie hinauszuschieben.
             ui.set_max_width(ui.available_width() - ROW_BUTTONS_WIDTH);
             // Ohne Benutzername rückt der Titel in die Mitte: die halbe zweite Zeile darüber und darunter.
-            let line = ui.fonts(|f| f.row_height(&FontId::proportional(13.0))) + ui.spacing().item_spacing.y;
+            let line = ui.fonts_mut(|f| f.row_height(&FontId::proportional(13.0))) + ui.spacing().item_spacing.y;
             let space = if row.username.is_empty() { line / 2.0 } else { 0.0 };
             ui.add_space(space);
             ui.add(egui::Label::new(theme::medium(row.title.as_str(), 15.0)).truncate());

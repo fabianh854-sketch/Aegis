@@ -34,11 +34,11 @@ mod tests {
         let icon = app_icon();
         assert_eq!((icon.width, icon.height), (256, 256));
         assert_eq!(icon.rgba.len(), 256 * 256 * 4);
-        assert_eq!(logo_image().size, [256, 256]);
+        assert_eq!(logo_image().resolution(), [256, 256]);
     }
 
     #[test]
     fn title_mark_is_32_square() {
-        assert_eq!(mark_image().size, [32, 32]);
+        assert_eq!(mark_image().resolution(), [32, 32]);
     }
 }

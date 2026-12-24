@@ -1,0 +1,251 @@
+//! Einträge: Suche, Favoriten, Kopieren und Bearbeiten.
+
+use super::*;
+use crate::app::entries::COPIED_FOR;
+
+const NEW_ENTRY_BUTTON: Pos2 = egui::pos2(830.0, 86.0);
+
+#[test]
+fn search_opens_on_click_and_closes_when_it_is_not_needed() {
+    let (mut app, ctx) = ready_to_draw("search-toggle");
+    save_entry(&mut app, "Bank");
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    assert!(!app.search.open, "am Anfang ist nur die Lupe da");
+
+    // Aufgeklappt kann man sofort tippen.
+    click(&mut app, &ctx, SEARCH_BUTTON);
+    type_text(&mut app, &ctx, "ban");
+    assert_eq!(app.search.text, "ban");
+    // Mit Suchtext bleibt das Feld offen, sonst wäre der Filter unsichtbar.
+    click(&mut app, &ctx, EMPTY_SPOT);
+    assert!(app.search.open);
+    // Das Kreuz am rechten Rand des Feldes leert die Suche.
+    click(&mut app, &ctx, egui::pos2(786.0, 86.0));
+    assert!(!app.search.open && app.search.text.is_empty());
+
+    // Esc schließt, ein Klick daneben bei leerem Feld auch.
+    click(&mut app, &ctx, SEARCH_BUTTON);
+    type_text(&mut app, &ctx, "x");
+    press(&mut app, &ctx, egui::Key::Escape);
+    assert!(!app.search.open && app.search.text.is_empty());
+    click(&mut app, &ctx, SEARCH_BUTTON);
+    assert!(app.search.open);
+    click(&mut app, &ctx, EMPTY_SPOT);
+    assert!(!app.search.open);
+
+    click(&mut app, &ctx, SEARCH_BUTTON);
+    app.lock(&ctx);
+    assert!(!app.search.open, "nach dem Sperren wieder zu");
+}
+
+/// Stern und „Details“ der ersten Zeile und „Favoriten“ in der eingeklappten Seitenleiste.
+const FIRST_STAR: Pos2 = egui::pos2(776.0, 150.0);
+const FAVORITES_NAV: Pos2 = egui::pos2(28.0, 170.0);
+
+#[test]
+fn star_marks_favorites_and_survives_a_restart() {
+    let (mut app, ctx) = ready_to_draw("favorites");
+    save_entry(&mut app, "Bank");
+    save_entry(&mut app, "GitHub");
+    click(&mut app, &ctx, FAVORITES_NAV);
+    let shown = drawn_texts(&mut app, &ctx);
+    assert!(shown.iter().any(|t| t.starts_with("Noch keine Favoriten")), "{shown:?}");
+
+    app.nav = Nav::Entries;
+    click(&mut app, &ctx, FIRST_STAR);
+    assert_eq!(favorites(&app), [true, false]);
+    assert_eq!(app.status.text, "Zu Favoriten hinzugefügt");
+    assert!(app.editor.is_none(), "der Stern öffnet den Eintrag nicht");
+
+    let mut app = app_at(app.files.clone());
+    master(&mut app, &ctx, MASTER);
+    assert_eq!(favorites(&app), [true, false]);
+
+    click(&mut app, &ctx, FAVORITES_NAV);
+    let shown = drawn_texts(&mut app, &ctx);
+    assert!(shown.iter().any(|t| t == "Bank") && !shown.iter().any(|t| t == "GitHub"), "{shown:?}");
+    click(&mut app, &ctx, FIRST_STAR);
+    assert_eq!(favorites(&app), [false, false]);
+    assert_eq!(app.status.text, "Aus Favoriten entfernt");
+}
+
+/// In den Favoriten hat eine Zeile eine andere Nummer als im Tresor.
+#[test]
+fn favorites_open_and_unmark_the_right_entry() {
+    let (mut app, ctx) = ready_to_draw("favorites-index");
+    save_entry(&mut app, "Bank");
+    app.nav = Nav::Favorites;
+    save_entry(&mut app, "GitHub");
+    assert_eq!(favorites(&app), [false, true], "unter „Favoriten“ angelegt ist gleich ein Favorit");
+
+    click(&mut app, &ctx, FIRST_DETAILS);
+    let editor = app.editor.as_mut().expect("Eintrag offen");
+    assert_eq!(editor.entry.title, "GitHub");
+    editor.entry.username = "fabelwesen".into();
+    app.save_editor();
+    assert_eq!(favorites(&app), [false, true], "Bearbeiten behält den Stern");
+
+    click(&mut app, &ctx, FIRST_STAR);
+    assert_eq!(favorites(&app), [false, false]);
+}
+
+/// Auch ein sehr langer Titel darf Stern und „Details“ nicht verdecken oder hinausschieben.
+#[test]
+fn long_titles_leave_room_for_the_star() {
+    let (mut app, ctx) = ready_to_draw("favorites-long");
+    save_entry(&mut app, &"Sehr langer Titel ".repeat(12));
+    app.sidebar_open = true;
+    click(&mut app, &ctx, FIRST_STAR);
+    assert_eq!(favorites(&app), [true]);
+    click(&mut app, &ctx, FIRST_DETAILS);
+    assert!(app.editor.is_some());
+}
+
+#[test]
+fn a_title_without_a_username_is_centered_in_its_row() {
+    let (mut app, ctx) = ready_to_draw("title-centered");
+    save_entry(&mut app, "Tresorfach");
+    app.editor = None;
+    drawn_texts(&mut app, &ctx);
+    let title = text_center(&mut app, &ctx, "Tresorfach");
+    // Der Buchstabe im Kästchen daneben steht genau in der Mitte des Felds.
+    let row_center = 126.0 + 62.0 / 2.0;
+    assert!((title.y - row_center).abs() < 2.0, "Titel bei {}, Mitte bei {row_center}", title.y);
+}
+
+#[test]
+fn icon_buttons_have_a_name_for_screen_readers() {
+    let (mut app, ctx) = ready_to_draw("icon-names");
+    ctx.enable_accesskit();
+    save_entry(&mut app, "Bank");
+    let names = |app: &mut AegisApp| -> Vec<String> {
+        let update = frame(app, &ctx, Instant::now(), vec![]).accesskit_update.unwrap();
+        update.nodes.iter().filter_map(|(_, node)| node.label().map(str::to_owned)).collect()
+    };
+    let list = names(&mut app);
+    for name in ["Suchen", "Neuer Eintrag", "Zu Favoriten hinzufügen", "Details"] {
+        assert!(list.iter().any(|n| n == name), "{name} fehlt in {list:?}");
+    }
+    app.open_editor(Some(0));
+    let editor = names(&mut app);
+    for name in ["Zurück", "Anzeigen", "Benutzername kopieren", "Passwort kopieren"] {
+        assert!(editor.iter().any(|n| n == name), "{name} fehlt in {editor:?}");
+    }
+    (app.editor, app.nav) = (None, Nav::Settings);
+    let settings = names(&mut app);
+    for name in ["Nach 1 Minute sperren", "Nach 10 Minuten sperren"] {
+        assert!(settings.iter().any(|n| n == name), "{name} fehlt in {settings:?}");
+    }
+}
+
+#[test]
+fn text_buttons_light_up_under_the_mouse() {
+    let (mut app, ctx) = ready_to_draw("text-hover");
+    save_entry(&mut app, "Bank");
+    app.open_editor(Some(0));
+    // Anzahl der Flächen in dieser Farbe und Ort der Beschriftung.
+    let areas = |app: &mut AegisApp, text: &str, color: egui::Color32, events: Vec<egui::Event>| {
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+        let input = egui::RawInput { screen_rect, events, ..Default::default() };
+        let shapes = run_ui(&ctx, input, |ui| app.frame(ui, Instant::now())).shapes;
+        let fill = color.gamma_multiply(0.22);
+        let count = shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == fill)).count();
+        (count, visible_text(&shapes, text)[0].0)
+    };
+    let (text, color) = ("Löschen", theme::DANGER);
+    areas(&mut app, text, color, vec![]);
+    let (count, label) = areas(&mut app, text, color, vec![]);
+    assert_eq!(count, 0, "ohne Maus nur Text");
+    // Auch der Rand der Fläche neben dem Text zählt schon.
+    let edge = label.right_center() + egui::vec2(6.0, 0.0);
+    areas(&mut app, text, color, vec![egui::Event::PointerMoved(edge)]);
+    assert_eq!(areas(&mut app, text, color, vec![]).0, 1);
+
+    click(&mut app, &ctx, edge);
+    assert!(app.editor.is_some(), "der erste Klick auf „Löschen“ fragt nur nach");
+    click(&mut app, &ctx, edge);
+    assert!(app.editor.is_none() && titles(&app).is_empty(), "der zweite löscht");
+}
+
+#[test]
+fn eye_shows_and_hides_the_password() {
+    let (mut app, ctx) = ready_to_draw("eye");
+    app.open_editor(None);
+    app.editor.as_mut().unwrap().entry.password = "Sehr-Geheim-7".into();
+    // Rechts im Passwortfeld.
+    let eye = egui::pos2(773.0, 268.0);
+    for shown in [true, false] {
+        click(&mut app, &ctx, eye);
+        assert_eq!(app.editor.as_ref().unwrap().reveal, shown);
+    }
+}
+
+/// Nach dem Kopieren wird das Symbol weich zu einem grünen Haken und von selbst wieder zurück.
+#[test]
+fn copy_icon_turns_into_a_green_check_and_back() {
+    let (mut app, ctx) = ready_to_animate("copy-check");
+    app.clipboard = ClipboardGuard::new(Box::new(MemoryClipboard::default()));
+    app.open_editor(None);
+    let entry = &mut app.editor.as_mut().unwrap().entry;
+    (entry.username, entry.password) = ("max.muster".into(), "Sehr-Geheim-7".into());
+    play(&mut app, &ctx, 0.5);
+    let [username, password] = copy_buttons(&mut app, &ctx);
+    // Farben der Linien im Knopf.
+    let lines = |app: &mut AegisApp, button: Rect| -> Vec<egui::Color32> {
+        let shapes = drawn(app, &ctx);
+        let colors = shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Path(p) if button.contains_rect(s.shape.visual_bounding_rect()) => match p.stroke.color {
+                egui::epaint::ColorMode::Solid(color) => Some(color),
+                egui::epaint::ColorMode::UV(_) => None,
+            },
+            _ => None,
+        });
+        colors.collect()
+    };
+    assert_eq!(lines(&mut app, password), [theme::TEXT]);
+
+    click(&mut app, &ctx, username.center());
+    let start = lines(&mut app, username);
+    assert!(!start.contains(&theme::ACCENT), "nicht schlagartig grün: {start:?}");
+    play(&mut app, &ctx, 0.5);
+    assert_eq!(lines(&mut app, username), [theme::ACCENT]);
+    assert_eq!(lines(&mut app, password), [theme::TEXT], "nur der gedrückte Knopf");
+
+    // Jetzt liegt das Passwort in der Zwischenablage, also gilt nur noch dessen Haken.
+    click(&mut app, &ctx, password.center());
+    play(&mut app, &ctx, 0.5);
+    assert_eq!(lines(&mut app, username), [theme::TEXT]);
+    assert_eq!(lines(&mut app, password), [theme::ACCENT]);
+    play(&mut app, &ctx, COPIED_FOR);
+    assert_eq!(lines(&mut app, password), [theme::TEXT], "von selbst zurück");
+}
+
+#[test]
+fn back_arrow_never_discards_changes() {
+    let (mut app, ctx) = ready_to_draw("back-arrow");
+    click(&mut app, &ctx, NEW_ENTRY_BUTTON);
+    assert!(app.editor.is_some());
+    click(&mut app, &ctx, BACK_BUTTON);
+    assert!(app.editor.is_none(), "ohne Änderungen geht es sofort zurück");
+
+    click(&mut app, &ctx, NEW_ENTRY_BUTTON);
+    app.editor.as_mut().unwrap().entry.password = "Neu-1".into();
+    click(&mut app, &ctx, BACK_BUTTON);
+    click(&mut app, &ctx, BACK_BUTTON);
+    assert_eq!(app.editor.as_ref().expect("Eintrag bleibt offen").entry.password, "Neu-1");
+    // Links neben „Speichern“ steht jetzt der Knopf zum Verwerfen.
+    click(&mut app, &ctx, egui::pos2(660.0, 86.0));
+    assert!(app.editor.is_none());
+}
+
+#[test]
+fn sidebar_starts_collapsed() {
+    assert!(!AegisApp::default().sidebar_open);
+}
+
+#[test]
+fn app_starts_without_pin_lock() {
+    // Nach dem Start gibt es keine PIN-Sperre: zuerst ist immer das Master-Passwort nötig.
+    let app = AegisApp::default();
+    assert!(app.pin_lock.is_none() && app.session.is_none());
+}

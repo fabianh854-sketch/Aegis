@@ -2,7 +2,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use blake2::{digest::consts::U64, Blake2b, Digest};
 use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
-    Key, XChaCha20Poly1305, XNonce,
+    XChaCha20Poly1305,
 };
 use zeroize::Zeroizing;
 
@@ -97,8 +97,8 @@ pub fn derive_key(
 }
 
 pub fn seal(key: &[u8; KEY_LEN], nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, AegisError> {
-    let cipher = XChaCha20Poly1305::new(Key::from_slice(key));
-    cipher.encrypt(XNonce::from_slice(nonce), Payload { msg: plaintext, aad }).map_err(|_| AegisError::Crypto)
+    let cipher = XChaCha20Poly1305::new(key.into());
+    cipher.encrypt(nonce.into(), Payload { msg: plaintext, aad }).map_err(|_| AegisError::Crypto)
 }
 
 pub fn open(
@@ -107,8 +107,8 @@ pub fn open(
     aad: &[u8],
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, AegisError> {
-    let cipher = XChaCha20Poly1305::new(Key::from_slice(key));
-    cipher.decrypt(XNonce::from_slice(nonce), Payload { msg: ciphertext, aad }).map_err(|_| AegisError::Crypto)
+    let cipher = XChaCha20Poly1305::new(key.into());
+    cipher.decrypt(nonce.into(), Payload { msg: ciphertext, aad }).map_err(|_| AegisError::Crypto)
 }
 
 #[cfg(test)]
@@ -147,5 +147,25 @@ mod tests {
         assert_eq!(derive(None), "a1c029e2158dbd49c771cc8cea8837baac4320ac5c5dfc27e6044bde95cc1f62");
         let number = b"0123456789abcdef";
         assert_eq!(derive(Some(number)), "7e37083f23001b5f2f32fa5e085b751628bab812350b29ad09ba0d5456421854");
+    }
+
+    /// Vergleichswert aus dem Entwurf der IRTF zu XChaCha20 (draft-irtf-cfrg-xchacha, A.3.1).
+    #[test]
+    fn sealed_data_matches_the_reference() {
+        let key = std::array::from_fn(|i| 0x80 + i as u8);
+        let nonce = std::array::from_fn(|i| 0x40 + i as u8);
+        let aad = [0x50, 0x51, 0x52, 0x53, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7];
+        let text = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, \
+                     sunscreen would be it.";
+        let sealed = seal(&key, &nonce, &aad, text).unwrap();
+        assert_eq!(
+            hex(&sealed),
+            "bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb731c7f1b0b4aa6440bf3a82f4eda7e39ae64c670\
+             8c54c216cb96b72e1213b4522f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff921f9664c97637da9\
+             768812f615c68b13b52ec0875924c1c7987947deafd8780acf49"
+        );
+        assert_eq!(open(&key, &nonce, &aad, &sealed).unwrap(), text);
+        let changed_last = sealed[..sealed.len() - 1].iter().copied().chain([0]).collect::<Vec<_>>();
+        assert!(open(&key, &nonce, &aad, &changed_last).is_err());
     }
 }

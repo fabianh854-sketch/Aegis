@@ -2,10 +2,10 @@
 
 use aegis_ui::{motion, theme, window_buttons};
 use eframe::egui::{
-    self, Align2, FontId, Layout, Pos2, Rect, RichText, Rounding, Sense, Stroke, UiBuilder, ViewportCommand,
+    self, Align2, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, UiBuilder, ViewportCommand,
 };
 
-use super::widgets::ICON_STROKE;
+use super::widgets::{icon_frame, ICON_STROKE};
 
 pub(super) const TITLE_BAR_HEIGHT: f32 = 40.0;
 
@@ -29,7 +29,7 @@ pub(super) fn title_bar(
     mark: egui::TextureId,
     sidebar_toggle: Option<bool>,
 ) -> (bool, f32) {
-    let drag = ui.interact(rect, egui::Id::new("title_bar"), Sense::click_and_drag());
+    let drag = ui.interact(rect, egui::Id::unique("title_bar"), Sense::click_and_drag());
     if drag.drag_started_by(egui::PointerButton::Primary) {
         ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
     }
@@ -65,7 +65,7 @@ pub(super) fn title_bar(
             Rect::from_center_size(egui::pos2(version.right() + 12.0 + 14.0, rect.center().y), egui::vec2(28.0, 28.0));
         left_end = spot.right();
         let label = if open { "Seitenleiste einklappen" } else { "Seitenleiste ausklappen" };
-        let response = ui.interact(spot, egui::Id::new("sidebar_toggle"), Sense::click()).on_hover_text(label);
+        let response = ui.interact(spot, egui::Id::unique("sidebar_toggle"), Sense::click()).on_hover_text(label);
         let over = motion::hover_of(ui, &response);
         let open = motion::switch(ui.ctx(), response.id, open);
         let painter = ui.painter();
@@ -99,14 +99,18 @@ pub(super) fn status_line(ui: &mut egui::Ui, area: Rect, layout: Layout, status:
 
 /// Seitenleisten-Symbol: Fensterrahmen mit linker Spalte, die sich füllt, wenn die Leiste aufgeht.
 fn draw_sidebar_icon(painter: &egui::Painter, c: Pos2, open: f32, color: egui::Color32) {
-    let frame = Rect::from_center_size(c, egui::vec2(14.0, 11.0));
-    let divider = frame.left() + 4.5;
+    let frame = Rect::from_center_size(c, egui::vec2(15.0, 12.0));
+    let divider = frame.left() + 5.0;
     if open > 0.0 {
         let column = Rect::from_min_max(frame.left_top(), egui::pos2(divider, frame.bottom()));
-        painter.rect_filled(column, Rounding { nw: 2.5, sw: 2.5, ..Rounding::ZERO }, color.gamma_multiply(0.6 * open));
+        painter.rect_filled(
+            column,
+            CornerRadius { nw: 3, sw: 3, ..CornerRadius::ZERO },
+            color.gamma_multiply(0.6 * open),
+        );
     }
     let stroke = Stroke::new(ICON_STROKE, color);
-    painter.rect_stroke(frame, 2.5, stroke);
+    icon_frame(painter, frame, 3.0, stroke);
     painter.line_segment([egui::pos2(divider, frame.top()), egui::pos2(divider, frame.bottom())], stroke);
 }
 

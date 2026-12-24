@@ -7,20 +7,22 @@ use std::{
 
 use aegis_core::{AegisError, Backup, ExtraKey, Opened, Session};
 use aegis_ui::{motion, theme};
-use eframe::egui::{self, Align2, FontId, Rounding, Sense, Stroke};
-use zeroize::Zeroize;
+use eframe::egui::{self, Align2, FontId, Sense, Stroke, StrokeKind};
+use zeroize::{Zeroize, Zeroizing};
 
 use super::{
     extra_key::OLD_UNINSTALLER,
+    navigation::Nav,
     secret_fields::{
         code_field, forget_text_edits, password_input, UNLOCK_CODE_ID, UNLOCK_CONFIRM_ID, UNLOCK_PASSWORD_ID,
         UNLOCK_PIN_ID,
     },
+    status::NOT_REMEMBERED,
     widgets::{
         field_label, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
         LOCK_MESSAGE_GAP, LOCK_TOP,
     },
-    AegisApp, Nav, NOT_REMEMBERED,
+    AegisApp,
 };
 use crate::{
     attempts::{countdown, duration_text, wrong_inputs, MasterEntered, MasterFailure},
@@ -34,6 +36,25 @@ const MIN_MASTER_LEN: usize = 12;
 pub(super) const GUESSABLE_MASTER: &str = "Zu leicht zu erraten – besser vier zufällige Wörter";
 /// Folge des letzten Versuchs, wenn das Löschen eingeschaltet ist („noch 1 Versuch, dann …“).
 const VAULT_DELETED_NEXT: &str = "wird der Tresor gelöscht";
+
+/// Eingaben der Sperrbildschirme, auch beim Wiederherstellen.
+#[derive(Default)]
+pub(super) struct UnlockForm {
+    pub(super) password: Zeroizing<String>,
+    pub(super) confirm: Zeroizing<String>,
+    pub(super) pin: Zeroizing<String>,
+    /// Notfallcode.
+    pub(super) code: Zeroizing<String>,
+    /// Die Zusatznummer der Tresordatei (oder des gewählten Backups) fehlt auf diesem PC: So beginnt der
+    /// Notfallcode, der dann nötig ist.
+    pub(super) code_start: Option<String>,
+    /// „PIN vergessen?“ gewählt: Master-Passwort statt PIN.
+    pub(super) use_master: bool,
+    /// Das PIN-Feld beim nächsten Zeichnen fokussieren.
+    pub(super) focus_pin: bool,
+    /// Ebenso das Feld für das Master-Passwort.
+    pub(super) focus_password: bool,
+}
 
 /// Womit gerade entsperrt wird.
 #[derive(Clone, Copy, PartialEq)]
@@ -72,7 +93,7 @@ impl AegisApp {
         let texts = unlock_texts(first_start, busy);
 
         // Ohne die Zusatznummer des Tresors (neuer PC) braucht es auch den Notfallcode.
-        let code_start = self.code_start.clone().filter(|_| !first_start);
+        let code_start = self.unlock_form.code_start.clone().filter(|_| !first_start);
 
         let mut ui = lock_column(ui, LOCK_TOP, texts.title);
         let intro = if first_start {
@@ -89,14 +110,17 @@ impl AegisApp {
         field_label(&mut ui, label);
         let shake = self.error_shake(ui.ctx());
         let first = motion::shifted(&mut ui, 1.0, shake, |ui| {
-            ui.add_enabled(enabled, password_input(&mut self.password, UNLOCK_PASSWORD_ID))
+            ui.add_enabled(enabled, password_input(&mut self.unlock_form.password, UNLOCK_PASSWORD_ID))
         });
+        if enabled && std::mem::take(&mut self.unlock_form.focus_password) {
+            first.request_focus();
+        }
         let mut enter = first.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
         if first_start {
             ui.add_space(LOCK_FIELD_GAP);
             field_label(&mut ui, "Passwort bestätigen");
-            let second = ui.add_enabled(!busy, password_input(&mut self.confirm, UNLOCK_CONFIRM_ID));
+            let second = ui.add_enabled(!busy, password_input(&mut self.unlock_form.confirm, UNLOCK_CONFIRM_ID));
             enter |= second.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         }
         if let Some(start) = &code_start {
@@ -119,11 +143,11 @@ impl AegisApp {
         // Kam der Nutzer über „PIN vergessen?“ hierher, kann er zurück zur PIN.
         let back = theme::link_button("Zurück zur PIN-Eingabe", theme::ACCENT, 13.0);
         if self.pin_lock.is_some() && !busy && ui.add(back).clicked() {
-            self.use_master = false;
-            self.focus_pin = true;
-            self.password.zeroize();
+            self.unlock_form.use_master = false;
+            self.unlock_form.focus_pin = true;
+            self.unlock_form.password.zeroize();
             forget_text_edits(ui.ctx(), &[UNLOCK_PASSWORD_ID]);
-            self.status.clear();
+            self.status.text.clear();
         }
 
         if !busy {
@@ -136,9 +160,9 @@ impl AegisApp {
         if let Err(problem) = &self.files {
             ui.add_space(LOCK_MESSAGE_GAP);
             lock_text(&mut ui, problem, 13.0, theme::DANGER);
-        } else if !self.status.is_empty() {
+        } else if !self.status.text.is_empty() {
             ui.add_space(LOCK_MESSAGE_GAP);
-            self.lock_message(&mut ui, &self.status, self.status_error);
+            self.lock_message(&mut ui, &self.status.text, self.status.error);
         } else if let Some(text) = self.earlier_failures().filter(|_| !busy && !first_start) {
             ui.add_space(LOCK_MESSAGE_GAP);
             lock_text(&mut ui, &text, 13.0, theme::DANGER);
@@ -148,23 +172,23 @@ impl AegisApp {
     /// Feld für den Notfallcode, hier und beim Wiederherstellen. `true` nach Enter.
     pub(super) fn unlock_code_field(&mut self, ui: &mut egui::Ui, start: &str, enabled: bool) -> bool {
         field_label(ui, &format!("Notfallcode (beginnt mit {start})"));
-        code_field(ui, enabled, &mut self.code, UNLOCK_CODE_ID, true)
+        code_field(ui, enabled, &mut self.unlock_form.code, UNLOCK_CODE_ID, true)
     }
 
     /// Fehlt diesem PC die Zusatznummer des Tresors? Dann zeigt der Sperrbildschirm das Feld für den Code.
     pub(super) fn check_extra_key(&mut self) {
-        self.code_start = self.files.as_ref().ok().and_then(|f| aegis_core::missing_extra_key(f, &f.vault));
+        self.unlock_form.code_start = self.files.as_ref().ok().and_then(|f| aegis_core::missing_extra_key(f, &f.vault));
     }
 
     /// Liest den eingetippten Notfallcode; `Ok(None)`, wenn keiner nötig ist. Vertipper fallen schon hier auf
     /// und sind kein Fehlversuch.
     pub(super) fn typed_code(&self) -> Result<Option<ExtraKey>, String> {
-        match &self.code_start {
+        match &self.unlock_form.code_start {
             None => Ok(None),
-            Some(start) if self.code.is_empty() => {
+            Some(start) if self.unlock_form.code.is_empty() => {
                 Err(format!("Bitte auch den Notfallcode eingeben, der mit {start} beginnt"))
             }
-            Some(_) => ExtraKey::from_code(&self.code).map(Some).map_err(|e| e.to_string()),
+            Some(_) => ExtraKey::from_code(&self.unlock_form.code).map(Some).map_err(|e| e.to_string()),
         }
     }
 
@@ -202,12 +226,12 @@ impl AegisApp {
                 return; // der Sperrbildschirm zeigt die Restzeit
             }
         }
-        if self.password.is_empty() {
+        if self.unlock_form.password.is_empty() {
             self.set_status("Bitte Master-Passwort eingeben", true);
             return;
         }
         if first_start {
-            if let Err(msg) = validate_new_master(&self.password, &self.confirm) {
+            if let Err(msg) = validate_new_master(&self.unlock_form.password, &self.unlock_form.confirm) {
                 self.set_status(msg, true);
                 return;
             }
@@ -227,9 +251,9 @@ impl AegisApp {
         if !first_start {
             self.master_attempts.begin(&files.vault, now, clock);
         }
-        let password = self.password.clone();
+        let password = self.unlock_form.password.clone();
         let kdf = self.kdf.clone();
-        self.status.clear();
+        self.status.text.clear();
         let task = Task::spawn(
             move || {
                 Ok(if first_start {
@@ -299,14 +323,14 @@ impl AegisApp {
                 self.vault_refused(ctx, kind, &e)
             }
             Ok(Err(AegisError::WrongPin)) => {
-                self.pin.zeroize();
+                self.unlock_form.pin.zeroize();
                 forget_text_edits(ctx, &[UNLOCK_PIN_ID]);
-                self.focus_pin = true;
+                self.unlock_form.focus_pin = true;
                 self.wrong_pin("Falsche PIN", "Zu viele falsche PINs – bitte mit dem Master-Passwort entsperren", now);
             }
             Ok(Err(e)) if kind == UnlockKind::Pin => {
                 // Z. B. wurde die Datei inzwischen mit einem anderen Master-Passwort gespeichert.
-                self.pin.zeroize();
+                self.unlock_form.pin.zeroize();
                 forget_text_edits(ctx, &[UNLOCK_PIN_ID]);
                 self.pin_lock = None;
                 self.set_status(format!("{e} – bitte mit dem Master-Passwort entsperren"), true);
@@ -338,14 +362,10 @@ impl AegisApp {
         let extra_key_stored = session.is_extra_key_stored();
         self.session = Some(session);
         self.gate = None;
-        self.password.zeroize();
-        self.confirm.zeroize();
-        self.pin.zeroize();
-        self.code.zeroize();
-        forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID, UNLOCK_CONFIRM_ID, UNLOCK_PIN_ID, UNLOCK_CODE_ID]);
+        self.clear_unlock_fields(ctx);
         self.nav = Nav::Entries;
         self.last_activity = now;
-        self.status.clear();
+        self.status.text.clear();
         if !remembered {
             self.warn("Stand nicht gemerkt", NOT_REMEMBERED);
         }
@@ -364,7 +384,7 @@ impl AegisApp {
             let text = format!("Vor dem Entsperren: {wrong}");
             self.warn(wrong, text);
         }
-        self.use_master = false;
+        self.unlock_form.use_master = false;
         // Nach dem PIN-Entsperren passt die vorhandene Sperre weiter (gleicher Schlüssel,
         // gleiche PIN). Nach dem Master-Passwort wird sie neu gebaut.
         if kind != UnlockKind::Pin {
@@ -382,9 +402,9 @@ impl AegisApp {
     /// Falsches Master-Passwort: Zähler und Wartezeit zeigen oder, falls eingeschaltet, den Tresor löschen.
     pub(super) fn wrong_master(&mut self, ctx: &egui::Context) {
         // Feld leeren, sonst verbraucht ein zweites Enter mit demselben Passwort den nächsten Versuch.
-        self.password.zeroize();
+        self.unlock_form.password.zeroize();
         forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID]);
-        ctx.memory_mut(|m| m.request_focus(egui::Id::new(UNLOCK_PASSWORD_ID)));
+        self.unlock_form.focus_password = true;
         self.reload_persisted(); // Löschen nur, wenn es wirklich noch eingeschaltet ist
         let text = match self.master_attempts.failure(self.persisted.delete_vault_after_failures) {
             MasterFailure::Retry { left, then } => {
@@ -464,7 +484,7 @@ pub(super) fn wait_text(left: Duration) -> String {
 /// Steht während einer Wartezeit an der Stelle des Knopfs, im Sperrbildschirm gleich hoch.
 pub(super) fn wait_notice(ui: &mut egui::Ui, left: Duration) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(320.0, theme::FIELD_HEIGHT), Sense::hover());
-    ui.painter().rect(rect, Rounding::same(8.0), theme::SURFACE, Stroke::new(1.0_f32, theme::BORDER));
+    ui.painter().rect(rect, 8.0, theme::SURFACE, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, wait_text(left), FontId::proportional(15.0), theme::MUTED);
     ui.ctx().request_repaint_after(left.min(Duration::from_millis(250)));
 }
