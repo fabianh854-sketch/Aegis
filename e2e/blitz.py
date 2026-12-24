@@ -68,7 +68,7 @@ def b1_blitz():
         B=beobachten(box) if art=="minimiert" else None
         ok(f"{art}: sperrt nach 1 Minute", wait(lambda: not offen(),90), f"{time.time()-t0:.0f} s"); time.sleep(2)
         if art=="minimiert":
-            f,l,vo=B(); print("BEIM SPERREN",VERS,"Bilder mit Änderung am Platz des Fensters",f,"Taskleiste",l,"Vordergrund",vo)
+            f,l,vo=B(); print("BEIM SPERREN",VERS,"Bilder mit Änderung am Platz des Fensters",f,"Taskleiste",l,"Vordergrund",vo,"Aegis",h)
             if VERS=="neu": ok("minimiert: beim Sperren ist kein Fenster zu sehen", not f, f); ok("minimiert: beim Sperren behält das andere Programm den Fokus", len(set(vo))==1, vo); ok("minimiert: bleibt minimiert", bool(u32.IsIconic(h)))
             for n,im in shell.ansichten(A).items(): bild(im,"danach-"+n)
             v=vorschau(h,g,"nach-dem-sperren"); a=abstand(v,alt); print("Vorschau nach dem Sperren, Abstand zum offenen Eintrag",round(a,1))

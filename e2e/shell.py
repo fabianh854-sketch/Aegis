@@ -21,11 +21,14 @@ def knopf(titel):
         n=e.element_info.name or ""; namen.append(n)
         if n.startswith(titel): r=e.rectangle(); return ((r.left+r.right)//2,(r.top+r.bottom)//2)
     print("Knopf fehlt:",titel,namen); return None
+def schliessen_vorschau():
+    # Sie bleibt sonst stehen und liegt über den nächsten Bildern: auf eine leere Stelle des Desktops klicken.
+    u32.SetCursorPos(schirm()[2]-40,40); time.sleep(.2); u32.mouse_event(2,0,0,0,0); time.sleep(.05); u32.mouse_event(4,0,0,0,0); time.sleep(1); u32.SetCursorPos(5,5); time.sleep(.3)
 def ansichten(titel):
     """{Name: Bild} von Alt+Tab, Win+Tab und Taskleiste, wie sie der Nutzer sieht."""
     out={}
     taste(0x12); time.sleep(.05); taste(9); taste(9,True); time.sleep(1.2); out["alt-tab"]=grab(schirm()); taste(0x1B); taste(0x1B,True); taste(0x12,True); time.sleep(.6)
     taste(0x5B); taste(9); taste(9,True); taste(0x5B,True); time.sleep(2); out["win-tab"]=grab(schirm()); taste(0x1B); taste(0x1B,True); time.sleep(1)
     k=knopf(titel)
-    if k: u32.SetCursorPos(k[0]-6,k[1]); time.sleep(.1); u32.mouse_event(1,3,0,0,0); time.sleep(.1); u32.mouse_event(1,3,0,0,0); time.sleep(1.6); out["taskleiste"]=grab(schirm()); u32.SetCursorPos(5,5); u32.mouse_event(1,1,1,0,0); time.sleep(.8)
+    if k: u32.SetCursorPos(k[0]-6,k[1]); time.sleep(.1); u32.mouse_event(1,3,0,0,0); time.sleep(.1); u32.mouse_event(1,3,0,0,0); time.sleep(1.6); out["taskleiste"]=grab(schirm()); schliessen_vorschau()
     return out
