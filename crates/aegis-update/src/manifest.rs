@@ -277,6 +277,23 @@ mod tests {
         assert_eq!(verify(&json, &sig, &["kein key"], NOW), Err(UpdateError::BadSignature));
     }
 
+    /// Das alte Verfahren signiert die Datei selbst statt ihres Hashs. Erzeugt mit `minisign -S -l`.
+    #[test]
+    fn legacy_signature_without_prehash_rejected() {
+        let pk = "RWQb+rpr13GquWTTEWBajhOoRnxfkMO0fjnQdfaRCx3r/90tuD29xEDg";
+        let sig = concat!(
+            "untrusted comment: signature from minisign secret key\n",
+            "RWQb+rpr13Gqub9sdqYnPKCsF329kJN+vLA8QaFxYqN72XVescRn0MQfNLDr+7+jBEMqy2Ha9LQKN5oi19d809nO65I4KmB7mgc=\n",
+            "trusted comment: alt\n",
+            "F/WWNRlnF0GybY6Sb5SSr0oc//jtW14FosTnmEoAy749ZOFEHJP7ZBSWyCfUHI7atLCayZj7+lWfE/NAojeDCg==\n",
+        );
+        let json = serde_json::to_vec(&manifest("0.2.0")).unwrap();
+        // Gegenprobe: Die Signatur ist echt und scheitert nur am alten Verfahren.
+        let key = PublicKey::from_base64(pk).unwrap();
+        assert!(key.verify(&json, &Signature::decode(sig).unwrap(), true).is_ok());
+        assert_eq!(verify(&json, sig, &[pk], NOW), Err(UpdateError::BadSignature));
+    }
+
     #[test]
     fn empty_key_list_rejects_everything() {
         let (json, sig, _) = signed(&manifest("0.2.0"));
