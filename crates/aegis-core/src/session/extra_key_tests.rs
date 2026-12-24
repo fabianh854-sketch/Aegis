@@ -196,16 +196,21 @@ fn switched_off_vault_is_a_plain_vault_again() {
     assert_eq!(title(&ready(Session::open(&files, MASTER))), "B");
 }
 
+/// Eine Vorbereitung gilt nur einmal. Auch ohne diese Sperre bekäme jede Datei eine eigene Nonce, etwa bei
+/// einem zweiten Versuch nach einem Schreibfehler.
 #[test]
 fn switching_twice_with_one_preparation_never_reuses_a_nonce() {
     let (files, mut s) = plain("x_nonce");
-    let switch = s.extra_key_job().turn_on(MASTER, &fast()).unwrap();
-    let mut nonces = Vec::new();
-    for _ in 0..2 {
-        let _ = s.switch_extra_key(&switch, switch.code().unwrap()).unwrap();
-        nonces.push(read_header(&files.vault).unwrap().nonce);
-    }
-    assert_ne!(nonces[0], nonces[1]);
+    let mut switch = s.extra_key_job().turn_on(MASTER, &fast()).unwrap();
+    let code = switch.code().unwrap().to_string();
+    let _ = s.switch_extra_key(&switch, &code).unwrap();
+    let first = read_header(&files.vault).unwrap().nonce;
+    assert!(matches!(s.switch_extra_key(&switch, &code), Err(AegisError::WrongPassword)));
+    assert_eq!(read_header(&files.vault).unwrap().nonce, first, "nichts geschrieben");
+
+    switch.replaces = s.header.salt;
+    let _ = s.switch_extra_key(&switch, &code).unwrap();
+    assert_ne!(read_header(&files.vault).unwrap().nonce, first);
 }
 
 #[test]
