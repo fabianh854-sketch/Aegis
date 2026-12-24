@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use aegis_ui::{theme, window_buttons};
+use aegis_ui::{icons, theme, window_buttons};
 use aegis_update::APP_EXE;
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Layout, Margin, Rect, RichText, Rounding, Sense, Stroke, UiBuilder,
@@ -239,13 +239,7 @@ impl eframe::App for Wizard {
         }
         let mark = self
             .mark
-            .get_or_insert_with(|| {
-                ctx.load_texture(
-                    "mark",
-                    png(include_bytes!("../../aegis-app/assets/icon/aegis-mark-32.png")),
-                    egui::TextureOptions::LINEAR,
-                )
-            })
+            .get_or_insert_with(|| ctx.load_texture("mark", icons::mark_image(), egui::TextureOptions::LINEAR))
             .id();
         let window = egui::Frame::none()
             .fill(theme::PANEL)
@@ -678,11 +672,6 @@ const INSTALL_STEPS: [&str; 5] = ["Willkommen", "Lizenz", "Optionen", "Installat
 const UNINSTALL_STEPS: [&str; 3] = ["Bestätigen", "Entfernen", "Fertig"];
 
 // ---- Bausteine -----------------------------------------------------------
-
-fn png(bytes: &[u8]) -> egui::ColorImage {
-    let icon = eframe::icon_data::from_png_bytes(bytes).expect("eingebettetes PNG ist gültig");
-    egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba)
-}
 
 /// Titelleiste: Schild, „Aegis Setup“ und Version links, Minimieren und Schließen rechts.
 fn title_bar(ui: &mut egui::Ui, rect: Rect, mark: egui::TextureId, version: &str, closable: bool) {

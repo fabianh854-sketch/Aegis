@@ -72,9 +72,7 @@ impl Default for Persisted {
 
 /// `%APPDATA%\Aegis\settings.json`
 pub fn path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA")
-        .filter(|v| !v.is_empty())
-        .map(|base| PathBuf::from(base).join("Aegis").join("settings.json"))
+    aegis_update::roaming_dir().map(|dir| dir.join("settings.json"))
 }
 
 /// Liest die Einstellungen; jedes Problem (fehlt, kaputt) ergibt die Standardwerte.
