@@ -150,6 +150,7 @@ impl Session {
         if !up_to_date {
             session.remember();
         }
+        session.clean_up();
         Ok(Opened::Ready(session))
     }
 
@@ -158,6 +159,13 @@ impl Session {
     fn remember(&mut self) {
         let stamp = self.vault.stamp.as_ref();
         self.remembered = stamp.is_some_and(|s| freshness::remember(&self.files.state, s).is_ok());
+    }
+
+    /// Entfernt Reste eines Absturzes beim Speichern. Nur für einen Tresor, der offen und angenommen ist.
+    /// Bleibt etwas liegen, folgt der nächste Versuch beim nächsten Öffnen; beim Wechsel des
+    /// Master-Passworts wird es gemeldet.
+    fn clean_up(&self) {
+        let _ = storage::remove_temp_files(&self.files.vault);
     }
 
     /// `false`: Eine ältere Datei würde gerade nicht zuverlässig erkannt.
@@ -211,7 +219,8 @@ impl Session {
     }
 
     /// Wechselt das Master-Passwort. `current` muss zum gehaltenen Schlüssel passen.
-    /// Danach wird auch das Backup ersetzt, damit keine Kopie mit dem alten Passwort bleibt.
+    /// Danach wird auch das Backup ersetzt und jede Hilfsdatei eines Absturzes gelöscht, damit keine Kopie
+    /// mit dem alten Passwort bleibt.
     /// Ist die Tresordatei geschrieben, gilt der Wechsel als erfolgt; ein Problem mit dem Backup
     /// wird als `MasterChange::BackupNotRemoved` gemeldet, nicht als Fehler.
     pub fn change_master(
@@ -240,22 +249,16 @@ impl Session {
         // Altes Backup durch das neue ersetzen; klappt das nicht, lieber gar kein Backup als eins
         // mit dem alten Passwort.
         let backup = storage::backup_path(&self.files.vault);
-        if storage::replace(&backup, &data).is_err() && !removed(&backup) {
-            return Ok(MasterChange::BackupNotRemoved(backup));
-        }
         let replaced = storage::replaced_path(&self.files.vault);
-        if !removed(&replaced) {
-            return Ok(MasterChange::BackupNotRemoved(replaced));
-        }
-        Ok(MasterChange::Complete)
-    }
-}
-
-/// Löscht die Datei; `true`, wenn sie danach weg ist.
-fn removed(path: &Path) -> bool {
-    match fs::remove_file(path) {
-        Ok(()) => true,
-        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        let backup_done = storage::replace(&backup, &data).is_ok() || storage::removed(&backup);
+        let replaced_done = storage::removed(&replaced);
+        let temp_files_done = storage::remove_temp_files(&self.files.vault);
+        Ok(match (backup_done, replaced_done, temp_files_done) {
+            (true, true, Ok(())) => MasterChange::Complete,
+            (false, _, _) => MasterChange::BackupNotRemoved(backup),
+            (_, false, _) => MasterChange::BackupNotRemoved(replaced),
+            (_, _, Err(left)) => MasterChange::BackupNotRemoved(left),
+        })
     }
 }
 
@@ -293,6 +296,7 @@ impl Unconfirmed {
         } else {
             let _ = session.commit(session.vault.clone());
         }
+        session.clean_up();
         Ok(session)
     }
 }
@@ -375,7 +379,7 @@ pub fn shares_password(files: &VaultFiles, source: &Path) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MasterChange {
     Complete,
-    /// Neues Passwort gilt, aber unter diesem Pfad liegt noch ein Backup mit dem alten Passwort.
+    /// Neues Passwort gilt, aber unter diesem Pfad liegt noch eine Kopie mit dem alten Passwort.
     BackupNotRemoved(PathBuf),
 }
 
@@ -397,7 +401,10 @@ mod tests {
     use super::*;
     use crate::{
         crypto::{derive_key, seal},
-        storage::{backup_path, replaced_path, tests::temp_files},
+        storage::{
+            backup_path, replaced_path,
+            tests::{crash_while_saving, temp_files},
+        },
         vault::{Entry, Header},
     };
     use std::fs;
@@ -637,6 +644,96 @@ mod tests {
             let p = e.unwrap().path();
             assert!(!opens(&p, b"master"), "alte Kopie: {}", p.display());
         }
+    }
+
+    /// Der PC ging beim Speichern aus: Die Hilfsdatei hat noch das alte Master-Passwort.
+    #[test]
+    fn change_master_removes_copies_left_by_a_crash() {
+        let files = temp_files("s_cm_crash");
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
+        s.commit(with_entry("A")).unwrap();
+        let data = fs::read(&files.vault).unwrap();
+        let left = [crash_while_saving(&files.vault, &data), crash_while_saving(&backup_path(&files.vault), &data)];
+        assert!(left.iter().all(|p| opens(p, b"master")));
+        assert_eq!(s.change_master(b"master", b"neues-passwort", &fast()).unwrap(), MasterChange::Complete);
+        assert!(left.iter().all(|p| !p.exists()));
+        assert!(opens(&files.vault, b"neues-passwort") && opens(&backup_path(&files.vault), b"neues-passwort"));
+    }
+
+    #[test]
+    fn change_master_reports_a_copy_it_cannot_remove() {
+        let files = temp_files("s_cm_stuck");
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
+        let stuck = files.vault.with_file_name("vault.aegis.0011223344556677.tmp");
+        fs::create_dir(&stuck).unwrap(); // lässt sich nicht als Datei löschen
+        let outcome = s.change_master(b"master", b"neues-passwort", &fast()).unwrap();
+        assert_eq!(outcome, MasterChange::BackupNotRemoved(stuck));
+        assert!(opens(&files.vault, b"neues-passwort"));
+    }
+
+    /// Lässt sich das Backup nicht ersetzen, verschwinden die übrigen Kopien trotzdem.
+    #[test]
+    fn change_master_removes_the_other_copies_when_one_stays() {
+        let files = temp_files("s_cm_others");
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
+        let data = fs::read(&files.vault).unwrap();
+        fs::create_dir(backup_path(&files.vault)).unwrap();
+        fs::write(replaced_path(&files.vault), &data).unwrap();
+        let left = crash_while_saving(&files.vault, &data);
+        let outcome = s.change_master(b"master", b"neues-passwort", &fast()).unwrap();
+        assert_eq!(outcome, MasterChange::BackupNotRemoved(backup_path(&files.vault)));
+        assert!(!replaced_path(&files.vault).exists() && !left.exists());
+    }
+
+    #[test]
+    fn opening_removes_copies_left_by_a_crash() {
+        let (files, old) = two_saves("s_open_crash");
+        let backup = fs::read(backup_path(&files.vault)).unwrap();
+        let vault = fs::read(&files.vault).unwrap();
+        fs::write(replaced_path(&files.vault), &old).unwrap();
+
+        let left = crash_while_saving(&files.vault, &vault);
+        let s = open(&files, b"master").unwrap();
+        assert!(!left.exists(), "Master-Passwort");
+
+        let lock = s.pin_key().wrap(b"482915", &fast()).unwrap();
+        let left = crash_while_saving(&files.vault, &vault);
+        assert!(lock.unlock(b"482915").is_ok());
+        assert!(!left.exists(), "PIN");
+
+        assert_eq!(fs::read(&files.vault).unwrap(), vault);
+        assert_eq!(fs::read(backup_path(&files.vault)).unwrap(), backup);
+        assert_eq!(fs::read(replaced_path(&files.vault)).unwrap(), old);
+    }
+
+    /// Solange der Tresor nicht aufgeht, kann die Hilfsdatei die letzte brauchbare Kopie sein.
+    #[test]
+    fn copies_stay_until_the_vault_itself_opens() {
+        let (files, old) = two_saves("s_keep_copy");
+        let good = fs::read(&files.vault).unwrap();
+        let left = crash_while_saving(&files.vault, &good);
+
+        assert!(Session::open(&files, b"falsch").is_err());
+        assert!(left.exists(), "falsches Passwort");
+
+        fs::write(&files.vault, &good[..good.len() - 1]).unwrap();
+        assert!(matches!(Session::open(&files, b"master"), Err(AegisError::Damaged)));
+        assert!(left.exists(), "beschädigter Tresor");
+
+        fs::remove_file(&files.vault).unwrap();
+        assert!(Session::open(&files, b"master").is_err());
+        assert!(left.exists(), "fehlender Tresor");
+
+        fs::write(&files.vault, &old).unwrap();
+        assert!(matches!(Session::open(&files, b"master"), Err(AegisError::Outdated { .. })));
+        assert!(left.exists(), "älterer Tresor");
+
+        fs::write(&files.vault, &good).unwrap();
+        fs::remove_file(&files.state).unwrap();
+        let Opened::Unknown(u) = Session::open(&files, b"master").unwrap() else { panic!("ohne Rückfrage") };
+        assert!(left.exists(), "noch nicht bestätigt");
+        u.confirm(b"482915").unwrap();
+        assert!(!left.exists(), "bestätigt");
     }
 
     /// Schreibt `json` verschlüsselt mit dem Passwort „master“ als Tresordatei.
