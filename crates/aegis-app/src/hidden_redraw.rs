@@ -1,0 +1,111 @@
+//! Ersetzt das letzte Bild eines minimierten Fensters.
+//!
+//! Von einem minimierten Fenster behält Windows das letzte Bild und zeigt es in der Taskleiste, bei Alt+Tab
+//! und Win+Tab und kurz beim Wiederherstellen, auch wenn Aegis inzwischen gesperrt hat. Neu wird es nur,
+//! wenn das Fenster nicht minimiert ist. Aegis holt es deshalb nach dem Sperren unsichtbar zurück, zeichnet
+//! den Sperrbildschirm und minimiert es wieder.
+
+use windows_sys::Win32::{
+    Foundation::{BOOL, HWND, S_OK},
+    Graphics::Dwm::{
+        DwmFlush, DwmSetWindowAttribute, DWMWA_CLOAK, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWINDOWATTRIBUTE,
+    },
+    UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic, ShowWindow, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE},
+};
+
+/// Das Fenster ist zurückgeholt, aber nicht zu sehen. Beim Verwerfen wird es wieder minimiert.
+pub struct HiddenRedraw {
+    window: HWND,
+    /// Gibt es sonst kein Fenster, hat auch ein minimiertes noch den Fokus.
+    had_focus: bool,
+}
+
+impl HiddenRedraw {
+    /// `None`, wenn das Hauptfenster nicht minimiert ist oder sich nicht verbergen lässt.
+    pub fn start() -> Option<Self> {
+        Self::of(crate::single_instance::window::find(std::process::id())?)
+    }
+
+    fn of(window: HWND) -> Option<Self> {
+        // SAFETY: Reine Win32-Aufrufe mit dem eigenen Fenster.
+        let had_focus = unsafe {
+            if IsIconic(window) == 0 || !set(window, DWMWA_CLOAK, true) {
+                return None;
+            }
+            set(window, DWMWA_TRANSITIONS_FORCEDISABLED, true);
+            let had_focus = GetForegroundWindow() == window;
+            // Ohne Fokus: Der Nutzer arbeitet gerade in einem anderen Programm.
+            ShowWindow(window, SW_SHOWNOACTIVATE);
+            had_focus
+        };
+        Some(Self { window, had_focus })
+    }
+}
+
+impl Drop for HiddenRedraw {
+    fn drop(&mut self) {
+        // SAFETY: Wie oben; ein inzwischen geschlossenes Fenster ergibt nur einen Fehlercode.
+        unsafe {
+            // Erst danach hat Windows das neue Bild übernommen.
+            DwmFlush();
+            // Hat der Nutzer Aegis gerade selbst nach vorn geholt, bleibt es offen.
+            if self.had_focus || GetForegroundWindow() != self.window {
+                ShowWindow(self.window, SW_SHOWMINNOACTIVE);
+            }
+            set(self.window, DWMWA_CLOAK, false);
+            set(self.window, DWMWA_TRANSITIONS_FORCEDISABLED, false);
+        }
+    }
+}
+
+fn set(window: HWND, attribute: DWMWINDOWATTRIBUTE, on: bool) -> bool {
+    let on = BOOL::from(on);
+    // SAFETY: Beide Attribute sind ein BOOL, und `on` lebt bis nach dem Aufruf.
+    unsafe { DwmSetWindowAttribute(window, attribute as u32, (&raw const on).cast(), size_of::<BOOL>() as u32) == S_OK }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::{
+        w,
+        Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        },
+    };
+
+    #[test]
+    fn minimized_window_comes_back_and_is_minimized_again() {
+        let (none, style) = (std::ptr::null_mut(), WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+        // SAFETY: Eingebaute Fensterklasse, keine Zeiger außer den festen Texten. Mit WS_EX_TOOLWINDOW hält es
+        // der Test in `single_instance` nicht für das Hauptfenster.
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!(""),
+                style,
+                0,
+                0,
+                200,
+                200,
+                none,
+                none,
+                none,
+                std::ptr::null(),
+            )
+        };
+        assert!(!window.is_null());
+        // SAFETY: Eigenes Fenster dieses Threads, auch in den Aufrufen unten.
+        let minimized = || unsafe { IsIconic(window) != 0 };
+        assert!(HiddenRedraw::of(window).is_none(), "ein sichtbares Fenster bleibt, wie es ist");
+        assert!(!minimized());
+
+        unsafe { ShowWindow(window, SW_SHOWMINNOACTIVE) };
+        let redraw = HiddenRedraw::of(window).unwrap();
+        assert!(!minimized(), "nur so nimmt Windows ein neues Bild an");
+        drop(redraw);
+        assert!(minimized());
+        unsafe { DestroyWindow(window) };
+    }
+}
