@@ -125,6 +125,17 @@ def p1_plus():
         click(A,"Zurück",ctype="Button"); wait(lambda: not edits(A),5)
     print("PLUS",VERS,"verloren",len(weg),"von",N,weg)
     if VERS=="neu": ok("kein Klick auf „Neuer Eintrag“ geht verloren", not weg, weg)
+def p2_plus_nach_einfuegen():
+    """Wie p1, aber jedes Mal nach Einfügen, Speichern und Speichersuche: Dort ging in Lauf 51650658340 einmal ein Klick verloren."""
+    frisch(); weg=[]; N=18
+    for i in range(N):
+        nav("list"); time.sleep(.1); e=find(A,"Neuer Eintrag",10,ctype="Button"); q=e.rectangle(); x,y=(q.left+q.right)//2,(q.top+q.bottom)//2; clear_front(); time.sleep(.3)
+        mouse.move(coords=(x,y)); time.sleep(.25); v=u32.GetForegroundWindow(); t0=time.perf_counter(); mouse.press(coords=(x,y)); time.sleep(.12); mouse.release(coords=(x,y)); t2=time.perf_counter()
+        if not wait(lambda: edits(A),4):
+            weg.append(i); w=u32.GetForegroundWindow(); print("VERLOREN",VERS,i,"Druck bis",round((t2-t0)*1000),"ms, Vordergrund vorher/jetzt/Aegis",v,w,win(A).handle,win32gui.GetWindowText(w or 0)); shot("verloren"); press(x,y); print("zweiter Klick",bool(wait(lambda: edits(A),4)))
+        put(A,0,f"Eintrag{i:02d}"); lege(f"Wort-{i}-Abc"); click_el(edits(A)[2]); keyboard.send_keys("^v"); time.sleep(.8); click(A,"Speichern",ctype="Button"); wait(lambda: not edits(A),10); scan({"x":b"Wort-%d-Abc"%i})
+    print("PLUS2",VERS,"verloren",len(weg),"von",N,weg)
+    if VERS=="neu": ok("kein Klick geht nach dem Einfügen verloren", not weg, weg)
 def lege(t):
     c=win32clipboard; c.OpenClipboard(); c.EmptyClipboard(); c.SetClipboardText(t,13); c.CloseClipboard()
 def e1_einfuegen():
