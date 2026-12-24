@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   e2e:
-    strategy: { fail-fast: false, matrix: { n: [1, 2], part: [plus, plus043] } }
+    strategy: { fail-fast: false, matrix: { part: [schirm] } }
     runs-on: windows-latest
     timeout-minutes: 45
     env: { GH_TOKEN: "${{ github.token }}", GALLIUM_DRIVER: llvmpipe, PYTHONUTF8: "1" }
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
-        with: { name: out, path: C:\out, run-id: 51650658340, github-token: "${{ github.token }}" }
+        with: { name: out, path: C:\out, run-id: 51652459877, github-token: "${{ github.token }}" }
       - run: pip install pywinauto==0.6.9 pillow psutil pywin32 argon2-cffi pynacl
       - run: ./e2e/mesa.ps1
       - run: |
@@ -27,6 +27,10 @@ jobs:
           Copy-Item C:\oldrel\aegis*setup.exe C:\old -Force
           foreach ($f in 'e2e/full.py','e2e/zusatz.py','e2e/altdein.py') { (Get-Content $f -Raw).Replace('@REL@', $rel.TrimStart('v')) | Set-Content $f -NoNewline -Encoding utf8NoBOM }
           mkdir C:\t -Force
+      - run: |
+          reg add HKCU\Software\Microsoft\Windows\DWM /v EnableAeroPeek /t REG_DWORD /d 1 /f
+          reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced /v DisablePreviewDesktop /t REG_DWORD /d 0 /f
+          Stop-Process -Name explorer -Force; Start-Sleep 5; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }; Start-Sleep 5
       - run: python e2e/${{ matrix.part == 'einzel' && 'einzel.py' || 'full.py' }} ${{ matrix.part }}
       - if: startsWith(matrix.part, 'ohne')
         run: python e2e/ohneuia.py ${{ matrix.part }}
