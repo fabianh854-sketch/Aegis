@@ -1,0 +1,34 @@
+name: Probe
+on:
+  push:
+    branches: [claude/probe-releasetest]
+permissions:
+  contents: read
+jobs:
+  oft:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022] } }
+    env: { PYTHONUTF8: "1" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Wie ein deutscher PC
+        run: |
+          Set-TimeZone -Id 'W. Europe Standard Time'
+          Set-Culture de-DE
+          Get-Date; Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors
+      - run: cargo test --workspace --locked --no-run
+      - name: Viele Durchläufe
+        shell: pwsh
+        run: |
+          $x = (cargo test -p aegis-app --bin aegis-app --locked --no-run --message-format=json | ConvertFrom-Json | Where-Object { $_.executable } | Select-Object -Last 1).executable
+          Set-Location crates/aegis-app
+          foreach ($n in 1, 4, 16, 32, 64) { foreach ($i in 1..12) {
+            $o = & $x --test-threads=$n 2>&1 | Out-String
+            $s = ($o -split "`n" | Select-String 'FAILED|panicked|assertion|left:|right:|test result') -join "`n"
+            "== $n Threads, Lauf $i`n$s"
+          } }
+          Set-Location ../..
+          '== wie release.ps1: Ausgabe direkt in die Konsole'
+          foreach ($i in 1..3) { cargo test --workspace --locked *> C:\o.txt; "Exit $LASTEXITCODE"; Select-String -Path C:\o.txt 'FAILED|panicked|left:|right:' }
