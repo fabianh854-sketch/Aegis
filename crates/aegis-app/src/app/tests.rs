@@ -951,6 +951,33 @@ fn ctrl_c_and_ctrl_x_on_a_shown_password_use_the_protected_clipboard() {
     }
 }
 
+/// Ohne automatisches Leeren bleibt der Text beim Sperren in der Zwischenablage, Aegis selbst vergisst ihn.
+#[test]
+fn lock_forgets_the_copied_password_even_without_clearing() {
+    let (mut app, ctx) = ready_to_draw("copy-lock-keep");
+    let clipboard = MemoryClipboard::default();
+    app.clipboard = ClipboardGuard::new(Box::new(clipboard.clone()));
+    app.settings.clear_clipboard = false;
+    app.copy_secret(&ctx, "Sehr-Geheim-7");
+    app.lock(&ctx);
+    assert_eq!(clipboard.content.borrow().as_deref(), Some("Sehr-Geheim-7"), "Einstellung ist aus");
+    // Leeren wirkt nur auf einen Wert, den Aegis noch kennt.
+    app.clipboard.clear_now();
+    assert_eq!(clipboard.content.borrow().as_deref(), Some("Sehr-Geheim-7"), "Aegis kennt das Passwort noch");
+}
+
+/// Mit Frist kopiert, danach das Leeren ausgeschaltet: Die Frist gilt weiter und endet spätestens beim Sperren.
+#[test]
+fn lock_clears_a_copy_whose_time_is_still_running() {
+    let (mut app, ctx) = ready_to_draw("copy-lock-timer");
+    let clipboard = MemoryClipboard::default();
+    app.clipboard = ClipboardGuard::new(Box::new(clipboard.clone()));
+    app.copy_secret(&ctx, "Sehr-Geheim-7");
+    app.settings.clear_clipboard = false;
+    app.lock(&ctx);
+    assert_eq!(*clipboard.content.borrow(), None);
+}
+
 #[test]
 fn generated_password_cannot_be_selected_and_copied() {
     let (mut app, ctx) = ready_to_draw("generator-copy");
