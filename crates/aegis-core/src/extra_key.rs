@@ -5,6 +5,7 @@
 //! schreibt der Nutzer den Notfallcode auf: Kennung, Nummer und Prüfsumme in 32 Zeichen.
 
 use blake2::{digest::consts::U32, Blake2b, Digest};
+use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::{crypto, error::AegisError};
@@ -80,7 +81,7 @@ impl ExtraKey {
 
     /// Gleiche Kennung und Nummer? Die Laufzeit verrät nicht, wo sich die Nummern unterscheiden.
     pub(crate) fn same(&self, other: &ExtraKey) -> bool {
-        self.tag == other.tag && crypto::constant_time_eq(&self.number[..], &other.number[..])
+        self.tag == other.tag && bool::from(self.number[..].ct_eq(&other.number[..]))
     }
 
     /// Notfallcode zum Aufschreiben, ohne Leerzeichen.

@@ -8,8 +8,8 @@
       1. Vorprüfungen (alle lokal, vor jeder Passwortabfrage): sauberer Arbeitsbaum, Tag v<Version> zeigt auf HEAD,
          Cargo-Version = <Version>, TRUSTED_KEYS in keys.rs nicht leer.
       2. Netz-Vorprüfungen: gh angemeldet, Tag liegt auf GitHub auf demselben Commit, Release existiert noch nicht.
-         Vorgänger = höchste veröffentlichte Version unter <Version>. Fehlt ihm Manifest oder Signatur, bricht das
-         Skript ab (außer beim allerersten signierten Release mit -FirstSignedRelease).
+         Vorgänger = höchste veröffentlichte Version unter <Version>. Fehlt er oder fehlt ihm Manifest oder
+         Signatur, bricht das Skript ab.
       3. Alle Commits seit dem letzten Release werden angezeigt; Weiter nur nach Eingabe von "geprüft".
       4. cargo deny, Tests, Release-Build, Cargo.lock unverändert. Jede fertige .exe wird geprüft: Schutzfunktionen von
          Windows eingeschaltet, keine Ordner dieses PCs (samt Benutzername) enthalten.
@@ -31,20 +31,13 @@
 
 .PARAMETER Security
     Markiert das Release als Sicherheitsupdate: min_secure wird auf diese Version gesetzt.
-
-.PARAMETER FirstSignedRelease
-    Nur für das allererste Release mit Manifest: erlaubt einen Vorgänger ohne Manifest (oder gar keinen), dann beginnt
-    min_secure bei 0.0.0 (bzw. bei dieser Version mit -Security). Wird abgelehnt, sobald irgendein Release auf GitHub
-    ein aegis-manifest.json enthält.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
     [string]$Version,
 
-    [switch]$Security,
-
-    [switch]$FirstSignedRelease
+    [switch]$Security
 )
 
 $ErrorActionPreference = 'Stop'
@@ -192,48 +185,24 @@ try {
         }
     }
 
-    $prevHasManifest = $false
-    if ($prevTag -and -not $keyChange) {
-        $hasManifest = $prev.assets -contains 'aegis-manifest.json'
-        $hasSig = $prev.assets -contains 'aegis-manifest.json.minisig'
-        if ($hasManifest -and -not $hasSig) {
-            throw "Das vorherige Release $prevTag hat ein Manifest, aber keine Signatur (aegis-manifest.json.minisig). Das ist nicht in Ordnung; erst klären."
-        }
-        $prevHasManifest = $hasManifest -and $hasSig
+    # Ohne signiertes Manifest des Vorgängers ginge min_secure verloren (es begänne wieder bei 0.0.0).
+    if (-not $prevTag) {
+        throw 'Es gibt kein vorheriges Release, aus dessen signiertem Manifest min_secure übernommen werden kann. Erst klären.'
     }
-    if ($prevHasManifest -and $FirstSignedRelease) {
-        throw "-FirstSignedRelease ist nicht erlaubt: Das vorherige Release $prevTag hat bereits ein signiertes Manifest."
-    }
-    if (-not $prevHasManifest -and -not $keyChange) {
-        $why = if ($prevTag) { "Das vorherige Release $prevTag enthält kein Manifest samt Signatur." } else { 'Es gibt kein vorheriges Release.' }
-        if (-not $FirstSignedRelease) {
-            throw "$why Ohne signiertes Vorgänger-Manifest ginge min_secure verloren (Beginn bei 0.0.0). Nur beim allerersten signierten Release mit -FirstSignedRelease erlaubt."
+    if (-not $keyChange) {
+        $missing = @('aegis-manifest.json', 'aegis-manifest.json.minisig' | Where-Object { @($prev.assets) -notcontains $_ })
+        if ($missing.Count -gt 0) {
+            throw "Dem vorherigen Release $prevTag fehlt: $($missing -join ', '). Ohne signiertes Manifest ginge min_secure verloren. Erst klären."
         }
-        if (Test-AnyReleaseHasManifest $allReleases) {
-            $with = @($allReleases | Where-Object { @($_.assets) -contains 'aegis-manifest.json' } | ForEach-Object { $_.tagName }) -join ', '
-            throw "$why -FirstSignedRelease wird abgelehnt: Diese Releases haben schon ein Manifest: $with. Das passt nicht zu einem ersten signierten Release; erst klären."
-        }
-        Write-Warning "$why Erstes signiertes Release (-FirstSignedRelease): min_secure beginnt bei 0.0.0, mit -Security bei $Version."
     }
 
     # ---------------------------------------------------------------- 3. Prüfung der Änderungen
     Write-Host ''
     Write-Host '== Änderungen seit dem letzten Release ==' -ForegroundColor Cyan
-    $reviewBase = $prevTag
-    if (-not $reviewBase) {
-        $t = & git describe --tags --abbrev=0 --match 'v*' "$Tag^" 2>$null
-        if ($LASTEXITCODE -eq 0) { $reviewBase = $t }
-    }
-    if ($reviewBase) {
-        Write-Host "Vorheriges Release: $reviewBase  ->  neu: $Tag" -ForegroundColor Cyan
-        Invoke-Native git @('-c', 'core.quotepath=off', 'log', '--format=%h %an %s', "$reviewBase..HEAD")
-        Write-Host ''
-        Invoke-Native git @('diff', '--stat', $reviewBase, 'HEAD')
-    }
-    else {
-        Write-Host 'Kein früherer Release-Tag gefunden; zeige die gesamte Historie.' -ForegroundColor Yellow
-        Invoke-Native git @('-c', 'core.quotepath=off', 'log', '--format=%h %an %s')
-    }
+    Write-Host "Vorheriges Release: $prevTag  ->  neu: $Tag" -ForegroundColor Cyan
+    Invoke-Native git @('--no-pager', '-c', 'core.quotepath=off', 'log', '--format=%h %an %s', "$prevTag..HEAD")
+    Write-Host ''
+    Invoke-Native git @('--no-pager', 'diff', '--stat', $prevTag, 'HEAD')
     Write-Host ''
     Write-Host 'Alles, was jetzt signiert wird, ist genau dieser Stand. Jeder Commit und jede Änderung oben muss von dir stammen oder von dir geprüft sein.' -ForegroundColor Yellow
     $answer = Read-Host 'Zum Fortfahren genau "geprüft" eingeben'
@@ -288,8 +257,8 @@ try {
         '--app', (Join-Path $upload 'aegis.exe'), '--updater', (Join-Path $upload 'aegis-updater.exe'))
 
     $carried = '0.0.0'
-    $carriedFrom = if ($keyChange) { 'nicht übernommen, weil der Hauptschlüssel wechselt' } else { 'Beginn (erstes signiertes Release)' }
-    if ($prevHasManifest) {
+    $carriedFrom = 'nicht übernommen, weil der Hauptschlüssel wechselt'
+    if (-not $keyChange) {
         $prevDir = Join-Path $Stage 'previous'
         New-Item -ItemType Directory -Path $prevDir | Out-Null
         Write-Host ''

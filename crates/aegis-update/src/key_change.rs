@@ -105,6 +105,23 @@ mod tests {
         assert_eq!(verify_key_change(&json, "keine Signatur", &[&rec]), None);
     }
 
+    /// Wie beim Manifest: altes Verfahren ohne Vorab-Hash, erzeugt mit `minisign -S -l`.
+    #[test]
+    fn legacy_signature_without_prehash_rejected() {
+        let pk = "RWQb+rpr13GquWTTEWBajhOoRnxfkMO0fjnQdfaRCx3r/90tuD29xEDg";
+        let sig = concat!(
+            "untrusted comment: signature from minisign secret key\n",
+            "RWQb+rpr13GquQa25zkz2WnzIAn7eLUA2hev4165mRZy7oMfssVK7gIIKLcSQbfqbM+0oOIqqBoR0GAtq07rnRjSLU7kL0qCpA8=\n",
+            "trusted comment: alt\n",
+            "N7229in4NM3GAiIAKCTxc5nBTzLmdHIogt22SBHhZkDzFS74qqOl7jF0E1+aZ5QJt3e4x8PhtW4b7GfO/if+Dw==\n",
+        );
+        let json = serde_json::to_vec(&KeyChange::new(1, pk.into())).unwrap();
+        // Gegenprobe: Die Signatur ist echt und scheitert nur am alten Verfahren.
+        let key = PublicKey::from_base64(pk).unwrap();
+        assert!(key.verify(&json, &Signature::decode(sig).unwrap(), true).is_ok());
+        assert_eq!(verify_key_change(&json, sig, &[pk]), None);
+    }
+
     #[test]
     fn signed_but_malformed_changes_are_rejected() {
         let recovery = pair();

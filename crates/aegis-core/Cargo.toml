@@ -7,10 +7,11 @@ license.workspace = true
 [dependencies]
 # zeroize: überschreibt den Startwert und die Zwischenblöcke der Ableitung auf dem Stack.
 argon2 = { version = "0.5", features = ["zeroize"] }
-# Prüfsumme im Notfallcode; steckt schon in argon2.
 blake2 = { version = "0.10", default-features = false }
 chacha20poly1305 = "0.10"
 getrandom = "0.2"
+# Vergleicht Schlüssel und PIN in gleichbleibender Zeit; steckt schon in chacha20poly1305 und argon2.
+subtle = { version = "2.6", default-features = false }
 zeroize = { version = "1.9", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -19,4 +20,5 @@ thiserror = "1"
 [target.'cfg(windows)'.dependencies]
 # CryptProtectMemory: schützt den Schlüssel der PIN-Sperre im Arbeitsspeicher.
 # CryptProtectData: schützt den gemerkten Stand des Tresors auf der Platte.
-windows-sys = { version = "0.59", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }
+# MoveFileExW: legt den Tresor an, ohne einen vorhandenen zu ersetzen.
+windows-sys = { version = "0.59", features = ["Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_Foundation"] }

@@ -7,24 +7,25 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use aegis_core::{AegisError, Backup, Unconfirmed, VaultFiles, VaultInfo};
+use aegis_core::{AegisError, Backup, Session, Unconfirmed, VaultFiles, VaultInfo};
 use aegis_ui::theme;
 use eframe::egui::{self, Align, Layout};
 use zeroize::Zeroize;
 
 use super::{
+    pin::WRONG_PIN_LENGTH,
     secret_fields::{
         forget_text_edits, keep_digits, password_input, pin_input, UNLOCK_CODE_ID, UNLOCK_CONFIRM_ID,
         UNLOCK_PASSWORD_ID, UNLOCK_PIN_ID,
     },
-    unlock::{retry_text, wait_notice, UnlockKind, Unlocked},
+    unlock::{retry_text, wait_notice, wait_text, UnlockKind, Unlocked},
     widgets::{
         field_label, lock_card, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
         LOCK_MESSAGE_GAP, LOCK_TOP,
     },
     AegisApp,
 };
-use crate::{attempts::MasterFailure, local_time, settings::LockAfter, task::Task};
+use crate::{attempts::MasterFailure, local_time, pin_rules, settings::LockAfter, task::Task};
 
 /// Steht an der Stelle des Sperrbildschirms, bis der Nutzer zurückgeht oder bestätigt.
 pub(super) enum Gate {
@@ -135,6 +136,9 @@ impl AegisApp {
             self.set_status("Bitte das Master-Passwort des Backups eingeben", true);
             return;
         }
+        if self.wrong_pin_length() {
+            return;
+        }
         let code = match self.typed_code() {
             Ok(code) => code,
             Err(problem) => return self.set_status(problem, true),
@@ -185,6 +189,15 @@ impl AegisApp {
         }
     }
 
+    /// Meldet eine PIN mit falscher Länge. Ohne PIN geht es weiter: Sehr alte Backups haben keine.
+    fn wrong_pin_length(&mut self) -> bool {
+        let wrong = !self.pin.is_empty() && !pin_rules::is_well_formed(&self.pin);
+        if wrong {
+            self.set_status(WRONG_PIN_LENGTH, true);
+        }
+        wrong
+    }
+
     fn wrong_restore_pin(&mut self, ctx: &egui::Context, now: Instant) {
         let Ok(files) = &self.files else { return };
         self.restore_attempts.begin(&attempts_key(files), now, SystemTime::now());
@@ -200,6 +213,35 @@ impl AegisApp {
             MasterFailure::Wait(_) | MasterFailure::Destroy => what.to_string(),
         };
         self.set_status(text, true);
+    }
+
+    /// Versuch mit einem Master-Passwort bei offenem Tresor. Alle Stellen zählen gemeinsam und mit denselben
+    /// Wartezeiten wie beim Wiederherstellen, damit es sich hier nicht schneller raten lässt als im
+    /// Sperrbildschirm. Nicht dessen Zähler: Den setzt schon das Entsperren mit der PIN zurück, und er kann
+    /// zum Löschen des Tresors führen. `None`: Wartezeit oder falsch, die Meldung dazu steht dann schon da.
+    pub(super) fn try_open_master<T>(
+        &mut self,
+        now: Instant,
+        attempt: impl FnOnce(&mut Session) -> Result<T, AegisError>,
+    ) -> Option<Result<T, AegisError>> {
+        let (Ok(files), Some(session)) = (&self.files, &mut self.session) else { return None };
+        let (key, clock) = (attempts_key(files), SystemTime::now());
+        self.restore_attempts.refresh(&key, now, clock);
+        if let Some(left) = self.restore_attempts.waiting(now) {
+            self.set_status(wait_text(left), true);
+            return None;
+        }
+        self.restore_attempts.begin(&key, now, clock);
+        let result = attempt(session);
+        match result {
+            Ok(_) => self.restore_attempts.clear(&key),
+            Err(AegisError::WrongPassword) => {
+                self.set_restore_failure("Falsches Master-Passwort");
+                return None;
+            }
+            Err(_) => self.restore_attempts.cancel(&key),
+        }
+        Some(result)
     }
 
     pub(super) fn show_backup(&mut self, ctx: &egui::Context, backup: Backup) {
@@ -235,6 +277,9 @@ impl AegisApp {
     }
 
     pub(super) fn confirm_vault(&mut self, ctx: &egui::Context, now: Instant) {
+        if self.wrong_pin_length() {
+            return;
+        }
         let (Ok(files), Some(Gate::Unconfirmed { vault, .. })) = (&self.files, &self.gate) else { return };
         if vault.needs_pin() {
             self.restore_attempts.refresh(&attempts_key(files), now, SystemTime::now());
@@ -254,7 +299,7 @@ impl AegisApp {
         }
     }
 
-    fn enter_restored(&mut self, ctx: &egui::Context, session: aegis_core::Session, now: Instant) {
+    fn enter_restored(&mut self, ctx: &egui::Context, session: Session, now: Instant) {
         if let Ok(files) = &self.files {
             self.restore_attempts.clear(&attempts_key(files));
         }

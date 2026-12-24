@@ -6,7 +6,7 @@
 
 use std::{
     mem::Discriminant,
-    time::{Instant, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use aegis_core::{AegisError, ExtraKeySwitch, MasterChange};
@@ -15,15 +15,17 @@ use eframe::egui::{self, Color32, RichText};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
+    pin::{PIN_BLOCKED, WRONG_PIN_LENGTH},
     restore::attempts_key,
     secret_fields::{
         code_field, forget_text_edits, grouped_code, keep_digits, password_input, pin_input, EXTRA_KEY_CODE_ID,
         EXTRA_KEY_MASTER_ID, EXTRA_KEY_PIN_ID,
     },
+    unlock::{wait_notice, wait_text},
     widgets::{setting_row, text_button, BUTTON_ROW_HEIGHT},
     AegisApp,
 };
-use crate::{attempts::countdown, task::Task};
+use crate::{pin_rules, task::Task};
 
 /// Was der Nutzer mit der Zusatznummer vorhat. Alles davon verlangt das Master-Passwort.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -141,6 +143,10 @@ impl AegisApp {
 
     fn extra_key_card(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let busy = self.extra_key.task.is_some();
+        let waiting = match self.extra_key.panel {
+            Panel::Password(plan) if !busy => self.extra_key_waiting(plan, Instant::now()),
+            _ => None,
+        };
         let form = &mut self.extra_key;
         let mut action = None;
         match &form.panel {
@@ -184,7 +190,9 @@ impl AegisApp {
                 }
                 ui.add_space(4.0);
                 let label = if busy { "Einen Moment…" } else { button };
-                if ui.add_enabled(!busy, theme::accent_button(label)).clicked() || enter {
+                if let Some(left) = waiting {
+                    wait_notice(ui, left);
+                } else if ui.add_enabled(!busy, theme::accent_button(label)).clicked() || enter {
                     action = Some(Action::Continue(plan));
                 }
             }
@@ -270,20 +278,33 @@ impl AegisApp {
         };
     }
 
-    /// Prüft das Master-Passwort im Hintergrund und bereitet den Schritt vor. Fehlversuche zählen mit
-    /// denselben Wartezeiten wie beim Wiederherstellen, damit sich hier nichts schneller raten lässt.
+    /// Verbleibende Wartezeit. Das Master-Passwort zählt mit allen Stellen, die es bei offenem Tresor
+    /// verlangen, die PIN mit dem Sperrbildschirm.
+    pub(super) fn extra_key_waiting(&self, plan: Plan, now: Instant) -> Option<Duration> {
+        self.restore_attempts.waiting(now).max(self.pin_guard.waiting(now).filter(|_| plan == Plan::Show))
+    }
+
+    /// Prüft das Master-Passwort im Hintergrund und bereitet den Schritt vor. Falsche Eingaben zählen mit
+    /// denen an anderen Stellen zusammen, damit sich hier nichts schneller raten lässt.
     pub(super) fn prepare_extra_key(&mut self, ctx: &egui::Context, plan: Plan, now: Instant) {
-        let (Ok(files), Some(session), None) = (&self.files, &self.session, &self.extra_key.task) else { return };
+        let (Ok(files), None) = (&self.files, &self.extra_key.task) else { return };
         let (key, clock) = (attempts_key(files), SystemTime::now());
         self.restore_attempts.refresh(&key, now, clock);
-        if let Some(left) = self.restore_attempts.waiting(now) {
-            return self.set_status(format!("Nächster Versuch in {}", countdown(left)), true);
+        if plan == Plan::Show && self.pin_guard.blocked() {
+            return self.set_status(PIN_BLOCKED, true);
+        }
+        if let Some(left) = self.extra_key_waiting(plan, now) {
+            return self.set_status(wait_text(left), true);
         }
         if self.extra_key.master.is_empty() {
             return self.set_status("Bitte das Master-Passwort eingeben", true);
         }
-        self.restore_attempts.begin(&key, now, clock);
+        if plan == Plan::Show && !pin_rules::is_well_formed(&self.extra_key.pin) {
+            return self.set_status(WRONG_PIN_LENGTH, true);
+        }
+        let Some(session) = &self.session else { return };
         let job = session.extra_key_job();
+        self.restore_attempts.begin(&key, now, clock);
         let kdf = self.kdf.clone();
         let master = std::mem::take(&mut self.extra_key.master);
         let pin = std::mem::take(&mut self.extra_key.pin);
@@ -305,10 +326,10 @@ impl AegisApp {
     }
 
     /// Übernimmt das Ergebnis von [`AegisApp::prepare_extra_key`].
-    pub(super) fn poll_extra_key(&mut self, ctx: &egui::Context) {
+    pub(super) fn poll_extra_key(&mut self, ctx: &egui::Context, now: Instant) {
         let Some((task, plan)) = &self.extra_key.task else { return };
         let Some(result) = task.poll() else {
-            return ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return ctx.request_repaint_after(Duration::from_millis(100));
         };
         let plan = *plan;
         self.extra_key.task = None;
@@ -318,13 +339,19 @@ impl AegisApp {
             Ok(Ok(prepared)) => {
                 self.restore_attempts.clear(&key);
                 match prepared {
-                    Prepared::Code(code) => self.extra_key.panel = Panel::Code(code),
+                    Prepared::Code(code) => {
+                        self.pin_guard.reset();
+                        self.extra_key.panel = Panel::Code(code);
+                    }
                     Prepared::Switch(switch) if plan == Plan::TurnOff => self.apply_extra_key(ctx, plan, &switch),
                     Prepared::Switch(switch) => self.extra_key.panel = Panel::WriteDown(plan, switch),
                 }
             }
             Ok(Err(AegisError::WrongPassword)) => self.set_restore_failure("Falsches Master-Passwort"),
-            Ok(Err(AegisError::WrongPin)) => self.set_restore_failure("Falsche PIN"),
+            Ok(Err(AegisError::WrongPin)) => {
+                self.restore_attempts.clear(&key); // das Master-Passwort war richtig
+                self.wrong_pin("Falsche PIN", PIN_BLOCKED, now);
+            }
             Ok(Err(e)) => {
                 self.restore_attempts.cancel(&key);
                 self.set_status(extra_key_problem(&e), true);
@@ -355,6 +382,8 @@ impl AegisApp {
             Ok(outcome) => {
                 self.close_extra_key(ctx);
                 self.extra_key.panel = Panel::Done(plan);
+                // Wie nach dem Entsperren mit dem Master-Passwort.
+                self.pin_guard.reset();
                 // Neuer Schlüssel: die PIN-Sperre enthielte sonst noch den alten.
                 self.start_pin_wrap(ctx);
                 match outcome {

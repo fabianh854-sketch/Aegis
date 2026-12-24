@@ -4,8 +4,6 @@ use aegis_core::tidy_code;
 use eframe::egui::{self, text::CCursor, text::CCursorRange, FontId, Margin};
 use zeroize::Zeroizing;
 
-use crate::pin_rules::PIN_LEN;
-
 /// Feste Ids der Master-Passwort-Felder. Ihr egui-Zustand (Undo-Verlauf mit Klartextkopien)
 /// wird über diese Ids gelöscht, sobald die App das Passwort selbst verwirft.
 pub(super) const UNLOCK_PASSWORD_ID: &str = "unlock_password";
@@ -37,9 +35,11 @@ pub(super) fn password_input<'t>(text: &'t mut String, id: &str) -> egui::TextEd
         .desired_width(f32::INFINITY)
 }
 
-/// PIN-Feld: wie das Passwortfeld, aber höchstens 6 Zeichen.
+/// PIN-Feld: wie das Passwortfeld, der Aufrufer behält nach jeder Änderung nur die Ziffern
+/// ([`keep_digits`]). Absichtlich ohne Längengrenze: Sie würde eingefügten Text still kürzen, und
+/// gespeichert würde eine andere PIN als gedacht. Zu lange PINs lehnt die Prüfung mit einer Meldung ab.
 pub(super) fn pin_input<'t>(text: &'t mut String, id: &str) -> egui::TextEdit<'t> {
-    password_input(text, id).char_limit(PIN_LEN)
+    password_input(text, id)
 }
 
 /// Entfernt alles außer Ziffern (z. B. eingefügter Text mit Leerzeichen).

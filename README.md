@@ -15,6 +15,9 @@ Aegis selbst arbeitet vollständig offline; nur der getrennte Updater (`aegis-up
 - `scripts/`: Skripte für Schlüssel, Release und Manifest-Erneuerung (PowerShell 7).
 - `docs/`: [Offene Punkte](docs/offene-punkte.md) und die Konzepte hinter größeren Änderungen (`docs/konzepte/`, Stand jeweils zum genannten Datum).
 - `deny.toml`: Prüft Lizenzen, Sicherheitslücken und verbotene Netzwerk-Crates.
+- `.github/`: Prüfungen bei Pull Requests, wöchentliche Suche nach bekannten Lücken in den Abhängigkeiten und Update-Vorschläge durch Dependabot.
+
+Sicherheitslücke gefunden? Bitte vertraulich melden, siehe [SECURITY.md](SECURITY.md).
 
 ## Installieren
 
@@ -62,8 +65,8 @@ Releases werden **lokal gebaut und signiert**, nicht in GitHub Actions. `.github
 
 1. **Einmalig:** `pwsh scripts\new-signing-key.ps1` erzeugt das Schlüsselpaar in `%USERPROFILE%\.aegis-signing\` (Passwort mit mindestens 12 Zeichen). Den ausgegebenen öffentlichen Schlüssel in `crates/aegis-update/src/keys.rs` (`TRUSTED_KEYS`) und im README unter „Download prüfen“ eintragen, beides committen. `aegis.key` zusätzlich offline sichern und nie committen. Solange `TRUSTED_KEYS` leer ist, lehnt alles ab.
 2. **Pro Release:** Version in `Cargo.toml` erhöhen, committen, Tag `vX.Y.Z` auf diesen Commit setzen und pushen, dann
-   `pwsh scripts\release.ps1 -Version X.Y.Z` (bei einem Sicherheitsupdate zusätzlich `-Security`; beim allerersten Release mit Manifest einmalig `-FirstSignedRelease`, sonst bricht das Skript ab, wenn dem Vorgänger ein signiertes Manifest fehlt).
-   Das Skript bricht ab bei schmutzigem Arbeitsbaum, falschem Tag, falscher Cargo-Version oder leerem `TRUSTED_KEYS`. Es zeigt alle Commits seit dem letzten Release und verlangt die Eingabe `geprüft`, führt `cargo deny check`, die Tests und den Release-Build aus, prüft jede fertige `.exe` (Windows-Schutzfunktionen samt Control Flow Guard an, keine Ordner deines PCs enthalten), baut Manifest, Zip und Installer, fragt das Schlüsselpasswort zweimal (für das Manifest und danach für den fertigen Installer; das Skript speichert es nie) und veröffentlicht das Release mit Installer, Zip, `.sha256`, `aegis.exe`, `aegis-updater.exe`, Manifest und Signaturen.
+   `pwsh scripts\release.ps1 -Version X.Y.Z` (bei einem Sicherheitsupdate zusätzlich `-Security`).
+   Das Skript bricht ab bei schmutzigem Arbeitsbaum, falschem Tag, falscher Cargo-Version oder leerem `TRUSTED_KEYS`, und wenn dem vorherigen Release Manifest oder Signatur fehlt. Es zeigt alle Commits seit dem letzten Release und verlangt die Eingabe `geprüft`, führt `cargo deny check`, die Tests und den Release-Build aus, prüft jede fertige `.exe` (Windows-Schutzfunktionen samt Control Flow Guard an, keine Ordner deines PCs enthalten), baut Manifest, Zip und Installer, fragt das Schlüsselpasswort zweimal (für das Manifest und danach für den fertigen Installer; das Skript speichert es nie) und veröffentlicht das Release mit Installer, Zip, `.sha256`, `aegis.exe`, `aegis-updater.exe`, Manifest und Signaturen.
 3. **Wöchentlich:** `pwsh scripts\refresh-manifest.ps1`. Manifeste laufen nach 7 Tagen ab; wird das vergessen, meldet Aegis bei allen Nutzern „Update-Status nicht bestätigt“, auch bei denen mit der neuesten Version. Das Skript signiert das Manifest des Releases mit der höchsten Version mit neuem Gültigkeitszeitraum neu (Version, Prüfsummen und `min_secure` bleiben gleich; das Skript prüft das vor dem Hochladen).
 
 **Hauptschlüssel verloren oder gestohlen?** Ein Notfallschlüssel auf einem USB-Stick bestätigt dann einen neuen. Einrichten mit `scripts\recovery-key.ps1`, im Notfall `scripts\change-main-key.ps1`; Anleitung: [docs/notfall-schluesselwechsel.md](docs/notfall-schluesselwechsel.md).
@@ -109,11 +112,13 @@ Die Ausgabe muss „Signature and comment signature verified“ enthalten und un
 
 ## Sperren und PIN
 
-- Beim Start brauchst du dein Master-Passwort. Nach dem Sperren reicht die 6-stellige PIN, höchstens 8 Stunden lang.
+- Beim Start brauchst du dein Master-Passwort. Nach dem Sperren reicht die PIN mit 6 bis 12 Ziffern, höchstens 8 Stunden lang. Bestätige sie mit Enter.
 - **Automatisch sperren:** Ohne Eingabe sperrt Aegis nach 5 Minuten, auch minimiert. In den Einstellungen kannst du 1, 3, 5, 7 oder 10 Minuten wählen und mit „Übernehmen“ bestätigen. Steht in der Einstellungsdatei etwas anderes, gelten 5 Minuten. Ganz ausschalten lässt es sich nur bis zum nächsten Start.
 - Nach je 5 falschen Eingaben wartest du, bei PIN und Master-Passwort getrennt gezählt: 60 Sekunden, 3, 10 und 30 Minuten, 2 und 8 Stunden, 1 Tag. Danach hilft statt der PIN nur noch das Master-Passwort; beim Master-Passwort bleibt es bei 1 Tag. Der Zähler des Master-Passworts übersteht einen Neustart.
+- Auch bei offenem Tresor gelten diese Wartezeiten, wenn du das Master-Passwort änderst oder damit eine neue PIN setzt. Beide Stellen zählen zusammen und löschen nie den Tresor. Falsche Eingaben der aktuellen PIN beim Ändern zählen mit denen im Sperrbildschirm zusammen.
 - Nach dem Entsperren zeigt Aegis, wie viele falsche Eingaben es vorher gab.
 - **PIN vergessen?** Entsperre mit dem Master-Passwort und setze unter Einstellungen → „PIN ändern“ mit dem Master-Passwort eine neue. Lege danach eine neue Kopie des Tresors an: Ältere Backups verlangen auf einem neuen PC weiter die alte PIN.
+- Ein neues Master-Passwort braucht mindestens 12 Zeichen. Leicht erratbare (häufige Wörter und Namen, Zahlenreihen, Tastaturmuster, auch mit Anhängseln wie „2026!“) lehnt Aegis beim Anlegen und Ändern ab. Gut sind vier zufällige Wörter. Bestehende Master-Passwörter gelten weiter.
 - Leicht erratbare PINs (Datumsangaben, Zahlenfolgen, Wiederholungen, Tastenmuster) sind verboten.
 - **Tresor löschen (standardmäßig aus):** In den Einstellungen kannst du festlegen, dass Aegis Tresor und Backup nach 5 falschen Master-Passwörtern unwiderruflich löscht. Bewahre dann eine Kopie an einem anderen Ort auf.
 
@@ -138,7 +143,7 @@ Standardmäßig aus. Eingeschaltet geht zusätzlich zum Master-Passwort eine zuf
 - **Kopien von vorher** öffnen sich weiter allein mit dem Master-Passwort. Lösche sie und lege neue an.
 - Den Code kannst du mit Master-Passwort und PIN noch einmal anzeigen, mit dem Master-Passwort wechseln oder die Zusatznummer ausschalten. Nach einem Wechsel brauchen ältere Kopien weiter den alten Code.
 - Fehlt die Nummer oder ist der Code vertippt, zählt das nicht als falsches Master-Passwort.
-- Versionen vor v0.5.0 können einen Tresor mit Zusatznummer nicht öffnen und ändern ihn nicht.
+- Versionen vor v0.4.3 können einen Tresor mit Zusatznummer nicht öffnen und ändern ihn nicht.
 
 **Grenzen:** Gegen Schadsoftware, die in deinem Windows-Konto läuft, hilft die Zusatznummer nicht. Dasselbe gilt für jemanden, der die ganze Festplatte und dein Windows-Passwort hat.
 
@@ -149,8 +154,10 @@ Läuft Aegis schon, holt ein weiterer Start das offene Fenster nach vorn, auch a
 ## Datenspeicherung
 
 Der Vault liegt unter `%APPDATA%\Aegis\vault.aegis`.
+Beim Anlegen und Speichern schreibt Aegis zuerst eine Hilfsdatei und benennt sie erst um, wenn sie vollständig ist. Geht der PC mittendrin aus, bleibt keine halbe Tresordatei zurück.
 Vor jedem Speichern wird die bisherige Datei als `vault.aegis.bak` gesichert.
+Eine Tresordatei darf höchstens 64 MB groß sein. Größere Dateien öffnet Aegis nicht und speichert sie auch nicht.
 Nach einem Wechsel des Master-Passworts oder der Zusatznummer wird auch das Backup ersetzt, damit keine Kopie mit dem alten Schlüssel bleibt.
 Den letzten Stand des Tresors merkt sich `%LOCALAPPDATA%\Aegis\vault-state.dat`. Die freiwillige Zusatznummer liegt daneben in `vault-key.dat`. Beim Deinstallieren bleiben beide Dateien, solange auch der Tresor bleibt.
-Falsche Master-Passwörter zählt `vault.aegis.tries`, falsche Eingaben beim Wiederherstellen `vault.aegis.restore.tries`; nach dem Entsperren bzw. Wiederherstellen wird die Datei gelöscht.
+Falsche Master-Passwörter zählt `vault.aegis.tries`, falsche Eingaben beim Wiederherstellen und bei offenem Tresor `vault.aegis.restore.tries`; nach dem Entsperren bzw. nach der nächsten richtigen Eingabe dort wird die Datei gelöscht.
 Die Einstellungen zu Updates, zum Löschen des Tresors und zur Zeit bis zum Sperren stehen in `%APPDATA%\Aegis\settings.json`, das Ergebnis der letzten Update-Prüfung in `%APPDATA%\Aegis\update.json`.

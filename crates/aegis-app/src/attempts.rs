@@ -53,7 +53,7 @@ impl PinGuard {
         self.failures += 1;
         let step = (self.failures / TRIES_PER_STEP) as usize;
         let in_step = self.failures % TRIES_PER_STEP;
-        if step > WAITS.len() {
+        if self.blocked() {
             return PinFailure::Blocked;
         }
         if in_step == 0 {
@@ -64,12 +64,17 @@ impl PinGuard {
         PinFailure::Retry { left: TRIES_PER_STEP - in_step, then: WAITS.get(step).copied() }
     }
 
+    /// Alle Stufen verbraucht: Nur noch das Master-Passwort hilft.
+    pub fn blocked(&self) -> bool {
+        (self.failures / TRIES_PER_STEP) as usize > WAITS.len()
+    }
+
     /// Verbleibende Wartezeit, falls gerade keine PIN angenommen wird.
     pub fn waiting(&self, now: Instant) -> Option<Duration> {
         time_left(self.wait_until, now)
     }
 
-    /// Entsperrt: von vorn zählen.
+    /// Richtige PIN oder richtiges Master-Passwort: von vorn zählen.
     pub fn reset(&mut self) {
         *self = Self::default();
     }

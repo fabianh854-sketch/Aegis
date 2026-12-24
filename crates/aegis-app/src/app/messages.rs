@@ -106,6 +106,17 @@ impl Messages {
     }
 }
 
+/// Größe eines Symbols: 1 in Ruhe, kurz etwas mehr, nachdem um `arrived` eine Meldung angekommen ist.
+pub(super) fn pulse(ctx: &egui::Context, now: Instant, arrived: Option<Instant>) -> f32 {
+    let total = motion::duration(ctx, PULSE);
+    let elapsed = arrived.map_or(f32::MAX, |at| now.saturating_duration_since(at).as_secs_f32());
+    if elapsed >= total {
+        return 1.0;
+    }
+    ctx.request_repaint();
+    1.0 + 0.28 * (elapsed / total * std::f32::consts::PI).sin()
+}
+
 /// Mitte des Symbols in der Titelleiste `title`.
 pub(super) fn mark_center(title: Rect) -> Pos2 {
     egui::pos2(title.right() - window_buttons::WIDTH - 18.0, title.center().y)
@@ -124,7 +135,7 @@ impl AegisApp {
         let open = motion::switch(&ctx, response.id.with("open"), self.messages.open);
         let in_line = if self.status.is_empty() { "" } else { self.status.as_str() };
         let alarm = motion::switch(&ctx, response.id.with("alarm"), self.messages.alarm(in_line));
-        let scale = 1.0 + 0.28 * self.pulse(&ctx, now);
+        let scale = pulse(&ctx, now, self.messages.arrived);
         let color = motion::mix(theme::MUTED, theme::TEXT, over.max(open));
         let color = motion::mix(color, theme::DANGER, alarm);
 
@@ -145,17 +156,6 @@ impl AegisApp {
         if !self.messages.open {
             response.on_hover_text("Meldungen");
         }
-    }
-
-    /// 0 in Ruhe, dazwischen kurz bis 1, nachdem eine Meldung angekommen ist.
-    fn pulse(&self, ctx: &egui::Context, now: Instant) -> f32 {
-        let total = motion::duration(ctx, PULSE);
-        let elapsed = self.messages.arrived.map_or(f32::MAX, |at| now.saturating_duration_since(at).as_secs_f32());
-        if elapsed >= total {
-            return 0.0;
-        }
-        ctx.request_repaint();
-        (elapsed / total * std::f32::consts::PI).sin()
     }
 
     /// Die Liste unter dem Symbol. Sie wächst weich aus ihm heraus und schrumpft wieder hinein.
@@ -194,14 +194,7 @@ impl AegisApp {
     }
 
     fn messages_card(&mut self, ui: &mut egui::Ui, max_height: f32) -> egui::InnerResponse<()> {
-        let shadow = egui::epaint::Shadow {
-            offset: egui::vec2(0.0, 6.0),
-            blur: 24.0,
-            spread: 0.0,
-            color: Color32::from_black_alpha(140),
-        };
-        let card =
-            theme::card().shadow(shadow).inner_margin(Margin { bottom: 4.0, ..Margin::same(theme::CARD_PADDING) });
+        let card = theme::floating_card().inner_margin(Margin { bottom: 4.0, ..Margin::same(theme::CARD_PADDING) });
         card.show(ui, |ui| {
             let width = LIST_WIDTH - 2.0 * theme::CARD_PADDING;
             ui.set_width(width);

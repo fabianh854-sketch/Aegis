@@ -10,10 +10,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::{
-    crypto::{self, KdfParams, SecretKey, KEY_LEN},
+    crypto::{self, KdfParams, SecretKey, KEY_LEN, SALT_LEN, TAG_LEN},
     error::AegisError,
     extra_key::{ExtraKey, KeyTag},
     freshness::{self, Stamp, VaultFiles, Verdict},
@@ -22,8 +23,9 @@ use crate::{
     vault::{Header, Vault, MAX_HEADER_LEN},
 };
 
-/// Größer ist kein Tresor. Schützt davor, eine falsch gewählte riesige Datei ganz einzulesen.
-const MAX_BACKUP_LEN: u64 = 64 * 1024 * 1024;
+/// Größer ist keine Tresordatei. Gilt beim Lesen, damit eine riesige Datei nicht ganz im Speicher landet, und
+/// ebenso beim Schreiben, damit Aegis nichts speichert, was es danach nicht mehr öffnet.
+const MAX_FILE_LEN: u64 = 64 * 1024 * 1024;
 
 /// Kein `Debug`, damit der Schlüssel nicht versehentlich in Logs landet.
 pub struct Session {
@@ -62,7 +64,7 @@ struct Loaded {
 
 impl Loaded {
     fn read(path: &Path, key_for: impl FnOnce(&Header) -> Result<SecretKey, AegisError>) -> Result<Loaded, AegisError> {
-        let data = fs::read(path)?;
+        let data = read_limited(path)?;
         let header = Header::parse(&data)?;
         let key = key_for(&header)?;
         let (head, content) = data.split_at(header.len());
@@ -119,6 +121,16 @@ impl<'a> Numbers<'a> {
         let number = self.find(header)?;
         crypto::derive_key(master, number.as_ref().map(ExtraKey::number), &header.salt, &header.params)
     }
+}
+
+/// Liest höchstens ein Byte über die Grenze hinaus, auch wenn die Datei währenddessen wächst.
+fn read_limited(path: &Path) -> Result<Vec<u8>, AegisError> {
+    let mut data = Vec::new();
+    fs::File::open(path)?.take(MAX_FILE_LEN + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > MAX_FILE_LEN {
+        return Err(AegisError::TooLarge);
+    }
+    Ok(data)
 }
 
 fn info(vault: &Vault) -> VaultInfo {
@@ -311,6 +323,11 @@ impl Session {
         check_master(&self.files, &self.header, &self.key, master)
     }
 
+    /// Prüft, ob `pin` die PIN dieses Tresors ist.
+    pub fn check_pin(&self, pin: &[u8]) -> Result<(), AegisError> {
+        check_pin(pin, |pin| has_pin(&self.vault, pin))
+    }
+
     /// Wechselt das Master-Passwort. `current` muss zum gehaltenen Schlüssel passen.
     /// Danach wird auch das Backup ersetzt, damit keine Kopie mit dem alten Passwort bleibt.
     /// Ist die Tresordatei geschrieben, gilt der Wechsel als erfolgt; ein Problem mit dem Backup
@@ -357,6 +374,9 @@ impl Session {
     /// Bei jedem Fehler bleibt alles beim Alten. Auch ein Absturz sperrt niemanden aus: Bis zum Schluss
     /// liegen beide Nummern auf diesem PC, und das nächste Öffnen räumt auf ([`key_store`]).
     pub fn switch_extra_key(&mut self, switch: &ExtraKeySwitch, typed: &str) -> Result<MasterChange, AegisError> {
+        if switch.replaces != self.header.salt {
+            return Err(AegisError::WrongPassword); // mit dem früheren Master-Passwort vorbereitet
+        }
         if let Some(new) = &switch.number {
             if !ExtraKey::from_code(typed)?.same(new) {
                 return Err(AegisError::CodeTypo);
@@ -368,14 +388,14 @@ impl Session {
         let data = encrypt(&switch.key, &header, &candidate)?;
 
         let (vault, store) = (&self.files.vault, &self.files.key);
-        let before = (fs::read(vault)?, key_store::load(store));
+        let before = (read_limited(vault)?, key_store::load(store));
         let during = numbers_while_switching(&before.1, self.header.tag, switch.number.as_ref());
         let written = key_store::save(store, &during)
             .and_then(|()| storage::replace(vault, &data))
             .and_then(|()| Loaded::read(vault, |_| Ok(switch.key.clone())).map(drop));
         if let Err(e) = written {
             // Erst die Datei zurück, dann die Nummern: So passt immer eine der Nummern zur Datei.
-            let unchanged = fs::read(vault).is_ok_and(|now| now == before.0);
+            let unchanged = read_limited(vault).is_ok_and(|now| now == before.0);
             if unchanged || storage::replace(vault, &before.0).is_ok() {
                 let _ = key_store::save(store, &before.1);
             }
@@ -405,7 +425,7 @@ fn numbers_while_switching(stored: &[Stored], current: Option<KeyTag>, new: Opti
 
 fn check_master(files: &VaultFiles, header: &Header, key: &SecretKey, master: &[u8]) -> Result<(), AegisError> {
     let derived = Numbers::stored(files).derive(master, header)?;
-    crypto::constant_time_eq(&derived[..], &key[..]).then_some(()).ok_or(AegisError::WrongPassword)
+    bool::from(derived[..].ct_eq(&key[..])).then_some(()).ok_or(AegisError::WrongPassword)
 }
 
 /// Bereitet Änderungen an der Zusatznummer vor. Langsam (Argon2), daher im Hintergrund aufrufen. Kein
@@ -428,7 +448,7 @@ impl ExtraKeyJob {
         let code = number.code()?;
         let header = Header::fresh(params, Some(number.tag()))?;
         let key = crypto::derive_key(master, Some(number.number()), &header.salt, &header.params)?;
-        Ok(ExtraKeySwitch { header, key, number: Some(number), code: Some(code) })
+        Ok(ExtraKeySwitch { header, key, replaces: self.header.salt, number: Some(number), code: Some(code) })
     }
 
     /// Zurück zu einem Tresor ohne Zusatznummer. Geschrieben wird noch nichts.
@@ -436,14 +456,14 @@ impl ExtraKeyJob {
         self.check(master)?;
         let header = Header::fresh(params, None)?;
         let key = crypto::derive_key(master, None, &header.salt, &header.params)?;
-        Ok(ExtraKeySwitch { header, key, number: None, code: None })
+        Ok(ExtraKeySwitch { header, key, replaces: self.header.salt, number: None, code: None })
     }
 
     /// Der Notfallcode der jetzigen Zusatznummer. Verlangt Master-Passwort und PIN.
     pub fn show_code(self, master: &[u8], pin: &[u8]) -> Result<Zeroizing<String>, AegisError> {
         self.check(master)?;
         let known = self.pin.as_ref();
-        check_pin(pin, |pin| known.is_some_and(|known| crypto::constant_time_eq(known.as_bytes(), pin)))?;
+        check_pin(pin, |pin| known.is_some_and(|known| known.as_bytes().ct_eq(pin).into()))?;
         match Numbers::stored(&self.files).find(&self.header)? {
             Some(number) => number.code(),
             None => Err(AegisError::Format), // die Oberfläche bietet das nur mit Zusatznummer an
@@ -459,6 +479,8 @@ impl ExtraKeyJob {
 pub struct ExtraKeySwitch {
     header: Header,
     key: SecretKey,
+    /// Salz des Tresors, für den das vorbereitet ist. Es wechselt mit dem Master-Passwort.
+    replaces: [u8; SALT_LEN],
     /// `None`: ausschalten.
     number: Option<ExtraKey>,
     code: Option<Zeroizing<String>>,
@@ -544,9 +566,6 @@ impl Backup {
         code: Option<&ExtraKey>,
     ) -> Result<Backup, AegisError> {
         let numbers = Numbers { files, typed: code };
-        if fs::metadata(source)?.len() > MAX_BACKUP_LEN {
-            return Err(AegisError::Format);
-        }
         let content = Loaded::with_master(source, master, numbers)?;
         if content.vault.pin.is_some() {
             check_pin(pin, |pin| has_pin(&content.vault, pin) || has_pin_now(files, master, numbers, pin))?;
@@ -606,7 +625,7 @@ fn check_pin(pin: &[u8], matches: impl FnOnce(&[u8]) -> bool) -> Result<(), Aegi
 }
 
 fn has_pin(vault: &Vault, pin: &[u8]) -> bool {
-    vault.pin.as_ref().is_some_and(|p| crypto::constant_time_eq(p.as_bytes(), pin))
+    vault.pin.as_ref().is_some_and(|p| p.as_bytes().ct_eq(pin).into())
 }
 
 /// Ist `pin` die PIN des jetzigen Tresors? Er zählt nur, wenn er selbst nicht veraltet ist.
@@ -657,9 +676,14 @@ pub enum MasterChange {
 fn encrypt(key: &[u8; KEY_LEN], header: &Header, vault: &Vault) -> Result<Vec<u8>, AegisError> {
     let encoded = header.encode();
     let plaintext = Zeroizing::new(serde_json::to_vec(vault)?);
+    let len = encoded.len() + plaintext.len() + TAG_LEN;
+    if len as u64 > MAX_FILE_LEN {
+        return Err(AegisError::VaultFull);
+    }
     let content = crypto::seal(key, &header.nonce, &encoded, &plaintext)?;
     let mut file = encoded;
     file.extend_from_slice(&content);
+    debug_assert_eq!(file.len(), len);
     Ok(file)
 }
 
@@ -744,6 +768,66 @@ mod tests {
         fs::write(&path, b"x").unwrap();
         assert!(matches!(Session::create(&files, b"master", &fast()), Err(AegisError::AlreadyExists)));
         assert_eq!(fs::read(&path).unwrap(), b"x");
+    }
+
+    /// Tresor, dessen Datei nach dem nächsten Speichern genau `len` Bytes groß wäre.
+    fn vault_of_file_len(s: &Session, len: u64) -> Vault {
+        let mut vault = with_entry("Groß");
+        vault.stamp = Some(s.next_stamp().unwrap());
+        let rest = encrypt(&s.key, &s.header, &vault).unwrap().len() as u64;
+        vault.entries[0].notes = "n".repeat((len - rest) as usize);
+        vault
+    }
+
+    #[test]
+    fn vault_that_would_not_open_again_is_not_saved() {
+        let files = temp_files("s_full");
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
+        s.commit(with_entry("A")).unwrap();
+        let before = fs::read(&files.vault).unwrap();
+        assert!(matches!(s.commit(vault_of_file_len(&s, MAX_FILE_LEN + 1)), Err(AegisError::VaultFull)));
+        assert_eq!(s.vault().entries[0].title, "A");
+        assert_eq!(fs::read(&files.vault).unwrap(), before, "die Datei bleibt, wie sie ist");
+        s.commit(with_entry("B")).unwrap();
+        assert_eq!(open(&files, b"master").unwrap().vault().entries[0].title, "B");
+    }
+
+    #[test]
+    fn files_are_read_up_to_the_limit() {
+        let path = temp_files("s_limit").vault;
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(MAX_FILE_LEN).unwrap();
+        assert_eq!(read_limited(&path).unwrap().len() as u64, MAX_FILE_LEN);
+        file.set_len(MAX_FILE_LEN + 1).unwrap();
+        assert!(matches!(read_limited(&path), Err(AegisError::TooLarge)));
+    }
+
+    /// Verlängert die Datei auf ein Byte über der Grenze; der Anfang bleibt ein gültiger Tresor.
+    fn grow_past_limit(path: &Path) {
+        fs::OpenOptions::new().write(true).open(path).unwrap().set_len(MAX_FILE_LEN + 1).unwrap();
+    }
+
+    #[test]
+    fn too_large_file_is_refused_with_password_and_pin() {
+        let files = temp_files("s_large");
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
+        let lock = s.pin_key().wrap(b"482915", &fast()).unwrap();
+        s.commit(with_entry("A")).unwrap();
+        s.commit(with_entry("B")).unwrap(); // jetzt gibt es eine Sicherung, die das Passwort öffnet
+        drop(s);
+        grow_past_limit(&files.vault);
+        assert!(matches!(Session::open(&files, b"master"), Err(AegisError::TooLarge)));
+        assert!(matches!(Session::open(&files, b"falsch"), Err(AegisError::TooLarge)));
+        assert!(matches!(lock.unlock(b"482915"), Err(AegisError::TooLarge)));
+    }
+
+    #[test]
+    fn too_large_backup_is_refused() {
+        let (files, old) = two_saves("r_large");
+        let source = files.vault.with_file_name("kopie.aegis");
+        fs::write(&source, old).unwrap();
+        grow_past_limit(&source);
+        assert!(matches!(Backup::open(&files, &source, b"master", b"482915"), Err(AegisError::TooLarge)));
     }
 
     #[test]
@@ -863,17 +947,33 @@ mod tests {
         }
     }
 
-    #[test]
-    fn opens_v1_file_written_like_v0_0_8() {
-        let files = temp_files("s_v1");
-        let path = files.vault.clone();
+    /// Schreibt `json` verschlüsselt mit dem Passwort „master“ als Tresordatei.
+    fn write_sealed(files: &VaultFiles, json: &[u8]) {
         let header = Header { params: fast(), salt: [7; 16], nonce: [9; 24], tag: None };
         let encoded = header.encode();
         let key = derive_key(b"master", None, &header.salt, &header.params).unwrap();
-        let json = serde_json::to_vec(&with_entry("Alt")).unwrap();
         let mut file = encoded.clone();
-        file.extend_from_slice(&seal(&key, &header.nonce, &encoded, &json).unwrap());
-        fs::write(&path, file).unwrap();
+        file.extend_from_slice(&seal(&key, &header.nonce, &encoded, json).unwrap());
+        fs::write(&files.vault, file).unwrap();
+    }
+
+    /// serde_json zitiert unpassende Werte im Fehlertext; der steht sonst in der Oberfläche.
+    #[test]
+    fn unreadable_content_is_not_quoted_in_the_error() {
+        let files = temp_files("s_quote");
+        for json in [r#"{"entries":"geheim"}"#, r#"{"entries":[{"title":"Bank","favorite":"geheim"}]}"#] {
+            write_sealed(&files, json.as_bytes());
+            let Err(e) = Session::open(&files, b"master") else { panic!("nicht lesbar") };
+            assert!(matches!(e, AegisError::Json));
+            assert!(!format!("{e} {e:?}").contains("geheim"), "{e} {e:?}");
+            assert!(std::error::Error::source(&e).is_none(), "auch nicht über die Ursache");
+        }
+    }
+
+    #[test]
+    fn opens_v1_file_written_like_v0_0_8() {
+        let files = temp_files("s_v1");
+        write_sealed(&files, &serde_json::to_vec(&with_entry("Alt")).unwrap());
         // Der Stand ist unbekannt: Nach der Bestätigung ist alles da und die Datei bekommt einen Stand.
         let Opened::Unknown(unknown) = Session::open(&files, b"master").unwrap() else { panic!("ohne Rückfrage") };
         assert_eq!(unknown.info(), VaultInfo { saved_at: None, entries: 1 });
@@ -1080,7 +1180,10 @@ mod tests {
         let open = |master: &[u8], pin: &[u8]| Backup::open(&files, &source, master, pin).map(|b| b.info().entries);
         assert!(matches!(open(b"falsch", b"482915"), Err(AegisError::Crypto)));
         assert!(matches!(open(b"master", b""), Err(AegisError::PinMissing)));
-        assert!(matches!(open(b"master", b"111111"), Err(AegisError::WrongPin)));
+        // Auch eine zu kurze oder zu lange PIN, die sonst passt, ist falsch.
+        for wrong in [&b"111111"[..], b"48291", b"4829150"] {
+            assert!(matches!(open(b"master", wrong), Err(AegisError::WrongPin)));
+        }
         assert_eq!(open(b"master", b"482915").unwrap(), 1);
         fs::remove_file(&files.state).unwrap(); // wie auf einem neuen PC
         assert!(matches!(open(b"master", b""), Err(AegisError::PinMissing)));

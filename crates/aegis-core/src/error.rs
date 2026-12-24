@@ -5,8 +5,9 @@ pub enum AegisError {
     #[error("Dateifehler: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("Datenfehler: {0}")]
-    Json(#[from] serde_json::Error),
+    /// Ohne den Fehler von serde_json: Dessen Text zitiert Werte aus dem entschlüsselten Tresor.
+    #[error("Datenfehler: Der Inhalt ist nicht lesbar")]
+    Json,
 
     #[error("Keine Zufallsquelle verfügbar")]
     Random,
@@ -29,6 +30,13 @@ pub enum AegisError {
 
     #[error("Ungültiges Dateiformat")]
     Format,
+
+    #[error("Die Datei ist größer als 64 MB und kann kein Tresor von Aegis sein")]
+    TooLarge,
+
+    /// Eine größere Datei ließe sich danach nicht mehr öffnen ([`AegisError::TooLarge`]).
+    #[error("Der Tresor wäre damit größer als 64 MB. Bitte kürze oder lösche etwas, zum Beispiel lange Notizen")]
+    VaultFull,
 
     #[error("Nicht unterstützte Format-Version: {0}")]
     UnsupportedVersion(u8),
@@ -80,4 +88,10 @@ pub enum AegisError {
 
     #[error("Die Zusatznummer lässt sich auf diesem PC nicht geschützt speichern")]
     ExtraKeyNotStored,
+}
+
+impl From<serde_json::Error> for AegisError {
+    fn from(_: serde_json::Error) -> Self {
+        AegisError::Json
+    }
 }

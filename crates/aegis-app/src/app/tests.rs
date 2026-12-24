@@ -15,6 +15,7 @@ use super::{
 /// Standard, solange nichts anderes gewählt ist.
 const AUTO_LOCK_AFTER: Duration = Duration::from_secs(5 * 60);
 const MASTER: &str = "Test-Master-2026!";
+const NEW_MASTER: &str = "Neues-Master-2026!";
 
 fn app(name: &str) -> (AegisApp, egui::Context) {
     let dir = std::env::temp_dir().join(format!("aegis-app-flow-{name}-{}", std::process::id()));
@@ -47,7 +48,7 @@ fn settle_at(app: &mut AegisApp, ctx: &egui::Context, now: Instant) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         app.poll_unlock_tasks(ctx, now);
-        app.poll_extra_key(ctx);
+        app.poll_extra_key(ctx, now);
         if app.pending.is_none() && app.pin_wrap.is_none() && app.extra_key.task.is_none() {
             return;
         }
@@ -371,12 +372,22 @@ fn forgot_pin_unlocks_with_master() {
 #[test]
 fn change_pin_in_settings() {
     let (mut app, ctx) = ready("change");
-    set_pin(&mut app, &ctx, Some("111222"), "739164");
-    assert_eq!(app.status, "Aktuelle PIN ist falsch");
+    for wrong in ["", "48291", "4829157391640"] {
+        set_pin(&mut app, &ctx, Some(wrong), "739164");
+        assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern", "{wrong:?}");
+    }
+    set_pin(&mut app, &ctx, Some("111222"), "123456");
+    assert_eq!(app.status, "Diese PIN ist zu leicht zu erraten (Zahlenfolge)");
+    assert_eq!(app.pin_guard.failures(), 0, "Tippfehler kosten keinen Versuch");
+    for (wrong, left) in [("111222", 4), ("4829150", 3)] {
+        set_pin(&mut app, &ctx, Some(wrong), "739164");
+        assert_eq!(app.status, format!("Aktuelle PIN ist falsch – noch {left} Versuche, dann 60 Sekunden Wartezeit"));
+    }
     assert!(app.current_pin.is_empty());
 
     set_pin(&mut app, &ctx, Some("482915"), "739164");
     assert_eq!(app.status, "PIN geändert");
+    assert_eq!(app.pin_guard.failures(), 0, "nach der richtigen PIN von vorn zählen");
     assert_eq!(app.session.as_ref().unwrap().vault().pin.as_deref(), Some("739164"));
 
     app.lock(&ctx);
@@ -384,6 +395,193 @@ fn change_pin_in_settings() {
     assert!(app.session.is_none(), "alte PIN gilt nicht mehr");
     pin(&mut app, &ctx, "739164");
     assert!(app.session.is_some(), "neue PIN entsperrt");
+}
+
+fn change_pin_at(app: &mut AegisApp, ctx: &egui::Context, current: &str, now: Instant) {
+    *app.current_pin = current.into();
+    *app.new_pin = "739164".into();
+    *app.new_pin_confirm = "739164".into();
+    app.save_pin(ctx, PinProof::CurrentPin, now);
+    settle_at(app, ctx, now);
+}
+
+/// Sonst ließe sich die PIN bei offenem Tresor schneller raten, oder Sperren gäbe neue Versuche.
+#[test]
+fn wrong_pins_count_together_in_settings_and_on_the_lock_screen() {
+    let (mut app, ctx) = ready("change-pin-shared");
+    let now = Instant::now();
+    for _ in 0..3 {
+        change_pin_at(&mut app, &ctx, "000000", now);
+    }
+    app.lock(&ctx);
+    pin_at(&mut app, &ctx, "000000", now);
+    assert_eq!(app.status, "Falsche PIN – noch 1 Versuch, dann 60 Sekunden Wartezeit");
+    master_at(&mut app, &ctx, MASTER, now);
+    assert_eq!(app.pin_guard.failures(), 0);
+
+    for _ in 0..5 {
+        change_pin_at(&mut app, &ctx, "000000", now);
+    }
+    assert_eq!(app.status, "5 falsche PINs");
+    change_pin_at(&mut app, &ctx, "482915", now);
+    assert_eq!(app.status, "Nächster Versuch in 1:00", "auch die richtige PIN muss warten");
+    app.lock(&ctx);
+    pin_at(&mut app, &ctx, "482915", now + Duration::from_secs(59));
+    assert!(app.session.is_none(), "die Wartezeit gilt auch im Sperrbildschirm");
+    pin_at(&mut app, &ctx, "482915", now + Duration::from_secs(61));
+    assert!(app.session.is_some());
+    change_pin_at(&mut app, &ctx, "482915", now + Duration::from_secs(61));
+    assert_eq!(app.status, "PIN geändert");
+}
+
+#[test]
+fn too_many_wrong_pins_in_settings_need_the_master() {
+    let (mut app, ctx) = ready("change-pin-blocked");
+    app.persisted.delete_vault_after_failures = true;
+    let mut now = Instant::now();
+    for _ in 0..40 {
+        now += app.pin_guard.waiting(now).unwrap_or_default();
+        change_pin_at(&mut app, &ctx, "000000", now);
+    }
+    let blocked = "Zu viele falsche PINs – bitte „PIN vergessen?“ wählen";
+    assert_eq!(app.status, blocked);
+    assert!(app.pin_lock.is_none(), "auch im Sperrbildschirm keine PIN mehr");
+    assert!(vault_path(&app).exists(), "falsche PINs löschen nie den Tresor");
+    now += Duration::from_secs(48 * 3600);
+    change_pin_at(&mut app, &ctx, "482915", now);
+    assert_eq!(app.status, blocked, "die richtige PIN hilft nicht mehr");
+    assert_eq!(app.pin_guard.failures(), 40);
+
+    forgotten_pin(&mut app, &ctx, MASTER, "739164", now);
+    assert_eq!(app.status, "PIN geändert");
+    assert_eq!(app.pin_guard.failures(), 0);
+    app.lock(&ctx);
+    pin(&mut app, &ctx, "739164");
+    assert!(app.session.is_some());
+}
+
+/// Wer das Master-Passwort kennt, darf danach wieder die PIN nehmen, wie nach dem Entsperren damit.
+#[test]
+fn changing_the_master_resets_wrong_pins() {
+    let (mut app, ctx) = ready("change-master-pins");
+    change_pin_at(&mut app, &ctx, "000000", Instant::now());
+    change_master(&mut app, &ctx, "falsch", NEW_MASTER, Instant::now());
+    assert_eq!(app.pin_guard.failures(), 1);
+    change_master(&mut app, &ctx, MASTER, NEW_MASTER, Instant::now());
+    assert_eq!(app.pin_guard.failures(), 0);
+}
+
+/// Die App kennt die Länge der PIN nicht. Würde sie nach sechs Ziffern von selbst entsperren, zählte jede
+/// längere PIN als falsch.
+#[test]
+fn long_pin_is_typed_completely_and_confirmed_with_enter() {
+    let (mut app, ctx) = ready_to_draw("long-pin");
+    set_pin(&mut app, &ctx, Some("482915"), "739164208517");
+    assert_eq!(app.status, "PIN geändert");
+    app.lock(&ctx);
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    type_text(&mut app, &ctx, "739164208517");
+    assert!(app.pending.is_none(), "beim Tippen startet nichts");
+    press(&mut app, &ctx, egui::Key::Enter);
+    settle(&mut app, &ctx);
+    assert!(app.session.is_some(), "{}", app.status);
+}
+
+/// Fügt `text` in das Feld mit dieser Id ein, wie mit Strg+V.
+fn paste(app: &mut AegisApp, ctx: &egui::Context, id: &str, text: &str) {
+    ctx.memory_mut(|m| m.request_focus(egui::Id::new(id)));
+    frame(app, ctx, Instant::now(), vec![]);
+    frame(app, ctx, Instant::now(), vec![egui::Event::Paste(text.into())]);
+}
+
+/// Eine eingefügte PIN wird nie still gekürzt: Der Nutzer wüsste sonst nicht, welche PIN gilt.
+#[test]
+fn pasted_pin_is_saved_completely_or_not_at_all() {
+    let (mut app, ctx) = app("paste-setup");
+    theme::install_fonts(&ctx);
+    master(&mut app, &ctx, MASTER);
+    for id in ["new_pin", "new_pin_confirm"] {
+        paste(&mut app, &ctx, id, "4829 1573 9164 5");
+    }
+    app.save_pin(&ctx, PinProof::FirstSetup, Instant::now());
+    assert_eq!(app.status, "Die PIN muss aus 6 bis 12 Ziffern bestehen");
+    assert!(app.needs_pin());
+
+    app.new_pin.clear();
+    app.new_pin_confirm.clear();
+    for id in ["new_pin", "new_pin_confirm"] {
+        paste(&mut app, &ctx, id, " 4829 1573 9164 ");
+    }
+    app.save_pin(&ctx, PinProof::FirstSetup, Instant::now());
+    settle(&mut app, &ctx);
+    assert_eq!(app.session.as_ref().unwrap().vault().pin.as_deref(), Some("482915739164"));
+    assert_eq!(text_edit_states(&ctx), 0, "kein Rest im Undo-Verlauf");
+
+    app.nav = Nav::Settings;
+    app.show_pin_form = true;
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    for (id, text) in
+        [("current_pin", "4829 1573 9164"), ("new_pin", "7391-6420-8517"), ("new_pin_confirm", "7391-6420-8517")]
+    {
+        paste(&mut app, &ctx, id, text);
+    }
+    app.save_pin(&ctx, PinProof::CurrentPin, Instant::now());
+    settle(&mut app, &ctx);
+    assert_eq!(app.session.as_ref().unwrap().vault().pin.as_deref(), Some("739164208517"));
+
+    app.lock(&ctx);
+    paste(&mut app, &ctx, "unlock_pin", "7391 6420 8517");
+    press(&mut app, &ctx, egui::Key::Enter);
+    settle(&mut app, &ctx);
+    assert!(app.session.is_some(), "{}", app.status);
+}
+
+/// Eine PIN mit falscher Länge kann nicht stimmen und kostet deshalb nirgends einen Versuch.
+#[test]
+fn too_long_pin_is_refused_without_an_attempt() {
+    let long = "4829 1573 9164 5";
+    let (mut app, ctx, copy) = with_copy("long-paste");
+    theme::install_fonts(&ctx);
+    paste(&mut app, &ctx, "unlock_pin", long);
+    press(&mut app, &ctx, egui::Key::Enter);
+    assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern");
+    assert!(app.pending.is_none());
+    assert_eq!(app.pin_guard.failures(), 0);
+
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "4829157391645"), Instant::now());
+    assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern");
+    assert_eq!((app.master_attempts.count(), app.restore_attempts.count()), (0, 0));
+    app.close_gate(&ctx);
+
+    fs::remove_file(&app.files.as_ref().unwrap().state).unwrap();
+    app.pin_lock = None;
+    master(&mut app, &ctx, MASTER);
+    assert!(matches!(app.gate, Some(Gate::Unconfirmed { .. })));
+    paste(&mut app, &ctx, "unlock_pin", long);
+    app.confirm_vault(&ctx, Instant::now());
+    assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern");
+    assert_eq!(app.restore_attempts.count(), 0);
+    app.pin.clear();
+    paste(&mut app, &ctx, "unlock_pin", "4829 15");
+    app.confirm_vault(&ctx, Instant::now());
+    assert!(app.session.is_some(), "{}", app.status);
+}
+
+#[test]
+fn too_short_pin_costs_no_attempt_and_keeps_the_field_ready() {
+    let (mut app, ctx) = ready_to_draw("short-pin");
+    app.lock(&ctx);
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    type_text(&mut app, &ctx, "48291");
+    press(&mut app, &ctx, egui::Key::Enter);
+    assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern");
+    assert!(app.pending.is_none());
+    assert_eq!(app.pin_guard.failures(), 0);
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    type_text(&mut app, &ctx, "5");
+    press(&mut app, &ctx, egui::Key::Enter);
+    settle(&mut app, &ctx);
+    assert!(app.session.is_some(), "{}", app.status);
 }
 
 #[test]
@@ -406,15 +604,44 @@ fn restart_always_asks_for_master_and_keeps_pin() {
 #[test]
 fn changed_master_password_rebuilds_pin_lock() {
     let (mut app, ctx) = ready("master");
-    *app.current_master = MASTER.into();
-    *app.new_master = "Neues-Master-2026!".into();
-    *app.new_master_confirm = "Neues-Master-2026!".into();
-    app.change_master(&ctx);
-    settle(&mut app, &ctx);
+    change_master(&mut app, &ctx, MASTER, NEW_MASTER, Instant::now());
     assert!(app.pin_lock.is_some());
     app.lock(&ctx);
     pin(&mut app, &ctx, "482915");
     assert!(app.session.is_some(), "PIN funktioniert mit dem neuen Schlüssel");
+}
+
+#[test]
+fn guessable_master_password_creates_no_vault() {
+    let (mut app, ctx) = app("schwach-anlegen");
+    master(&mut app, &ctx, "123456789012");
+    assert!(app.session.is_none());
+    assert!(!app.files.as_ref().unwrap().vault.exists());
+    assert_eq!(app.status, unlock::GUESSABLE_MASTER);
+}
+
+#[test]
+fn guessable_new_master_password_changes_nothing() {
+    let (mut app, ctx) = ready("schwach-aendern");
+    *app.current_master = MASTER.into();
+    *app.new_master = "Passwort1234".into();
+    *app.new_master_confirm = "Passwort1234".into();
+    app.change_master(&ctx, Instant::now());
+    assert_eq!(app.status, unlock::GUESSABLE_MASTER);
+    app.lock(&ctx);
+    app.pin_lock = None;
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_some(), "das bisherige Passwort gilt weiter");
+}
+
+/// Tresore aus der Zeit vor der Sperrliste müssen aufgehen, auch mit einem schwachen Passwort.
+#[test]
+fn existing_vault_with_a_guessable_master_password_still_opens() {
+    let (mut app, ctx) = app("schwach-alt");
+    let files = app.files.clone().unwrap();
+    drop(Session::create(&files, b"123456789012", &app.kdf).unwrap());
+    master(&mut app, &ctx, "123456789012");
+    assert!(app.session.is_some(), "{}", app.status);
 }
 
 #[test]
@@ -1092,7 +1319,12 @@ fn copy_buttons_beside_the_fields_use_the_protected_clipboard() {
 
 /// Alle Texte im Fenster.
 fn drawn_texts(app: &mut AegisApp, ctx: &egui::Context) -> Vec<String> {
-    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+    texts_at(app, ctx, 560.0)
+}
+
+/// Wie [`drawn_texts`] in einem Fenster dieser Höhe, damit auch der untere Teil langer Seiten zu sehen ist.
+fn texts_at(app: &mut AegisApp, ctx: &egui::Context, height: f32) -> Vec<String> {
+    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, height)));
     let input = egui::RawInput { screen_rect, ..Default::default() };
     all_texts(&ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes)
 }
@@ -1161,6 +1393,71 @@ fn update_check_is_announced_only_once() {
         assert_eq!(count(&texts, updates::CHECKING_NOTICE), 0, "{texts:?}");
         assert_eq!(count(&texts, title), 1, "{texts:?}");
         app.update_open = false;
+    }
+}
+
+/// Aegis nach dem Neustart durch „Aktualisieren“: gesperrt und ohne Prüfung beim Start.
+fn restarted_without_update(name: &str, found: UpdateStatus) -> (AegisApp, egui::Context, Instant) {
+    let (app, ctx) = ready_to_animate(name);
+    let mut app = app_at(app.files.clone());
+    let start = Instant::now();
+    app.report_nothing_installed(found);
+    (app, ctx, start)
+}
+
+#[test]
+fn a_click_on_update_that_installs_nothing_is_answered_at_the_symbol() {
+    let (mut app, ctx, start) = restarted_without_update("nothing-current", UpdateStatus::None { checked_at: 1 });
+    let line = |app: &mut AegisApp, now| {
+        let texts = placed_texts(app, &ctx, now).into_iter();
+        texts.filter(|(t, _)| t == "Kein Update installiert: Aegis ist aktuell").map(|(_, rect)| rect).next()
+    };
+    let ms = Duration::from_millis;
+    let mut last = line(&mut app, start + STATUS_VISIBLE_FOR - ms(100)).expect("steht neben dem Symbol");
+    assert!(last.left() > UPDATE_SYMBOL_LOCKED.x + SYMBOL_SIZE / 2.0, "{last:?}");
+    assert!((last.center().y - UPDATE_SYMBOL_LOCKED.y).abs() < 1.0, "auf seiner Höhe: {last:?}");
+    assert!(app.status.is_empty(), "beim Formular steht nichts");
+
+    // Danach gleitet sie hinein wie die Meldungen in der Titelleiste.
+    let until = start + STATUS_VISIBLE_FOR;
+    for k in 1..9 {
+        let rect = line(&mut app, until + ms(45 * k)).expect("noch unterwegs");
+        assert!(rect.width() < last.width(), "wird immer kleiner: {rect:?}");
+        let distance = |r: Rect| r.center().distance(UPDATE_SYMBOL_LOCKED);
+        assert!(distance(rect) < distance(last), "kommt näher: {rect:?}");
+        last = rect;
+    }
+    assert_eq!(line(&mut app, until + ms(600)), None);
+    assert_eq!(line(&mut app, until + ms(700)), None, "kommt nicht wieder");
+    master(&mut app, &ctx, MASTER);
+    assert!(app.messages.texts().is_empty(), "gelesen und erledigt");
+}
+
+#[test]
+fn an_open_or_rejected_update_stays_in_the_list_after_unlocking() {
+    let version = "9.9.9".parse().unwrap();
+    for (name, found, short, part) in [
+        (
+            "nothing-open",
+            UpdateStatus::Unconfirmed { checked_at: 1 },
+            "Kein Update installiert: Update-Status nicht bestätigt",
+            "Ob es ein Update gibt, ist offen",
+        ),
+        (
+            "nothing-bad",
+            UpdateStatus::Rejected { checked_at: 1, version, reason: "Signatur".into() },
+            "Kein Update installiert: Update nicht verifiziert",
+            "v9.9.9",
+        ),
+    ] {
+        let (mut app, ctx, start) = restarted_without_update(name, found);
+        let shown = placed_texts(&mut app, &ctx, start + ERROR_VISIBLE_FOR - Duration::from_millis(100));
+        assert!(shown.iter().any(|(t, _)| t == short), "{shown:?}");
+        assert!(app.error_at.is_none(), "das Passwortfeld wackelt nur nach einer falschen Eingabe");
+        // Entsperrt steht nichts mehr daneben, die Erklärung ist in der Liste.
+        master(&mut app, &ctx, MASTER);
+        assert!(!has(&drawn_texts(&mut app, &ctx), short));
+        assert!(app.messages.texts().iter().any(|t| t.contains(part)), "{:?}", app.messages.texts());
     }
 }
 
@@ -1309,6 +1606,25 @@ fn older_file_is_refused_with_master_and_with_pin() {
         assert!(app.status.starts_with("Diese Tresordatei ist veraltet"), "{}", app.status);
     }
     assert_eq!(app.master_attempts.count(), 0, "das Passwort war richtig");
+}
+
+/// Sonst könnte eine vertauschte Datei Wartezeiten auslösen oder bis zum Löschen des Tresors führen.
+#[test]
+fn too_large_file_is_reported_and_costs_no_attempt() {
+    let (mut app, ctx, copy) = with_copy("too-large");
+    for path in [&copy, &vault_path(&app)] {
+        fs::OpenOptions::new().write(true).open(path).unwrap().set_len(64 * 1024 * 1024 + 1).unwrap();
+    }
+    pin(&mut app, &ctx, "482915");
+    assert!(app.session.is_none());
+    assert!(app.status.starts_with("Die Datei ist größer als 64 MB"), "{}", app.status);
+    assert_eq!(app.pin_guard.failures(), 0, "die PIN war richtig");
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_none());
+    assert!(app.status.starts_with("Die Datei ist größer als 64 MB"), "{}", app.status);
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), Instant::now());
+    assert!(app.status.starts_with("Die Datei ist größer als 64 MB"), "{}", app.status);
+    assert_eq!((app.master_attempts.count(), app.restore_attempts.count()), (0, 0), "das Passwort war richtig");
 }
 
 #[test]
@@ -1622,6 +1938,116 @@ fn forgotten_pin_needs_the_right_master_and_waits_after_five_failures() {
     assert!(vault_path(&app).exists(), "hier wird nie der Tresor gelöscht");
     forgotten_pin(&mut app, &ctx, MASTER, "739164", now + Duration::from_secs(61));
     assert_eq!(app.status, "PIN geändert");
+}
+
+fn change_master(app: &mut AegisApp, ctx: &egui::Context, current: &str, new: &str, now: Instant) {
+    *app.current_master = current.into();
+    *app.new_master = new.into();
+    *app.new_master_confirm = new.into();
+    app.change_master(ctx, now);
+    settle(app, ctx);
+}
+
+#[test]
+fn changing_the_master_waits_after_five_wrong_passwords() {
+    let (mut app, ctx) = ready("change-master-wrong");
+    app.persisted.delete_vault_after_failures = true;
+    let now = Instant::now();
+    change_master(&mut app, &ctx, "", NEW_MASTER, now);
+    change_master(&mut app, &ctx, "falsch", "zu kurz", now);
+    assert_eq!((app.status.as_str(), app.restore_attempts.count()), ("Mindestens 12 Zeichen", 0));
+
+    for left in ["4 Versuche", "3 Versuche", "2 Versuche", "1 Versuch"] {
+        change_master(&mut app, &ctx, "falsch", NEW_MASTER, now);
+        assert_eq!(app.status, format!("Falsches Master-Passwort – noch {left}, dann 60 Sekunden Wartezeit"));
+        assert!(app.current_master.is_empty(), "ein zweiter Klick darf keinen Versuch verbrauchen");
+    }
+    change_master(&mut app, &ctx, "falsch", NEW_MASTER, now);
+    change_master(&mut app, &ctx, MASTER, NEW_MASTER, now);
+    assert_eq!(app.status, "Nächster Versuch in 1:00", "auch das richtige Passwort muss warten");
+    assert_eq!(app.restore_attempts.count(), 5, "während der Wartezeit zählt nichts");
+    assert!(app.session.as_ref().unwrap().check_master(MASTER.as_bytes()).is_ok());
+    assert_eq!(app.master_attempts.count(), 0);
+    assert!(vault_path(&app).exists(), "hier wird nie der Tresor gelöscht");
+
+    change_master(&mut app, &ctx, MASTER, NEW_MASTER, now + Duration::from_secs(61));
+    assert_eq!(app.status, "Master-Passwort geändert");
+    assert!(app.session.as_ref().unwrap().check_master(NEW_MASTER.as_bytes()).is_ok());
+    assert_eq!(app.restore_attempts.count(), 0);
+}
+
+/// Sonst gäbe es an jeder Stelle eigene Versuche, oder Sperren und Neustart sparten das Warten.
+#[test]
+fn wrong_masters_in_an_open_vault_count_together_and_stay() {
+    let (mut app, ctx) = ready("change-master-shared");
+    let now = Instant::now();
+    for _ in 0..3 {
+        change_master(&mut app, &ctx, "falsch", NEW_MASTER, now);
+    }
+    app.lock(&ctx);
+    pin(&mut app, &ctx, "482915");
+    for _ in 0..2 {
+        forgotten_pin(&mut app, &ctx, "falsch", "739164", now);
+    }
+    change_master(&mut app, &ctx, MASTER, NEW_MASTER, now);
+    assert_eq!(app.status, "Nächster Versuch in 1:00");
+
+    let mut app = app_at(app.files.clone());
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_some(), "Entsperren bleibt möglich");
+    change_master(&mut app, &ctx, MASTER, NEW_MASTER, Instant::now());
+    assert!(app.status.starts_with("Nächster Versuch in "), "{}", app.status);
+}
+
+/// Liegt es nicht am Passwort, kostet es keinen Versuch.
+#[test]
+fn failed_save_while_changing_the_master_is_no_attempt() {
+    let (mut app, ctx) = ready("change-master-io");
+    let vault = vault_path(&app);
+    fs::remove_file(&vault).unwrap();
+    fs::create_dir(&vault).unwrap(); // Ordner statt Datei: Schreiben scheitert
+    change_master(&mut app, &ctx, MASTER, NEW_MASTER, Instant::now());
+    assert!(app.status.starts_with("Speichern fehlgeschlagen"), "{}", app.status);
+    assert_eq!(app.restore_attempts.count(), 0);
+}
+
+#[test]
+fn settings_show_the_wait_instead_of_the_save_button() {
+    let (mut app, ctx) = ready_to_draw("change-master-notice");
+    app.nav = Nav::Settings;
+    let waits = |texts: &[String]| texts.iter().any(|t| t.starts_with("Nächster Versuch in "));
+    app.show_master_form = true;
+    let texts = texts_at(&mut app, &ctx, 1200.0);
+    assert!(has(&texts, "Speichern") && !waits(&texts), "{texts:?}");
+    for _ in 0..5 {
+        change_master(&mut app, &ctx, "falsch", NEW_MASTER, Instant::now());
+    }
+    let texts = texts_at(&mut app, &ctx, 1200.0);
+    assert!(!has(&texts, "Speichern") && waits(&texts), "{texts:?}");
+
+    // „PIN vergessen?“ zählt mit, die aktuelle PIN ist davon nicht betroffen.
+    (app.show_master_form, app.show_pin_form) = (false, true);
+    let texts = texts_at(&mut app, &ctx, 1200.0);
+    assert!(has(&texts, "Speichern") && !waits(&texts), "{texts:?}");
+    app.pin_forgotten = true;
+    let texts = texts_at(&mut app, &ctx, 1200.0);
+    assert!(!has(&texts, "Speichern") && waits(&texts), "{texts:?}");
+}
+
+#[test]
+fn settings_show_the_wait_for_the_current_pin() {
+    let (mut app, ctx) = ready_to_draw("change-pin-notice");
+    (app.nav, app.show_pin_form) = (Nav::Settings, true);
+    for _ in 0..5 {
+        change_pin_at(&mut app, &ctx, "000000", Instant::now());
+    }
+    let waits = |texts: &[String]| texts.iter().any(|t| t.starts_with("Nächster Versuch in "));
+    let texts = texts_at(&mut app, &ctx, 1200.0);
+    assert!(!has(&texts, "Speichern") && waits(&texts), "{texts:?}");
+    // Mit dem Master-Passwort geht es sofort weiter.
+    app.pin_forgotten = true;
+    let texts = texts_at(&mut app, &ctx, 1200.0);
+    assert!(has(&texts, "Speichern") && !waits(&texts), "{texts:?}");
 }
 
 #[test]
@@ -2019,6 +2445,39 @@ fn place(shapes: &[egui::epaint::ClippedShape], text: &str) -> Rect {
     line
 }
 
+#[test]
+fn the_encryption_card_is_as_flat_as_its_icon() {
+    let (mut app, ctx) = ready_to_draw("encryption-card");
+    app.nav = Nav::Settings;
+    // Höher als das echte Fenster, damit die ganze Seite ohne Scrollen zu sehen ist.
+    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 1000.0)));
+    let mut shapes = Vec::new();
+    for _ in 0..2 {
+        let input = egui::RawInput { screen_rect, ..Default::default() };
+        shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
+    }
+    let texts = ["Dein Tresor ist verschlüsselt", "vault.aegis · v1", "Argon2id", "XChaCha20-Poly1305"];
+    let [title, file, kdf, cipher] = texts.map(|text| place(&shapes, text));
+    let card = shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.fill == theme::SURFACE && r.rect.contains_rect(title) => Some(r.rect),
+        _ => None,
+    });
+    let card = card.expect("Karte");
+    assert_eq!(card.height(), 72.0, "Symbol mit 40 px und zweimal 16 px Rand");
+    assert!((title.top() - card.top() - (card.bottom() - file.bottom())).abs() < 1.5, "{title:?} {file:?} {card:?}");
+    for tag in [kdf, cipher] {
+        assert!((tag.center().y - card.center().y).abs() < 1.0, "{tag:?} {card:?}");
+        let border = tag.expand2(egui::vec2(10.0, (26.0 - tag.height()) / 2.0));
+        let drawn = shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Rect(r) => r.rect.min.distance(border.min) < 1.0 && r.rect.max.distance(border.max) < 1.0,
+            _ => false,
+        });
+        assert!(drawn, "Rahmen {border:?}");
+    }
+    // 16 px Rand der Karte und 10 px im Schild.
+    assert!((card.right() - cipher.right() - 26.0).abs() < 1.0 && kdf.right() < cipher.left(), "{kdf:?} {cipher:?}");
+}
+
 /// Findet die Prüfung genau beim Klick auf „Überspringen“ ein Update, darf es nicht starten.
 #[test]
 fn a_late_click_on_skip_never_starts_the_update() {
@@ -2153,7 +2612,7 @@ fn lock_screens_are_centered_except_for_field_labels_and_cards() {
     assert_eq!(off_center(&mut first, &ctx), ["Master-Passwort (mind. 12 Zeichen)", "Passwort bestätigen"]);
     master(&mut first, &ctx, MASTER);
     assert!(first.needs_pin());
-    assert_eq!(off_center(&mut first, &ctx), ["PIN (6 Ziffern)", "PIN bestätigen"]);
+    assert_eq!(off_center(&mut first, &ctx), ["PIN (6 bis 12 Ziffern)", "PIN bestätigen"]);
 
     let (mut app, ctx, copy) = with_copy("center");
     app.set_status("Falsche PIN – noch 4 Versuche, dann 60 Sekunden Wartezeit", true);
@@ -2326,11 +2785,15 @@ fn many_messages_stay_inside_the_window() {
 
 /// Trägt das Master-Passwort (und für `Show` die PIN) ein und wartet auf den Hintergrund-Job.
 fn prepare(app: &mut AegisApp, ctx: &egui::Context, plan: Plan, master: &str, pin: &str) {
+    prepare_at(app, ctx, plan, master, pin, Instant::now());
+}
+
+fn prepare_at(app: &mut AegisApp, ctx: &egui::Context, plan: Plan, master: &str, pin: &str, now: Instant) {
     app.extra_key.panel = Panel::Password(plan);
     *app.extra_key.master = master.into();
     *app.extra_key.pin = pin.into();
-    app.prepare_extra_key(ctx, plan, Instant::now());
-    settle(app, ctx);
+    app.prepare_extra_key(ctx, plan, now);
+    settle_at(app, ctx, now);
 }
 
 /// Schaltet die Zusatznummer ein oder wechselt sie und gibt den Notfallcode zurück.
@@ -2395,9 +2858,11 @@ fn extra_key_is_switched_on_only_after_typing_the_code() {
 #[test]
 fn code_can_be_shown_renewed_and_switched_off() {
     let (mut app, ctx, code) = with_extra_key("extra-manage");
-    prepare(&mut app, &ctx, Plan::Show, MASTER, "");
-    assert_eq!(app.status, "Bitte auch die PIN eingeben");
-    assert_eq!(app.restore_attempts.count(), 0);
+    for pin in ["", "48291"] {
+        prepare(&mut app, &ctx, Plan::Show, MASTER, pin);
+        assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern");
+        assert_eq!((app.restore_attempts.count(), app.pin_guard.failures()), (0, 0));
+    }
     prepare(&mut app, &ctx, Plan::Show, MASTER, "000000");
     assert_eq!(app.status, "Falsche PIN – noch 4 Versuche, dann 60 Sekunden Wartezeit");
     prepare(&mut app, &ctx, Plan::Show, MASTER, "482915");
@@ -2415,6 +2880,70 @@ fn code_can_be_shown_renewed_and_switched_off() {
     app.lock(&ctx);
     pin(&mut app, &ctx, "482915");
     assert_eq!(titles(&app), ["Bank"], "die PIN gilt auch nach dem Wechsel");
+}
+
+/// Sonst gäbe „Notfallcode anzeigen“ zusätzliche Versuche, die PIN zu raten.
+#[test]
+fn wrong_pins_for_the_code_count_with_all_others() {
+    let (mut app, ctx, _) = with_extra_key("extra-pin-shared");
+    let mut now = Instant::now();
+    for _ in 0..3 {
+        prepare_at(&mut app, &ctx, Plan::Show, MASTER, "000000", now);
+    }
+    assert_eq!((app.pin_guard.failures(), app.restore_attempts.count()), (3, 0), "das Master-Passwort war richtig");
+    change_pin_at(&mut app, &ctx, "000000", now);
+    assert_eq!(app.status, "Aktuelle PIN ist falsch – noch 1 Versuch, dann 60 Sekunden Wartezeit");
+    prepare_at(&mut app, &ctx, Plan::Show, MASTER, "000000", now);
+    prepare_at(&mut app, &ctx, Plan::Show, MASTER, "482915", now);
+    assert_eq!(app.status, "Nächster Versuch in 1:00", "auch die richtige PIN muss warten");
+    now += Duration::from_secs(61);
+    prepare_at(&mut app, &ctx, Plan::Show, MASTER, "482915", now);
+    assert!(matches!(app.extra_key.panel, Panel::Code(_)), "{}", app.status);
+    assert_eq!(app.pin_guard.failures(), 0);
+
+    for _ in 0..40 {
+        now += app.pin_guard.waiting(now).unwrap_or_default();
+        prepare_at(&mut app, &ctx, Plan::Show, MASTER, "000000", now);
+    }
+    assert!(app.pin_guard.blocked() && app.pin_lock.is_none());
+    prepare_at(&mut app, &ctx, Plan::Show, MASTER, "482915", now);
+    assert_eq!(app.status, "Zu viele falsche PINs – bitte „PIN vergessen?“ wählen");
+    // Umschalten braucht keine PIN, nur das Master-Passwort. Danach gilt auch die PIN wieder.
+    new_code(&mut app, &ctx, Plan::Renew);
+    assert_eq!(app.pin_guard.failures(), 0);
+    app.lock(&ctx);
+    pin(&mut app, &ctx, "482915");
+    assert!(app.session.is_some());
+}
+
+/// Der vorbereitete Schlüssel gehört noch zum alten Master-Passwort.
+#[test]
+fn changing_the_master_discards_a_prepared_code() {
+    let (mut app, ctx) = ready("extra-stale");
+    prepare(&mut app, &ctx, Plan::TurnOn, MASTER, "");
+    assert!(matches!(app.extra_key.panel, Panel::WriteDown(..)));
+    change_master(&mut app, &ctx, MASTER, NEW_MASTER, Instant::now());
+    assert_eq!(app.status, "Master-Passwort geändert");
+    assert!(matches!(app.extra_key.panel, Panel::Closed));
+}
+
+/// Während der Wartezeit steht die Restzeit an der Stelle des Knopfs, wie in den anderen Formularen.
+#[test]
+fn waiting_replaces_the_button_of_the_extra_key() {
+    let (mut app, ctx) = ready_to_draw("extra-wait");
+    app.nav = Nav::Settings;
+    let now = Instant::now();
+    for _ in 0..5 {
+        prepare_at(&mut app, &ctx, Plan::TurnOn, "falsch", "", now);
+    }
+    assert_eq!(app.extra_key_waiting(Plan::TurnOn, now), Some(Duration::from_secs(60)));
+    assert_eq!(app.extra_key_waiting(Plan::Show, now), Some(Duration::from_secs(60)));
+    app.restore_attempts = MasterAttempts::default();
+    for _ in 0..5 {
+        app.pin_guard.fail(now);
+    }
+    assert_eq!(app.extra_key_waiting(Plan::TurnOn, now), None, "ohne PIN keine Wartezeit der PIN");
+    assert_eq!(app.extra_key_waiting(Plan::Show, now), Some(Duration::from_secs(60)));
 }
 
 /// Sperren und das Verlassen der Einstellungen lassen vom Notfallcode nichts zurück.

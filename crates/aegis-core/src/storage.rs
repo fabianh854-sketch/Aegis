@@ -79,20 +79,42 @@ fn write_with(path: &Path, data: &[u8], keep_as: Option<&Path>) -> Result<(), Ae
     Ok(())
 }
 
-/// Legt `path` neu an. Existiert die Datei schon, wird nichts geschrieben (`AlreadyExists`).
+/// Legt `path` neu an. Existiert die Datei schon, bleibt sie unberührt (`AlreadyExists`).
+/// Unter ihrem Namen erscheint sie erst, wenn sie vollständig auf der Platte ist.
 pub(crate) fn create_new(path: &Path, data: &[u8]) -> Result<(), AegisError> {
-    let mut file = match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(AegisError::AlreadyExists),
-        Err(e) => return Err(e.into()),
-    };
-    let result = file.write_all(data).and_then(|()| file.sync_all());
-    if let Err(e) = result {
-        drop(file);
-        let _ = fs::remove_file(path); // halbe Datei nicht liegen lassen
-        return Err(e.into());
+    let tmp = write_temp(path, data)?;
+    rename_new(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp); // Aufräumen; der eigentliche Fehler geht an den Aufrufer
+        match e.kind() {
+            io::ErrorKind::AlreadyExists => AegisError::AlreadyExists,
+            _ => e.into(),
+        }
+    })
+}
+
+/// Benennt `from` in einem Schritt um, aber nur, wenn es `to` noch nicht gibt. `fs::rename` würde eine
+/// vorhandene Datei ersetzen, und vorher nachzusehen ließe eine Lücke.
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+
+    let wide = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: Beide Zeiger zeigen auf nullterminierte Puffer, die den Aufruf überleben, und werden nur gelesen.
+    // Ohne MOVEFILE_REPLACE_EXISTING schlägt der Aufruf fehl, wenn es das Ziel schon gibt.
+    let ok = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// Nur für Tests außerhalb von Windows: Ein zweiter Name entsteht nur, wenn er noch frei ist.
+#[cfg(not(windows))]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    fs::hard_link(from, to)?;
+    fs::remove_file(from)
 }
 
 /// Macht den Tresor unbrauchbar und löscht ihn: Datei, Backup, ersetzte Datei, liegen gebliebene Temp-Dateien
@@ -182,6 +204,13 @@ pub(crate) mod tests {
         }
     }
 
+    fn names_in(dir: &Path) -> Vec<String> {
+        let names = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<_> = names.collect();
+        names.sort();
+        names
+    }
+
     #[test]
     fn first_write_creates_no_backup() {
         let path = temp_dir("first").join("vault.aegis");
@@ -219,6 +248,7 @@ pub(crate) mod tests {
         std::fs::write(&path, b"alt").unwrap();
         assert!(matches!(create_new(&path, b"neu"), Err(AegisError::AlreadyExists)));
         assert_eq!(std::fs::read(&path).unwrap(), b"alt");
+        assert_eq!(names_in(path.parent().unwrap()), ["vault.aegis"]);
     }
 
     #[test]
@@ -226,6 +256,46 @@ pub(crate) mod tests {
         let path = temp_dir("createfresh").join("vault.aegis");
         create_new(&path, b"neu").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"neu");
+        assert_eq!(names_in(path.parent().unwrap()), ["vault.aegis"]);
+    }
+
+    /// Wer die Datei sieht, sieht sie ganz. So bleibt auch dann keine halbe Datei, wenn der PC
+    /// mittendrin ausgeht.
+    #[test]
+    fn create_new_never_shows_an_incomplete_file() {
+        let path = temp_dir("complete").join("vault.aegis");
+        let data = vec![7u8; 32 * 1024 * 1024];
+        let first_seen = std::thread::scope(|s| {
+            let writer = s.spawn(|| create_new(&path, &data).unwrap());
+            loop {
+                let finished = writer.is_finished();
+                let seen = std::fs::metadata(&path).ok().map(|meta| meta.len());
+                if seen.is_some() || finished {
+                    break seen;
+                }
+            }
+        });
+        assert_eq!(first_seen, Some(data.len() as u64));
+    }
+
+    /// Entsteht der Tresor erst, während schon geschrieben wird, bleibt er trotzdem unberührt.
+    #[test]
+    fn create_new_lets_only_one_of_many_win() {
+        let path = temp_dir("race").join("vault.aegis");
+        let start = std::sync::Barrier::new(8);
+        let results: Vec<_> = std::thread::scope(|s| {
+            let create = |n: u8| {
+                start.wait();
+                (n, create_new(&path, &[n; 100]))
+            };
+            let threads: Vec<_> = (0..8).map(|n| s.spawn(move || create(n))).collect();
+            threads.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        let winners: Vec<u8> = results.iter().filter(|(_, r)| r.is_ok()).map(|(n, _)| *n).collect();
+        assert_eq!(winners.len(), 1, "{results:?}");
+        assert!(results.iter().all(|(_, r)| matches!(r, Ok(()) | Err(AegisError::AlreadyExists))), "{results:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), [winners[0]; 100]);
+        assert_eq!(names_in(path.parent().unwrap()), ["vault.aegis"]);
     }
 
     #[test]
@@ -247,14 +317,8 @@ pub(crate) mod tests {
             std::fs::write(other.join(name), b"inhalt").unwrap();
         }
         destroy_vault(&files).unwrap();
-        let left = |dir: &Path| {
-            let names = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
-            let mut names: Vec<_> = names.collect();
-            names.sort();
-            names
-        };
-        assert_eq!(left(dir), ["settings.json", "vault.aegis.txt"]);
-        assert_eq!(left(other), ["vault-state.dat"]);
+        assert_eq!(names_in(dir), ["settings.json", "vault.aegis.txt"]);
+        assert_eq!(names_in(other), ["vault-state.dat"]);
     }
 
     /// Ein zweiter Name für dieselbe Datei zeigt, was vor dem Löschen hineingeschrieben wurde.

@@ -11,6 +11,8 @@ use crate::{error::AegisError, extra_key::NUMBER_LEN};
 pub const SALT_LEN: usize = 16;
 pub const NONCE_LEN: usize = 24;
 pub const KEY_LEN: usize = 32;
+/// So viel hängt [`seal`] an: der Prüfwert von Poly1305.
+pub const TAG_LEN: usize = 16;
 
 /// So viel Zufall holt [`fill_random`] jedes Mal von Windows, weit mehr, als dessen Generator auf Vorrat hält.
 const SEED_LEN: usize = 1024;
@@ -63,11 +65,6 @@ pub fn on_own_stack<T: Send>(job: impl FnOnce() -> Result<T, AegisError> + Send)
         let thread = std::thread::Builder::new().spawn_scoped(scope, job)?;
         thread.join().unwrap_or(Err(AegisError::Kdf))
     })
-}
-
-/// Vergleich ohne frühen Abbruch, damit die Laufzeit nichts über den Schlüssel verrät.
-pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 /// Abgeleiteter Schlüssel. Liegt auf dem Heap: Beim Weiterreichen bleiben so keine Kopien auf dem Stack zurück.

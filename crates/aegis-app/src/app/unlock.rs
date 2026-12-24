@@ -22,12 +22,15 @@ use super::{
     AegisApp, Nav, NOT_REMEMBERED,
 };
 use crate::{
-    attempts::{countdown, duration_text, wrong_inputs, MasterEntered, MasterFailure, PinFailure},
+    attempts::{countdown, duration_text, wrong_inputs, MasterEntered, MasterFailure},
+    master_rules,
     task::Task,
 };
 
 /// Mindestlänge für neue oder geänderte Master-Passwörter (in Zeichen, nicht Bytes).
 const MIN_MASTER_LEN: usize = 12;
+/// Meldung für ein leicht erratbares neues Master-Passwort.
+pub(super) const GUESSABLE_MASTER: &str = "Zu leicht zu erraten – besser vier zufällige Wörter";
 /// Folge des letzten Versuchs, wenn das Löschen eingeschaltet ist („noch 1 Versuch, dann …“).
 const VAULT_DELETED_NEXT: &str = "wird der Tresor gelöscht";
 
@@ -298,18 +301,7 @@ impl AegisApp {
                 self.pin.zeroize();
                 forget_text_edits(ctx, &[UNLOCK_PIN_ID]);
                 self.focus_pin = true;
-                let text = match self.pin_guard.fail(now) {
-                    PinFailure::Retry { left, then } => {
-                        retry_text("Falsche PIN", left, then, "hilft nur noch das Master-Passwort")
-                    }
-                    PinFailure::Wait(_) => format!("{} falsche PINs", self.pin_guard.failures()),
-                    PinFailure::Blocked => {
-                        // Sperre verwerfen: ab jetzt geht es nur noch mit dem Master-Passwort.
-                        self.pin_lock = None;
-                        "Zu viele falsche PINs – bitte mit dem Master-Passwort entsperren".to_string()
-                    }
-                };
-                self.set_status(text, true);
+                self.wrong_pin("Falsche PIN", "Zu viele falsche PINs – bitte mit dem Master-Passwort entsperren", now);
             }
             Ok(Err(e)) if kind == UnlockKind::Pin => {
                 // Z. B. wurde die Datei inzwischen mit einem anderen Master-Passwort gespeichert.
@@ -427,13 +419,17 @@ fn unlock_texts(first_start: bool, busy: bool) -> UnlockTexts {
     }
 }
 
-/// Prüft ein neues Master-Passwort und seine Wiederholung.
+/// Prüft ein neues Master-Passwort und seine Wiederholung. Nur für das Anlegen und Ändern: Beim
+/// Entsperren gelten auch ältere Passwörter, die heute abgelehnt würden.
 pub(super) fn validate_new_master(new: &str, confirm: &str) -> Result<(), &'static str> {
     if new.is_empty() {
         return Err("Bitte ein neues Passwort eingeben");
     }
     if new.chars().count() < MIN_MASTER_LEN {
         return Err("Mindestens 12 Zeichen");
+    }
+    if master_rules::is_guessable(new) {
+        return Err(GUESSABLE_MASTER);
     }
     if new != confirm {
         return Err("Die Passwörter stimmen nicht überein");
@@ -455,12 +451,15 @@ fn wrong_masters_text(count: u32) -> String {
     }
 }
 
-/// Steht während einer Wartezeit an der Stelle des Entsperren-Knopfs, gleich hoch.
+pub(super) fn wait_text(left: Duration) -> String {
+    format!("Nächster Versuch in {}", countdown(left))
+}
+
+/// Steht während einer Wartezeit an der Stelle des Knopfs, im Sperrbildschirm gleich hoch.
 pub(super) fn wait_notice(ui: &mut egui::Ui, left: Duration) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(320.0, theme::FIELD_HEIGHT), Sense::hover());
     ui.painter().rect(rect, Rounding::same(8.0), theme::SURFACE, Stroke::new(1.0_f32, theme::BORDER));
-    let text = format!("Nächster Versuch in {}", countdown(left));
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(15.0), theme::MUTED);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, wait_text(left), FontId::proportional(15.0), theme::MUTED);
     ui.ctx().request_repaint_after(left.min(Duration::from_millis(250)));
 }
 
@@ -487,5 +486,6 @@ mod tests {
         assert!(validate_new_master("zwölfzeichen", "zwölfzeichen").is_ok()); // 12 Zeichen
         assert!(validate_new_master("äöüäöüäöüäö", "äöüäöüäöüäö").is_err()); // 11 Zeichen, 22 Byte
         assert!(validate_new_master("zwölfzeichen", "zwölfzeichEn").is_err());
+        assert_eq!(validate_new_master("123456789012", "123456789012"), Err(GUESSABLE_MASTER));
     }
 }

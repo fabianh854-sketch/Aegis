@@ -117,11 +117,11 @@ fn start_aegis(target: &Path) {
     let _ = std::process::Command::new(target.join(APP_EXE)).current_dir(target).spawn();
 }
 
-/// Status nach `--install`; jeder Fehler ist als Installationsfehler markiert.
+/// Status nach `--install`. Die App erkennt daran nach dem Neustart, dass der Klick nichts installiert hat.
 fn install_status(result: &Result<Installed, UpdateError>, at: u64) -> UpdateStatus {
     match result {
         Ok(Installed::Updated) => UpdateStatus::None { checked_at: at },
-        Ok(Installed::NotAvailable(status)) => status.clone(),
+        Ok(Installed::NotAvailable(status)) => UpdateStatus::NotInstalled { found: Box::new(status.clone()) },
         Err(e) => UpdateStatus::Error { checked_at: at, message: e.to_string(), during_install: true },
     }
 }
@@ -255,6 +255,17 @@ mod tests {
         let Claim::Mine(_aegis) = instance::claim(&path, Role::App) else { panic!("wieder frei") };
         assert_eq!(wait_until_alone(NO_PROCESS, Some(&path)).unwrap_err(), StillRunning);
         assert!(wait_until_alone(NO_PROCESS, None).unwrap().is_none());
+    }
+
+    #[test]
+    fn install_without_update_is_marked_with_what_was_found() {
+        let found = UpdateStatus::Unconfirmed { checked_at: 7 };
+        assert_eq!(
+            install_status(&Ok(Installed::NotAvailable(found.clone())), 8),
+            UpdateStatus::NotInstalled { found: Box::new(found) }
+        );
+        // Nach einem gelungenen Update gibt es nichts zu melden.
+        assert_eq!(install_status(&Ok(Installed::Updated), 8), UpdateStatus::None { checked_at: 8 });
     }
 
     #[test]

@@ -519,9 +519,12 @@ fn crash_while_restoring_with_a_code_locks_nobody_out() {
 #[test]
 fn failed_write_rolls_everything_back() {
     let mut files = temp_files("x_fail");
-    // So lang, dass die Datei selbst noch geht, der längere Name der Temp-Datei daneben aber nicht.
-    files.vault.set_file_name("v".repeat(240));
     let mut s = Session::create(&files, MASTER, &fast()).unwrap();
+    // So lang, dass die Datei selbst noch geht, der längere Name der Temp-Datei daneben aber nicht.
+    let long = files.vault.with_file_name("v".repeat(240));
+    fs::rename(&files.vault, &long).unwrap();
+    files.vault = long;
+    s.files = files.clone();
     let before = fs::read(&files.vault).unwrap();
     let switch = s.extra_key_job().turn_on(MASTER, &fast()).unwrap();
     assert!(matches!(s.switch_extra_key(&switch, switch.code().unwrap()), Err(AegisError::Io(_))));
@@ -529,6 +532,19 @@ fn failed_write_rolls_everything_back() {
     assert!(!files.key.exists() && s.extra_key_start().is_none());
     drop(s);
     drop(ready(Session::open(&files, MASTER)));
+}
+
+/// Sonst käme mit dem vorbereiteten Schlüssel das alte Master-Passwort zurück, ohne dass es jemand merkt.
+#[test]
+fn switch_prepared_before_a_new_master_password_is_refused() {
+    let (files, mut s) = plain("x_stale");
+    let switch = s.extra_key_job().turn_on(MASTER, &fast()).unwrap();
+    assert_eq!(s.change_master(MASTER, b"neues Passwort", &fast()).unwrap(), MasterChange::Complete);
+    let result = s.switch_extra_key(&switch, switch.code().unwrap());
+    assert!(matches!(result, Err(AegisError::WrongPassword)));
+    assert!(!files.key.exists() && s.extra_key_start().is_none());
+    drop(s);
+    drop(ready(Session::open(&files, b"neues Passwort")));
 }
 
 #[test]

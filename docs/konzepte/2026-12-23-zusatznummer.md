@@ -1,6 +1,6 @@
 # Freiwillige Zusatznummer – Design
 
-Stand: 2026-12-23 · Basis: v0.4.0 (`372116a`), geplant für v0.5.0
+Stand: 2026-12-24 · Basis: v0.4.2 (`1b3c5cd`), geplant für v0.4.3
 
 ## Absicht
 
@@ -49,8 +49,12 @@ Nummer auf „Wechsel läuft“, bis der Tresor ohne sie geschrieben ist.
   mit einer Datei von vorher umgehen. Als Backup kann der Nutzer sie zurückholen; geschrieben wird dann mit Nummer.
 - **Fehlende Nummer, Vertipper, falscher Zettel** stehen fest, bevor das Passwort geprüft wird, und sind nie ein
   Fehlversuch. Sonst könnte „Tresor löschen nach 5“ zuschlagen, weil Windows die Nummer verloren hat.
-- **Einschalten, Wechseln, Ausschalten, Anzeigen** verlangen das Master-Passwort und zählen Fehlversuche mit den
-  üblichen Wartezeiten. Der Tresor wird dabei nie gelöscht.
+- **Einschalten, Wechseln, Ausschalten, Anzeigen** verlangen das Master-Passwort. Falsche zählen mit denen beim
+  Ändern des Master-Passworts zusammen, falsche PINs beim Anzeigen mit denen im Sperrbildschirm. So bringt keine
+  Stelle zusätzliche Versuche. Der Tresor wird dabei nie gelöscht.
+- **Vorbereitetes gilt nur für das bisherige Master-Passwort.** Der neue Schlüssel steht schon fest, während der Nutzer
+  den Notfallcode abschreibt. Ändert er dazwischen das Master-Passwort, wird die Vorbereitung verworfen. Sonst käme
+  beim Einschalten das alte Passwort zurück.
 - **Zwischenablage:** Der angezeigte Code ist nicht markierbar, aus dem Eingabefeld lässt sich nichts kopieren. Beim
   Abtippen nach dem Einschalten ist auch Einfügen gesperrt: Nur Abtippen zeigt, dass der Zettel stimmt.
 - **Vorleseprogramme** und andere Programme, die Fenster auslesen, bekommen den Code nicht, beim Eintippen nur Punkte.

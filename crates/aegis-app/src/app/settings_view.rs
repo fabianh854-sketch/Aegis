@@ -1,8 +1,8 @@
 //! Ansicht „Einstellungen“ und das Ändern des Master-Passworts.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use aegis_core::{AegisError, MasterChange};
+use aegis_core::{AegisError, MasterChange, Session};
 use aegis_ui::{motion, theme};
 use eframe::egui::{self, RichText};
 use zeroize::Zeroize;
@@ -14,8 +14,8 @@ use super::{
         forget_text_edits, keep_digits, password_input, pin_input, CURRENT_MASTER_ID, CURRENT_PIN_ID,
         NEW_MASTER_CONFIRM_ID, NEW_MASTER_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, PIN_MASTER_ID,
     },
-    unlock::validate_new_master,
-    widgets::{lock_time_choice, setting_row, text_button, toggle, toggle_row, BUTTON_ROW_HEIGHT},
+    unlock::{validate_new_master, wait_notice},
+    widgets::{encryption_card, lock_time_choice, setting_row, text_button, toggle, toggle_row, BUTTON_ROW_HEIGHT},
     AegisApp,
 };
 use crate::{settings, updates};
@@ -24,6 +24,9 @@ impl AegisApp {
     pub(super) fn settings_view(&mut self, ui: &mut egui::Ui) {
         let mut change_master = false;
         let mut change_pin = false;
+        let now = Instant::now();
+        let master_waiting = self.restore_attempts.waiting(now);
+        let pin_waiting = if self.pin_forgotten { master_waiting } else { self.pin_guard.waiting(now) };
         ui.label(theme::page_title("Einstellungen"));
         // Kein Abstand nötig: Die Zeilen bringen oben schon 16 px mit.
 
@@ -99,9 +102,7 @@ impl AegisApp {
                             .hint_text(theme::muted("Wiederholen", 15.0)),
                     );
                     ui.add_space(4.0);
-                    if ui.add(theme::accent_button("Speichern")).clicked() {
-                        change_master = true;
-                    }
+                    change_master = save_button(ui, master_waiting);
                 });
                 ui.add_space(8.0);
             });
@@ -134,7 +135,7 @@ impl AegisApp {
                         }
                     }
                     let fields = [
-                        (&mut self.new_pin, NEW_PIN_ID, "Neue PIN (6 Ziffern)"),
+                        (&mut self.new_pin, NEW_PIN_ID, "Neue PIN (6 bis 12 Ziffern)"),
                         (&mut self.new_pin_confirm, NEW_PIN_CONFIRM_ID, "Wiederholen"),
                     ];
                     for (text, id, hint) in fields {
@@ -146,9 +147,7 @@ impl AegisApp {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 16.0;
-                        if ui.add(theme::accent_button("Speichern")).clicked() {
-                            change_pin = true;
-                        }
+                        change_pin = save_button(ui, pin_waiting);
                         let label = if self.pin_forgotten { "Doch mit aktueller PIN" } else { "PIN vergessen?" };
                         if ui.add(theme::link_button(label, theme::ACCENT, 13.0)).clicked() {
                             self.pin_forgotten = !self.pin_forgotten;
@@ -172,21 +171,12 @@ impl AegisApp {
             });
             ui.add_space(16.0);
 
-            theme::plain_card(theme::SURFACE).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 8.0;
-                ui.label(theme::muted("Verschlüsselung", 13.0));
-                ui.label(
-                    RichText::new("Argon2id zur Schlüsselableitung, XChaCha20-Poly1305 zur Verschlüsselung").size(14.0),
-                );
-                let extra_key = self.session.as_ref().is_some_and(|s| s.extra_key_start().is_some());
-                let format = if extra_key { "vault.aegis · AEGS · v2" } else { "vault.aegis · AEGS · v1" };
-                ui.label(theme::muted(format, 13.0).monospace());
-            });
+            let extra_key = self.session.as_ref().is_some_and(|s| s.extra_key_start().is_some());
+            encryption_card(ui, if extra_key { "vault.aegis · v2" } else { "vault.aegis · v1" });
         });
 
         if change_master {
-            self.change_master(ui.ctx());
+            self.change_master(ui.ctx(), Instant::now());
         }
         if change_pin {
             let ctx = ui.ctx().clone();
@@ -269,7 +259,7 @@ impl AegisApp {
         result.is_ok()
     }
 
-    pub(super) fn change_master(&mut self, ctx: &egui::Context) {
+    pub(super) fn change_master(&mut self, ctx: &egui::Context, now: Instant) {
         if self.current_master.is_empty() {
             self.set_status("Bitte das aktuelle Passwort eingeben", true);
             return;
@@ -278,16 +268,21 @@ impl AegisApp {
             self.set_status(msg, true);
             return;
         }
-        let Some(session) = self.session.as_mut() else { return };
-        let result = session.change_master(self.current_master.as_bytes(), self.new_master.as_bytes(), &self.kdf);
-        self.current_master.zeroize();
+        let current = std::mem::take(&mut self.current_master);
         forget_text_edits(ctx, &[CURRENT_MASTER_ID]);
+        let (new, kdf) = (self.new_master.clone(), self.kdf.clone());
+        let change = |session: &mut Session| session.change_master(current.as_bytes(), new.as_bytes(), &kdf);
+        let Some(result) = self.try_open_master(now, change) else { return };
         match result {
             Ok(outcome) => {
                 self.new_master.zeroize();
                 self.new_master_confirm.zeroize();
                 forget_text_edits(ctx, &[NEW_MASTER_ID, NEW_MASTER_CONFIRM_ID]);
                 self.show_master_form = false;
+                // Ein vorbereiteter Notfallcode gehört noch zum alten Master-Passwort.
+                self.close_extra_key(ctx);
+                // Wie nach dem Entsperren mit dem Master-Passwort.
+                self.pin_guard.reset();
                 // Neuer Schlüssel: die PIN-Sperre enthielte sonst noch den alten.
                 self.start_pin_wrap(ctx);
                 match outcome {
@@ -302,10 +297,19 @@ impl AegisApp {
                     ),
                 }
             }
-            Err(e @ (AegisError::WrongPassword | AegisError::ExtraKeyMissing { .. })) => {
-                self.set_status(extra_key_problem(&e), true)
-            }
+            Err(e @ AegisError::ExtraKeyMissing { .. }) => self.set_status(extra_key_problem(&e), true),
             Err(e) => self.warn("Speichern fehlgeschlagen", format!("Speichern fehlgeschlagen: {e}")),
         }
+    }
+}
+
+/// „Speichern“; nach zu vielen falschen Eingaben steht dort die Restzeit. `true` bei einem Klick.
+fn save_button(ui: &mut egui::Ui, waiting: Option<Duration>) -> bool {
+    match waiting {
+        Some(left) => {
+            wait_notice(ui, left);
+            false
+        }
+        None => ui.add(theme::accent_button("Speichern")).clicked(),
     }
 }

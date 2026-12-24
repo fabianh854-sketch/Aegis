@@ -2,30 +2,30 @@
 
 use std::time::{Instant, SystemTime};
 
-use aegis_core::{AegisError, Opened};
+use aegis_core::Opened;
 use aegis_ui::{motion, theme};
 use eframe::egui;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
     extra_key::extra_key_problem,
-    restore::attempts_key,
     secret_fields::{
         forget_text_edits, keep_digits, pin_input, CURRENT_PIN_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, PIN_MASTER_ID,
         UNLOCK_PIN_ID,
     },
-    unlock::{wait_notice, UnlockKind, Unlocked},
+    unlock::{retry_text, wait_notice, wait_text, UnlockKind, Unlocked},
     widgets::{
         field_label, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
         LOCK_MESSAGE_GAP, LOCK_TOP,
     },
     AegisApp,
 };
-use crate::{
-    attempts::countdown,
-    pin_rules::{self, PIN_LEN},
-    task::Task,
-};
+use crate::{attempts::PinFailure, pin_rules, task::Task};
+
+/// Meldung für eine Eingabe, die gar keine PIN sein kann. Sie kostet keinen Versuch.
+pub(super) const WRONG_PIN_LENGTH: &str = "Eine PIN hat 6 bis 12 Ziffern";
+/// Meldung bei offenem Tresor, wenn keine PIN mehr angenommen wird.
+pub(super) const PIN_BLOCKED: &str = "Zu viele falsche PINs – bitte „PIN vergessen?“ wählen";
 
 impl AegisApp {
     pub(super) fn pin_unlock_view(&mut self, ui: &mut egui::Ui, now: Instant) {
@@ -33,7 +33,7 @@ impl AegisApp {
         let waiting = self.pin_guard.waiting(now);
         let enabled = !busy && waiting.is_none();
         let mut ui = lock_column(ui, LOCK_TOP, "Tresor entsperren");
-        lock_text(&mut ui, "Gib deine 6-stellige PIN ein.", 14.0, theme::MUTED);
+        lock_text(&mut ui, "Gib deine PIN ein und drücke Enter.", 14.0, theme::MUTED);
         ui.add_space(LOCK_FORM_GAP);
 
         field_label(&mut ui, "PIN");
@@ -47,8 +47,8 @@ impl AegisApp {
         if field.changed() {
             keep_digits(&mut self.pin);
         }
-        // Mit der sechsten Ziffer geht es ohne Klick los.
-        let complete = field.changed() && self.pin.len() == PIN_LEN;
+        // Erst mit Enter oder Klick: Die Länge der PIN kennt die App nicht, und von selbst zu entsperren
+        // würde sie jedem verraten, der am gesperrten Aegis ein paar Ziffern tippt.
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.add_space(LOCK_BUTTON_GAP);
 
@@ -57,7 +57,7 @@ impl AegisApp {
             wait_notice(&mut ui, left);
         } else {
             let response = unlock_button(&mut ui, label, busy);
-            if (response.clicked() || enter || complete) && enabled {
+            if (response.clicked() || enter) && enabled {
                 let ctx = ui.ctx().clone();
                 self.unlock_with_pin(ctx, now);
             }
@@ -91,8 +91,9 @@ impl AegisApp {
         }
         self.expire_pin(&ctx, now);
         let Some(lock) = self.pin_lock.clone() else { return };
-        if self.pin.len() != PIN_LEN {
-            self.set_status("Bitte die 6-stellige PIN eingeben", true);
+        if !pin_rules::is_well_formed(&self.pin) {
+            self.set_status(WRONG_PIN_LENGTH, true);
+            self.focus_pin = true;
             return;
         }
         let pin = self.pin.clone();
@@ -164,7 +165,7 @@ impl AegisApp {
         lock_text(&mut ui, &intro, 14.0, theme::MUTED);
         ui.add_space(LOCK_FORM_GAP);
 
-        field_label(&mut ui, "PIN (6 Ziffern)");
+        field_label(&mut ui, "PIN (6 bis 12 Ziffern)");
         let first = ui.add(pin_input(&mut self.new_pin, NEW_PIN_ID));
         if first.changed() {
             keep_digits(&mut self.new_pin);
@@ -187,22 +188,20 @@ impl AegisApp {
 
     /// Speichert eine neue PIN im Tresor, wenn `proof` stimmt.
     pub(super) fn save_pin(&mut self, ctx: &egui::Context, proof: PinProof, now: Instant) {
-        let Some(session) = self.session.as_ref() else { return };
-        let current_ok = session.vault().pin.as_deref() == Some(self.current_pin.as_str());
-        self.current_pin.zeroize();
-        forget_text_edits(ctx, &[CURRENT_PIN_ID]);
-        if proof == PinProof::CurrentPin && !current_ok {
-            self.set_status("Aktuelle PIN ist falsch", true);
-            return;
-        }
-        // Vor dem Master-Passwort prüfen: Ein Tippfehler in der neuen PIN soll keinen Versuch kosten.
+        // Zuerst die neue PIN: Ein Tippfehler darin soll keinen Versuch kosten.
         if let Err(msg) = validate_new_pin(&self.new_pin, &self.new_pin_confirm) {
             self.set_status(msg, true);
             return;
         }
-        if proof == PinProof::Master && !self.pin_master_ok(ctx, now) {
+        let allowed = match proof {
+            PinProof::FirstSetup => true,
+            PinProof::CurrentPin => self.current_pin_ok(ctx, now),
+            PinProof::Master => self.pin_master_ok(ctx, now),
+        };
+        if !allowed {
             return;
         }
+        self.pin_guard.reset();
         let Some(session) = self.session.as_ref() else { return };
         let mut candidate = session.vault().clone();
         candidate.pin = Some(self.new_pin.to_string());
@@ -217,36 +216,62 @@ impl AegisApp {
         }
     }
 
-    /// „PIN vergessen?“: Prüft das Master-Passwort und zählt Fehlversuche mit denselben Wartezeiten wie
-    /// beim Wiederherstellen, damit sich das Master-Passwort hier nicht schneller raten lässt.
-    fn pin_master_ok(&mut self, ctx: &egui::Context, now: Instant) -> bool {
-        let (Ok(files), Some(session)) = (&self.files, &self.session) else { return false };
-        let (key, clock) = (attempts_key(files), SystemTime::now());
-        self.restore_attempts.refresh(&key, now, clock);
-        if let Some(left) = self.restore_attempts.waiting(now) {
-            self.set_status(format!("Nächster Versuch in {}", countdown(left)), true);
+    /// Prüft die aktuelle PIN. Falsche zählen zusammen mit denen im Sperrbildschirm: Sonst ließe sie sich
+    /// bei offenem Tresor schneller raten.
+    fn current_pin_ok(&mut self, ctx: &egui::Context, now: Instant) -> bool {
+        let Some(session) = &self.session else { return false };
+        if self.pin_guard.blocked() {
+            self.set_status(PIN_BLOCKED, true);
             return false;
         }
+        if let Some(left) = self.pin_guard.waiting(now) {
+            self.set_status(wait_text(left), true);
+            return false;
+        }
+        if !pin_rules::is_well_formed(&self.current_pin) {
+            self.set_status(WRONG_PIN_LENGTH, true);
+            return false;
+        }
+        let pin = std::mem::take(&mut self.current_pin);
+        forget_text_edits(ctx, &[CURRENT_PIN_ID]);
+        let right = session.check_pin(pin.as_bytes()).is_ok();
+        if !right {
+            self.wrong_pin("Aktuelle PIN ist falsch", PIN_BLOCKED, now);
+        }
+        right
+    }
+
+    /// Zählt eine falsche PIN und meldet, wie es weitergeht; `blocked`, wenn keine PIN mehr hilft.
+    pub(super) fn wrong_pin(&mut self, what: &str, blocked: &str, now: Instant) {
+        let text = match self.pin_guard.fail(now) {
+            PinFailure::Retry { left, then } => retry_text(what, left, then, "hilft nur noch das Master-Passwort"),
+            PinFailure::Wait(_) => format!("{} falsche PINs", self.pin_guard.failures()),
+            PinFailure::Blocked => {
+                // Sperre verwerfen: ab jetzt geht es nur noch mit dem Master-Passwort.
+                self.pin_lock = None;
+                self.pin_wrap = None;
+                blocked.to_string()
+            }
+        };
+        self.set_status(text, true);
+    }
+
+    /// „PIN vergessen?“: Prüft das Master-Passwort und zählt Fehlversuche.
+    fn pin_master_ok(&mut self, ctx: &egui::Context, now: Instant) -> bool {
         if self.pin_master.is_empty() {
             self.set_status("Bitte das Master-Passwort eingeben", true);
             return false;
         }
-        self.restore_attempts.begin(&key, now, clock);
-        let result = session.check_master(self.pin_master.as_bytes());
-        self.pin_master.zeroize();
+        let master = std::mem::take(&mut self.pin_master);
         forget_text_edits(ctx, &[PIN_MASTER_ID]);
-        match result {
-            Ok(()) => {
-                self.restore_attempts.clear(&key);
-                return true;
-            }
-            Err(AegisError::WrongPassword) => self.set_restore_failure("Falsches Master-Passwort"),
-            Err(e) => {
-                self.restore_attempts.cancel(&key);
+        match self.try_open_master(now, |session| session.check_master(master.as_bytes())) {
+            Some(Ok(())) => true,
+            Some(Err(e)) => {
                 self.set_status(extra_key_problem(&e), true);
+                false
             }
+            None => false,
         }
-        false
     }
 }
 
@@ -262,8 +287,8 @@ pub(super) enum PinProof {
 
 /// Prüft eine neue PIN und ihre Wiederholung.
 fn validate_new_pin(new: &str, confirm: &str) -> Result<(), String> {
-    if new.len() != PIN_LEN || !new.chars().all(|c| c.is_ascii_digit()) {
-        return Err("Die PIN muss aus genau 6 Ziffern bestehen".into());
+    if !pin_rules::is_well_formed(new) {
+        return Err("Die PIN muss aus 6 bis 12 Ziffern bestehen".into());
     }
     if let Some(reason) = pin_rules::weakness(new) {
         return Err(format!("Diese PIN ist zu leicht zu erraten ({reason})"));
@@ -282,11 +307,13 @@ mod tests {
     fn pin_policy() {
         assert!(validate_new_pin("", "").is_err());
         assert!(validate_new_pin("48291", "48291").is_err()); // 5 Ziffern
-        assert!(validate_new_pin("4829153", "4829153").is_err()); // 7 Ziffern
+        assert!(validate_new_pin("4829157391640", "4829157391640").is_err()); // 13 Ziffern
         assert!(validate_new_pin("48a915", "48a915").is_err());
         assert!(validate_new_pin("４８２９１５", "４８２９１５").is_err()); // Vollbreiten-Ziffern
         assert!(validate_new_pin("482915", "482916").is_err());
-        assert!(validate_new_pin("482915", "482915").is_ok());
+        for pin in ["482915", "4829153", "482915739164"] {
+            assert!(validate_new_pin(pin, pin).is_ok(), "{pin}");
+        }
     }
 
     #[test]

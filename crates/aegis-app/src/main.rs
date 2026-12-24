@@ -5,13 +5,14 @@ mod attempts;
 mod clipboard;
 mod generator;
 mod local_time;
+mod master_rules;
 mod pin_rules;
 mod settings;
 mod single_instance;
 mod task;
 mod updates;
 
-use aegis_ui::theme;
+use aegis_ui::{icons, theme};
 use app::AegisApp;
 use eframe::egui;
 use single_instance::Start;
@@ -45,7 +46,7 @@ fn main() -> eframe::Result {
             .with_resizable(false)
             .with_decorations(false)
             .with_transparent(true)
-            .with_icon(app_icon()),
+            .with_icon(icons::app_icon()),
         // Dithering legt Rauschen auch auf durchsichtige Pixel: die Flächen außerhalb der runden
         // Fensterecken wären dann als gesprenkeltes Quadrat sichtbar.
         dithering: false,
@@ -60,23 +61,4 @@ fn main() -> eframe::Result {
             Ok(Box::new(AegisApp::new()))
         }),
     )
-}
-
-/// Fenster- und Taskleisten-Icon, eingebettet aus `assets/icon/aegis-256.png` (erzeugt aus `aegis.svg`).
-fn app_icon() -> egui::IconData {
-    // Die Datei ist fest eingebettet; scheitert das Dekodieren, ist der Build kaputt, nicht die Laufzeit.
-    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/aegis-256.png"))
-        .expect("eingebettetes App-Icon ist ein gültiges PNG")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn window_icon_is_256_square_rgba() {
-        let icon = app_icon();
-        assert_eq!((icon.width, icon.height), (256, 256));
-        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
-    }
 }
