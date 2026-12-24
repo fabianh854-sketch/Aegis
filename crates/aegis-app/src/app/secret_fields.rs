@@ -146,6 +146,30 @@ pub(super) fn ignore_foreign_text(input: &mut egui::RawInput) {
     });
 }
 
+/// Was diese Tasten mit der Zwischenablage machen. Dieselben Tasten wie in egui unter Windows; der Text zum
+/// Einfügen fehlt noch.
+fn clipboard_command(key: egui::Key, modifiers: egui::Modifiers) -> Option<egui::Event> {
+    use egui::{Event, Key};
+    match key {
+        Key::Cut => Some(Event::Cut),
+        Key::Copy => Some(Event::Copy),
+        Key::Paste => Some(Event::Paste(String::new())),
+        Key::X if modifiers.command_only() => Some(Event::Cut),
+        Key::C if modifiers.command_only() => Some(Event::Copy),
+        Key::V if modifiers.command_only() => Some(Event::Paste(String::new())),
+        Key::Delete if modifiers.shift => Some(Event::Cut),
+        Key::Insert if modifiers.ctrl => Some(Event::Copy),
+        Key::Insert if modifiers.shift => Some(Event::Paste(String::new())),
+        _ => None,
+    }
+}
+
+/// Ob der Cursor gerade in einem Textfeld steht.
+fn in_text_field(ctx: &egui::Context) -> bool {
+    let focused = ctx.memory(|m| m.focused());
+    focused.is_some_and(|id| egui::widgets::text_edit::TextEditState::load(ctx, id).is_some())
+}
+
 /// Löscht den gespeicherten egui-Zustand dieser Textfelder. Er enthält den Undo-Verlauf mit
 /// Klartextkopien des eingegebenen Texts, die Strg+Z sonst ins leere Feld zurückholt.
 pub(super) fn forget_text_edits(ctx: &egui::Context, ids: &[&str]) {
@@ -185,6 +209,28 @@ impl AegisApp {
             );
         }
         ctx.request_repaint();
+    }
+
+    /// Macht aus Strg+C, Strg+X und Strg+V die Befehle für die Textfelder. Die Zwischenablage liest dabei
+    /// Aegis und nicht egui, und nur, wenn der Text auch in ein Feld kommt.
+    pub(super) fn translate_clipboard_keys(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        // Kommen bei gehaltener Taste mehrere auf einmal an, reicht einmal Lesen.
+        let mut pasted: Option<Zeroizing<String>> = None;
+        input.events.retain_mut(|event| {
+            let egui::Event::Key { key, modifiers, pressed: true, .. } = *event else { return true };
+            let Some(mut command) = clipboard_command(key, modifiers) else { return true };
+            if let egui::Event::Paste(text) = &mut command {
+                if !in_text_field(ctx) {
+                    return false;
+                }
+                *text = pasted.get_or_insert_with(|| self.clipboard.read()).replace("\r\n", "\n");
+                if text.is_empty() {
+                    return false;
+                }
+            }
+            *event = command;
+            true
+        });
     }
 
     /// Strg+C und Strg+X in Textfeldern: egui würde den Text ungeschützt kopieren (Win+V-Verlauf,

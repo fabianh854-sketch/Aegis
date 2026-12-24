@@ -381,8 +381,9 @@ impl eframe::App for AegisApp {
         egui::Rgba::TRANSPARENT.to_array()
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         ignore_foreign_text(input);
+        self.translate_clipboard_keys(ctx, input);
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
