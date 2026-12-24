@@ -1,7 +1,12 @@
 //! Update-Symbol, Update-Karte und Startbildschirm.
 
+use aegis_update::UpdateStatus;
+
 use super::*;
-use crate::app::update_check::UpdatePoll;
+use crate::app::{
+    status::{ERROR_VISIBLE_FOR, STATUS_VISIBLE_FOR},
+    update_check::UpdatePoll,
+};
 
 /// Mitte des Update-Symbols, eingeklappt über „Sperren“ und im Sperrbildschirm unten links.
 const UPDATE_SYMBOL: Pos2 = egui::pos2(28.0, 468.0);
@@ -13,7 +18,7 @@ fn update_check_is_announced_only_once() {
     let count = |texts: &[String], text: &str| texts.iter().filter(|t| *t == text).count();
     let search = |app: &mut AegisApp| {
         app.set_status(updates::CHECKING_NOTICE, false);
-        app.update_poll = Some(UpdatePoll::start(1, true));
+        app.updates.poll = Some(UpdatePoll::start(1, true));
     };
 
     // Wie der Klick auf „Jetzt suchen“: Das Symbol dreht sich nur, der Text steht in der Titelleiste.
@@ -23,7 +28,7 @@ fn update_check_is_announced_only_once() {
     app.finish_check(UpdateStatus::None { checked_at: 1 }, true);
     let texts = drawn_texts(&mut app, &ctx);
     assert_eq!(count(&texts, updates::NO_UPDATE_NOTICE), 1, "{texts:?}");
-    assert!(!app.update_open, "die Antwort steht schon da");
+    assert!(!app.updates.open, "die Antwort steht schon da");
 
     // Zwischendurch gesperrt: Beim Formular des Sperrbildschirms reicht das Symbol.
     search(&mut app);
@@ -46,7 +51,7 @@ fn update_check_is_announced_only_once() {
         let texts = drawn_texts(&mut app, &ctx);
         assert_eq!(count(&texts, updates::CHECKING_NOTICE), 0, "{texts:?}");
         assert_eq!(count(&texts, title), 1, "{texts:?}");
-        app.update_open = false;
+        app.updates.open = false;
     }
 }
 
@@ -70,7 +75,7 @@ fn a_click_on_update_that_installs_nothing_is_answered_at_the_symbol() {
     let mut last = line(&mut app, start + STATUS_VISIBLE_FOR - ms(100)).expect("steht neben dem Symbol");
     assert!(last.left() > UPDATE_SYMBOL_LOCKED.x + SYMBOL_SIZE / 2.0, "{last:?}");
     assert!((last.center().y - UPDATE_SYMBOL_LOCKED.y).abs() < 1.0, "auf seiner Höhe: {last:?}");
-    assert!(app.status.is_empty(), "beim Formular steht nichts");
+    assert!(app.status.text.is_empty(), "beim Formular steht nichts");
 
     // Danach gleitet sie hinein wie die Meldungen in der Titelleiste.
     let until = start + STATUS_VISIBLE_FOR;
@@ -107,7 +112,7 @@ fn an_open_or_rejected_update_stays_in_the_list_after_unlocking() {
         let (mut app, ctx, start) = restarted_without_update(name, found);
         let shown = placed_texts(&mut app, &ctx, start + ERROR_VISIBLE_FOR - Duration::from_millis(100));
         assert!(shown.iter().any(|(t, _)| t == short), "{shown:?}");
-        assert!(app.error_at.is_none(), "das Passwortfeld wackelt nur nach einer falschen Eingabe");
+        assert!(app.status.error_at.is_none(), "das Passwortfeld wackelt nur nach einer falschen Eingabe");
         // Entsperrt steht nichts mehr daneben, die Erklärung ist in der Liste.
         master(&mut app, &ctx, MASTER);
         assert!(!has(&drawn_texts(&mut app, &ctx), short));
@@ -121,24 +126,24 @@ fn update_symbol_only_shows_the_update_and_the_card_installs_it() {
     let version = "9.9.9".parse().unwrap();
     app.finish_check(UpdateStatus::Available { checked_at: 1, version, security: false }, false);
     assert!(!has(&drawn_texts(&mut app, &ctx), "Update verfügbar"), "beim Start öffnet sich nichts von selbst");
-    app.status.clear();
+    app.status.text.clear();
 
     click(&mut app, &ctx, UPDATE_SYMBOL);
     let texts = drawn_texts(&mut app, &ctx);
     assert!(has(&texts, "Update verfügbar") && has(&texts, "v9.9.9"), "{texts:?}");
-    assert!(app.status.is_empty() && app.session.is_some(), "der Klick auf das Symbol installiert nichts");
+    assert!(app.status.text.is_empty() && app.session.is_some(), "der Klick auf das Symbol installiert nichts");
 
     // „Später“ schließt die Karte, das Update bleibt über das Symbol erreichbar.
     let later = text_center(&mut app, &ctx, "Später");
     click(&mut app, &ctx, later);
-    assert!(app.update_dismissed && !app.update_open);
+    assert!(app.updates.dismissed && !app.updates.open);
     click(&mut app, &ctx, UPDATE_SYMBOL);
     assert!(!has(&drawn_texts(&mut app, &ctx), "Später"));
 
     // Der Test hat keinen Updater: Der Versuch, ihn zu starten, zeigt sich an der Meldung.
     let install = text_center(&mut app, &ctx, "Jetzt aktualisieren");
     click(&mut app, &ctx, install);
-    assert!(app.status.starts_with("Updater konnte nicht gestartet werden"), "{}", app.status);
+    assert!(app.status.text.starts_with("Updater konnte nicht gestartet werden"), "{}", app.status.text);
 }
 
 #[test]
@@ -169,7 +174,7 @@ fn update_card_closes_by_click_escape_and_lock() {
     drawn_texts(&mut app, &ctx);
     for pos in [UPDATE_SYMBOL, UPDATE_SYMBOL_LOCKED] {
         click(&mut app, &ctx, pos);
-        assert!(!app.update_open);
+        assert!(!app.updates.open);
     }
 }
 
@@ -179,8 +184,8 @@ fn a_late_click_on_skip_never_starts_the_update() {
     for security in [false, true] {
         let (mut app, ctx) = ready_to_draw(&format!("splash-{security}"));
         app.lock(&ctx);
-        app.splash = Some(Splash { shown_at: Instant::now() });
-        app.update_poll = Some(UpdatePoll::start(aegis_update::now(), false));
+        app.updates.splash = Some(Splash { shown_at: Instant::now() });
+        app.updates.poll = Some(UpdatePoll::start(aegis_update::now(), false));
         let searching = drawn(&mut app, &ctx);
         let skip = place(&searching, "Überspringen");
         let mouse = |app: &mut AegisApp, pressed| {
@@ -191,8 +196,8 @@ fn a_late_click_on_skip_never_starts_the_update() {
         };
         mouse(&mut app, true); // gedrückt, solange noch gesucht wird
 
-        app.update_poll = None;
-        app.update_status =
+        app.updates.poll = None;
+        app.updates.status =
             Some(UpdateStatus::Available { checked_at: 1, version: "9.9.9".parse().unwrap(), security });
         let offer = drawn(&mut app, &ctx);
         let later = place(&offer, "Später").center();
@@ -206,10 +211,10 @@ fn a_late_click_on_skip_never_starts_the_update() {
         mouse(&mut app, false);
         frame(&mut app, &ctx, Instant::now(), vec![]);
         // Ohne Updater endet jeder Versuch zu aktualisieren mit einer Fehlermeldung.
-        assert_eq!(app.status, "", "Loslassen hat das Update gestartet");
-        if app.splash.is_some() {
+        assert_eq!(app.status.text, "", "Loslassen hat das Update gestartet");
+        if app.updates.splash.is_some() {
             click(&mut app, &ctx, skip.center());
         }
-        assert!(app.splash.is_none() && app.status.is_empty());
+        assert!(app.updates.splash.is_none() && app.status.text.is_empty());
     }
 }

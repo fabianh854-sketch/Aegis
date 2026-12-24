@@ -133,7 +133,7 @@ impl AegisApp {
 
         let over = motion::hover_of(ui, &response);
         let open = motion::switch(&ctx, response.id.with("open"), self.messages.open);
-        let in_line = if self.status.is_empty() { "" } else { self.status.as_str() };
+        let in_line = if self.status.text.is_empty() { "" } else { self.status.text.as_str() };
         let alarm = motion::switch(&ctx, response.id.with("alarm"), self.messages.alarm(in_line));
         let scale = pulse(&ctx, now, self.messages.arrived);
         let color = motion::mix(theme::MUTED, theme::TEXT, over.max(open));
@@ -150,7 +150,7 @@ impl AegisApp {
                 self.messages.open = false;
             } else {
                 self.messages.open();
-                self.status_until = self.status_until.min(now); // steht jetzt in der Liste
+                self.status.until = self.status.until.min(now); // steht jetzt in der Liste
             }
         }
         if !self.messages.open {

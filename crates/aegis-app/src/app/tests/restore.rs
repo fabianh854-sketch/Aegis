@@ -3,6 +3,7 @@
 use aegis_core::AegisError;
 
 use super::*;
+use crate::app::status::NOT_REMEMBERED;
 
 #[test]
 fn older_file_is_refused_with_master_and_with_pin() {
@@ -10,12 +11,15 @@ fn older_file_is_refused_with_master_and_with_pin() {
     fs::copy(&copy, vault_path(&app)).unwrap();
     pin(&mut app, &ctx, "482915");
     assert!(app.session.is_none());
-    assert!(app.status.starts_with("Diese Tresordatei ist veraltet und wird nicht angenommen.\nStand der Datei: "));
+    assert!(app
+        .status
+        .text
+        .starts_with("Diese Tresordatei ist veraltet und wird nicht angenommen.\nStand der Datei: "));
     assert_eq!(app.pin_guard.failures(), 0, "die PIN war richtig");
     for _ in 0..6 {
         master(&mut app, &ctx, MASTER);
         assert!(app.session.is_none() && app.gate.is_none());
-        assert!(app.status.starts_with("Diese Tresordatei ist veraltet"), "{}", app.status);
+        assert!(app.status.text.starts_with("Diese Tresordatei ist veraltet"), "{}", app.status.text);
     }
     assert_eq!(app.master_attempts.count(), 0, "das Passwort war richtig");
 }
@@ -29,13 +33,13 @@ fn too_large_file_is_reported_and_costs_no_attempt() {
     }
     pin(&mut app, &ctx, "482915");
     assert!(app.session.is_none());
-    assert!(app.status.starts_with("Die Datei ist größer als 64 MB"), "{}", app.status);
+    assert!(app.status.text.starts_with("Die Datei ist größer als 64 MB"), "{}", app.status.text);
     assert_eq!(app.pin_guard.failures(), 0, "die PIN war richtig");
     master(&mut app, &ctx, MASTER);
     assert!(app.session.is_none());
-    assert!(app.status.starts_with("Die Datei ist größer als 64 MB"), "{}", app.status);
+    assert!(app.status.text.starts_with("Die Datei ist größer als 64 MB"), "{}", app.status.text);
     check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), Instant::now());
-    assert!(app.status.starts_with("Die Datei ist größer als 64 MB"), "{}", app.status);
+    assert!(app.status.text.starts_with("Die Datei ist größer als 64 MB"), "{}", app.status.text);
     assert_eq!((app.master_attempts.count(), app.restore_attempts.count()), (0, 0), "das Passwort war richtig");
 }
 
@@ -45,9 +49,9 @@ fn restore_shows_the_stand_before_anything_is_replaced() {
     let before = fs::read(vault_path(&app)).unwrap();
     let now = Instant::now();
     check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
-    let Some(Gate::Backup { stand, .. }) = &app.gate else { panic!("{}", app.status) };
+    let Some(Gate::Backup { stand, .. }) = &app.gate else { panic!("{}", app.status.text) };
     assert!(stand.starts_with("Stand: ") && stand.ends_with(" · 1 Eintrag"), "{stand}");
-    assert!(app.password.is_empty() && app.pin.is_empty());
+    assert!(app.unlock_form.password.is_empty() && app.unlock_form.pin.is_empty());
     assert_eq!(fs::read(vault_path(&app)).unwrap(), before);
 
     // Abbrechen lässt alles, wie es war.
@@ -59,7 +63,7 @@ fn restore_shows_the_stand_before_anything_is_replaced() {
     check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
     app.restore_backup(&ctx, now);
     settle(&mut app, &ctx);
-    assert_eq!((titles(&app), app.status.as_str()), (vec!["Alt".to_string()], "Backup wiederhergestellt"));
+    assert_eq!((titles(&app), app.status.text.as_str()), (vec!["Alt".to_string()], "Backup wiederhergestellt"));
     // Danach normal weiter: speichern, sperren, PIN, Neustart.
     save_entry(&mut app, "Danach");
     app.lock(&ctx);
@@ -75,14 +79,14 @@ fn restore_without_or_with_wrong_pin_does_nothing() {
     let (mut app, ctx, copy) = with_copy("restore-pin");
     let mut now = Instant::now();
     check_backup_at(&mut app, &ctx, &copy, (MASTER, ""), now);
-    assert_eq!(app.status, "Bitte auch die PIN eingeben");
+    assert_eq!(app.status.text, "Bitte auch die PIN eingeben");
     assert_eq!(app.restore_attempts.count(), 0);
     for left in ["4 Versuche", "3 Versuche", "2 Versuche", "1 Versuch"] {
         check_backup_at(&mut app, &ctx, &copy, (MASTER, "000000"), now);
-        assert_eq!(app.status, format!("Falsche PIN – noch {left}, dann 60 Sekunden Wartezeit"));
+        assert_eq!(app.status.text, format!("Falsche PIN – noch {left}, dann 60 Sekunden Wartezeit"));
     }
     check_backup_at(&mut app, &ctx, &copy, (MASTER, "000000"), now);
-    assert_eq!(app.status, "Falsche PIN");
+    assert_eq!(app.status.text, "Falsche PIN");
     assert_eq!(app.master_attempts.count(), 0, "das Master-Passwort war richtig");
 
     // Die Wartezeit gilt auch für die richtige PIN und nach einem Neustart.
@@ -91,7 +95,7 @@ fn restore_without_or_with_wrong_pin_does_nothing() {
     assert!(matches!(app.gate, Some(Gate::Form(_))));
     now += Duration::from_secs(61);
     check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
-    assert!(matches!(app.gate, Some(Gate::Backup { .. })), "{}", app.status);
+    assert!(matches!(app.gate, Some(Gate::Backup { .. })), "{}", app.status.text);
 }
 
 /// Das Wiederherstellen darf kein zweiter Weg sein, das Master-Passwort zu raten.
@@ -102,7 +106,7 @@ fn guesses_at_a_copy_count_like_guesses_at_the_vault() {
     for _ in 0..5 {
         check_backup_at(&mut app, &ctx, &copy, ("falsch", "482915"), now);
     }
-    assert_eq!(app.status, "5 falsche Master-Passwörter");
+    assert_eq!(app.status.text, "5 falsche Master-Passwörter");
     app.close_gate(&ctx);
     master_at(&mut app, &ctx, MASTER, now);
     assert!(app.session.is_none(), "die Wartezeit gilt auch im Sperrbildschirm");
@@ -153,7 +157,7 @@ fn damaged_backup_never_deletes_the_vault() {
     for source in [&copy, &automatic] {
         for _ in 0..6 {
             check_backup_at(&mut app, &ctx, source, (MASTER, "482915"), now);
-            assert_eq!(app.status, AegisError::BackupDamaged.to_string());
+            assert_eq!(app.status.text, AegisError::BackupDamaged.to_string());
         }
     }
     assert_eq!((app.master_attempts.count(), app.restore_attempts.count()), (0, 0), "das Passwort war richtig");
@@ -177,26 +181,26 @@ fn unknown_vault_opens_only_after_confirmation_with_pin() {
     fs::remove_file(&files.state).unwrap();
     pin(&mut app, &ctx, "482915");
     assert!(app.session.is_none());
-    assert!(app.status.contains("bitte mit dem Master-Passwort entsperren"), "{}", app.status);
+    assert!(app.status.text.contains("bitte mit dem Master-Passwort entsperren"), "{}", app.status.text);
 
     master(&mut app, &ctx, MASTER);
     assert!(app.session.is_none() && matches!(app.gate, Some(Gate::Unconfirmed { .. })));
     assert_eq!(app.master_attempts.count(), 0);
     let now = Instant::now();
     app.confirm_vault(&ctx, now);
-    assert_eq!(app.status, "Bitte auch die PIN eingeben");
-    *app.pin = "000000".into();
+    assert_eq!(app.status.text, "Bitte auch die PIN eingeben");
+    *app.unlock_form.pin = "000000".into();
     app.confirm_vault(&ctx, now);
-    assert!(app.session.is_none() && app.status.starts_with("Falsche PIN – noch 4 Versuche"));
+    assert!(app.session.is_none() && app.status.text.starts_with("Falsche PIN – noch 4 Versuche"));
 
     app.close_gate(&ctx); // „Nein, nicht öffnen“
     assert!(!files.is_known());
     master(&mut app, &ctx, MASTER);
-    *app.pin = "482915".into();
+    *app.unlock_form.pin = "482915".into();
     app.confirm_vault(&ctx, now);
     settle(&mut app, &ctx);
     assert_eq!(titles(&app), ["Alt", "Neu"]);
-    assert!(files.is_known() && app.gate.is_none() && app.pin.is_empty());
+    assert!(files.is_known() && app.gate.is_none() && app.unlock_form.pin.is_empty());
     assert_eq!(app.restore_attempts.count(), 0);
 }
 
@@ -206,12 +210,12 @@ fn vault_of_v0_3_6_needs_one_click_after_the_update() {
     let file = include_bytes!("../../../../aegis-core/tests/fixtures/vault-v0.3.6.bin");
     fs::write(vault_path(&app), file).unwrap();
     master(&mut app, &ctx, MASTER);
-    let Some(Gate::Unconfirmed { stand, .. }) = &app.gate else { panic!("{}", app.status) };
+    let Some(Gate::Unconfirmed { stand, .. }) = &app.gate else { panic!("{}", app.status.text) };
     assert!(stand.starts_with("Laut Windows zuletzt geändert: ") && stand.ends_with(" · 2 Einträge"), "{stand}");
     app.confirm_vault(&ctx, Instant::now());
     settle(&mut app, &ctx);
     assert_eq!(titles(&app), ["GitHub", "Bank"]);
-    assert_eq!(app.status, "");
+    assert_eq!(app.status.text, "");
     let mut app = app_at(app.files.clone());
     master(&mut app, &ctx, MASTER);
     assert_eq!(titles(&app), ["GitHub", "Bank"], "beim zweiten Mal ohne Rückfrage");
@@ -223,7 +227,7 @@ fn import_on_a_new_pc_needs_the_pin_too() {
     let (mut app, ctx) = app("import");
     let now = Instant::now();
     check_backup_at(&mut app, &ctx, &copy, (MASTER, ""), now);
-    assert_eq!(app.status, "Bitte auch die PIN eingeben");
+    assert_eq!(app.status.text, "Bitte auch die PIN eingeben");
     check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
     app.restore_backup(&ctx, now);
     settle(&mut app, &ctx);
@@ -260,7 +264,7 @@ fn unconfirmed_vault_follows_only_a_shorter_lock_time() {
         frame(&mut app, &ctx, due, vec![]);
         assert!(app.gate.is_none());
         let unit = if minutes == 1 { "Minute" } else { "Minuten" };
-        assert_eq!(app.status, format!("Nach {minutes} {unit} ohne Bestätigung abgebrochen"));
+        assert_eq!(app.status.text, format!("Nach {minutes} {unit} ohne Bestätigung abgebrochen"));
     }
 }
 
@@ -272,11 +276,11 @@ fn damaged_vault_comes_back_from_the_automatic_backup() {
     data[20] ^= 1;
     fs::write(&path, data).unwrap();
     master(&mut app, &ctx, MASTER);
-    assert!(app.status.contains("beschädigt"), "{}", app.status);
+    assert!(app.status.text.contains("beschädigt"), "{}", app.status.text);
     let now = Instant::now();
     app.open_restore(&ctx); // wählt die automatische Sicherung selbst
-    *app.password = MASTER.into();
-    *app.pin = "482915".into();
+    *app.unlock_form.password = MASTER.into();
+    *app.unlock_form.pin = "482915".into();
     app.check_backup(ctx.clone(), now);
     settle(&mut app, &ctx);
     app.restore_backup(&ctx, now);
@@ -293,7 +297,7 @@ fn second_window_is_told_instead_of_overwriting() {
     second.open_editor(None);
     second.editor.as_mut().unwrap().entry.title = "Aus Fenster 2".into();
     second.save_editor();
-    assert!(second.status_error && second.status.contains("anderen Aegis-Fenster"), "{}", second.status);
+    assert!(second.status.error && second.status.text.contains("anderen Aegis-Fenster"), "{}", second.status.text);
     assert!(second.editor.is_some(), "die Eingabe bleibt stehen");
     let mut third = app_at(first.files.clone());
     master(&mut third, &ctx, MASTER);
@@ -309,8 +313,8 @@ fn failing_to_remember_is_reported() {
     app.open_editor(None);
     app.editor.as_mut().unwrap().entry.title = "A".into();
     app.save_editor();
-    assert_eq!(app.status, format!("Gespeichert. {NOT_REMEMBERED}"));
-    assert!(app.status_error && app.editor.is_none());
+    assert_eq!(app.status.text, format!("Gespeichert. {NOT_REMEMBERED}"));
+    assert!(app.status.error && app.editor.is_none());
     drop(ctx);
 }
 
@@ -324,11 +328,11 @@ fn restore_screens_draw_without_panic() {
     frame(&mut app, &ctx, now, vec![]);
     app.close_gate(&ctx);
     fs::remove_file(&app.files.as_ref().unwrap().state).unwrap();
-    app.use_master = true;
+    app.unlock_form.use_master = true;
     master_at(&mut app, &ctx, MASTER, now);
     assert!(matches!(app.gate, Some(Gate::Unconfirmed { .. })));
     for _ in 0..6 {
-        *app.pin = "000000".into();
+        *app.unlock_form.pin = "000000".into();
         frame(&mut app, &ctx, now, vec![]);
         app.confirm_vault(&ctx, now);
     }

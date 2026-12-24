@@ -10,32 +10,32 @@ fn search_opens_on_click_and_closes_when_it_is_not_needed() {
     let (mut app, ctx) = ready_to_draw("search-toggle");
     save_entry(&mut app, "Bank");
     frame(&mut app, &ctx, Instant::now(), vec![]);
-    assert!(!app.search_open, "am Anfang ist nur die Lupe da");
+    assert!(!app.search.open, "am Anfang ist nur die Lupe da");
 
     // Aufgeklappt kann man sofort tippen.
     click(&mut app, &ctx, SEARCH_BUTTON);
     type_text(&mut app, &ctx, "ban");
-    assert_eq!(app.search, "ban");
+    assert_eq!(app.search.text, "ban");
     // Mit Suchtext bleibt das Feld offen, sonst wäre der Filter unsichtbar.
     click(&mut app, &ctx, EMPTY_SPOT);
-    assert!(app.search_open);
+    assert!(app.search.open);
     // Das Kreuz am rechten Rand des Feldes leert die Suche.
     click(&mut app, &ctx, egui::pos2(786.0, 86.0));
-    assert!(!app.search_open && app.search.is_empty());
+    assert!(!app.search.open && app.search.text.is_empty());
 
     // Esc schließt, ein Klick daneben bei leerem Feld auch.
     click(&mut app, &ctx, SEARCH_BUTTON);
     type_text(&mut app, &ctx, "x");
     press(&mut app, &ctx, egui::Key::Escape);
-    assert!(!app.search_open && app.search.is_empty());
+    assert!(!app.search.open && app.search.text.is_empty());
     click(&mut app, &ctx, SEARCH_BUTTON);
-    assert!(app.search_open);
+    assert!(app.search.open);
     click(&mut app, &ctx, EMPTY_SPOT);
-    assert!(!app.search_open);
+    assert!(!app.search.open);
 
     click(&mut app, &ctx, SEARCH_BUTTON);
     app.lock(&ctx);
-    assert!(!app.search_open, "nach dem Sperren wieder zu");
+    assert!(!app.search.open, "nach dem Sperren wieder zu");
 }
 
 /// Stern und „Details“ der ersten Zeile und „Favoriten“ in der eingeklappten Seitenleiste.
@@ -54,7 +54,7 @@ fn star_marks_favorites_and_survives_a_restart() {
     app.nav = Nav::Entries;
     click(&mut app, &ctx, FIRST_STAR);
     assert_eq!(favorites(&app), [true, false]);
-    assert_eq!(app.status, "Zu Favoriten hinzugefügt");
+    assert_eq!(app.status.text, "Zu Favoriten hinzugefügt");
     assert!(app.editor.is_none(), "der Stern öffnet den Eintrag nicht");
 
     let mut app = app_at(app.files.clone());
@@ -66,7 +66,7 @@ fn star_marks_favorites_and_survives_a_restart() {
     assert!(shown.iter().any(|t| t == "Bank") && !shown.iter().any(|t| t == "GitHub"), "{shown:?}");
     click(&mut app, &ctx, FIRST_STAR);
     assert_eq!(favorites(&app), [false, false]);
-    assert_eq!(app.status, "Aus Favoriten entfernt");
+    assert_eq!(app.status.text, "Aus Favoriten entfernt");
 }
 
 /// In den Favoriten hat eine Zeile eine andere Nummer als im Tresor.

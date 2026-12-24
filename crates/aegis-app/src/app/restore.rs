@@ -60,8 +60,8 @@ pub(super) fn attempts_key(files: &VaultFiles) -> PathBuf {
 impl AegisApp {
     pub(super) fn open_restore(&mut self, ctx: &egui::Context) {
         self.clear_unlock_fields(ctx);
-        self.code_start = None; // steht erst fest, wenn ein Backup gewählt ist
-        self.status.clear();
+        self.unlock_form.code_start = None; // steht erst fest, wenn ein Backup gewählt ist
+        self.status.text.clear();
         self.gate = Some(Gate::Form(Form { source: None, shared: false }));
         // Die automatische Sicherung ist meist gemeint; eine andere Datei lässt sich danach wählen.
         if let Some(backup) = self.files.as_ref().ok().and_then(|f| aegis_core::automatic_backup(&f.vault)) {
@@ -73,10 +73,10 @@ impl AegisApp {
         let Ok(files) = &self.files else { return };
         if let Some(Gate::Form(form)) = &mut self.gate {
             form.shared = aegis_core::shares_password(files, &source);
-            self.code_start = aegis_core::missing_extra_key(files, &source);
-            self.code.zeroize();
+            self.unlock_form.code_start = aegis_core::missing_extra_key(files, &source);
+            self.unlock_form.code.zeroize();
             form.source = Some(source);
-            self.status.clear();
+            self.status.text.clear();
         }
     }
 
@@ -84,15 +84,15 @@ impl AegisApp {
         self.gate = None;
         self.clear_unlock_fields(ctx);
         self.check_extra_key();
-        self.status.clear();
-        self.focus_pin = true;
+        self.status.text.clear();
+        self.unlock_form.focus_pin = true;
     }
 
     fn clear_unlock_fields(&mut self, ctx: &egui::Context) {
-        self.password.zeroize();
-        self.confirm.zeroize();
-        self.pin.zeroize();
-        self.code.zeroize();
+        self.unlock_form.password.zeroize();
+        self.unlock_form.confirm.zeroize();
+        self.unlock_form.pin.zeroize();
+        self.unlock_form.code.zeroize();
         forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID, UNLOCK_CONFIRM_ID, UNLOCK_PIN_ID, UNLOCK_CODE_ID]);
     }
 
@@ -129,14 +129,14 @@ impl AegisApp {
         // Neu bestimmen: Tresor oder Backup können sich seit der Auswahl geändert haben.
         let shared = aegis_core::shares_password(&files, &source);
         form.shared = shared;
-        self.code_start = aegis_core::missing_extra_key(&files, &source);
+        self.unlock_form.code_start = aegis_core::missing_extra_key(&files, &source);
         let clock = SystemTime::now();
         self.master_attempts.refresh(&files.vault, now, clock);
         self.restore_attempts.refresh(&attempts_key(&files), now, clock);
         if self.restore_waiting(shared, now).is_some() {
             return; // die Ansicht zeigt die Restzeit
         }
-        if self.password.is_empty() {
+        if self.unlock_form.password.is_empty() {
             self.set_status("Bitte das Master-Passwort des Backups eingeben", true);
             return;
         }
@@ -153,8 +153,8 @@ impl AegisApp {
         } else {
             self.restore_attempts.begin(&attempts_key(&files), now, clock);
         }
-        let (password, pin) = (self.password.clone(), self.pin.clone());
-        self.status.clear();
+        let (password, pin) = (self.unlock_form.password.clone(), self.unlock_form.pin.clone());
+        self.status.text.clear();
         let task = Task::spawn(
             move || {
                 let backup =
@@ -181,7 +181,7 @@ impl AegisApp {
             // Auch ein Rateversuch am Tresor selbst: gleiche Folgen wie im Sperrbildschirm.
             AegisError::Crypto if kind == (UnlockKind::Restore { shared: true }) => self.wrong_master(ctx),
             AegisError::Crypto => {
-                self.password.zeroize();
+                self.unlock_form.password.zeroize();
                 forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID]);
                 self.set_restore_failure("Falsches Master-Passwort oder beschädigte Datei");
             }
@@ -195,7 +195,7 @@ impl AegisApp {
 
     /// Meldet eine PIN mit falscher Länge. Ohne PIN geht es weiter: Sehr alte Backups haben keine.
     fn wrong_pin_length(&mut self) -> bool {
-        let wrong = !self.pin.is_empty() && !pin_rules::is_well_formed(&self.pin);
+        let wrong = !self.unlock_form.pin.is_empty() && !pin_rules::is_well_formed(&self.unlock_form.pin);
         if wrong {
             self.set_status(WRONG_PIN_LENGTH, true);
         }
@@ -205,7 +205,7 @@ impl AegisApp {
     fn wrong_restore_pin(&mut self, ctx: &egui::Context, now: Instant) {
         let Ok(files) = &self.files else { return };
         self.restore_attempts.begin(&attempts_key(files), now, SystemTime::now());
-        self.pin.zeroize();
+        self.unlock_form.pin.zeroize();
         forget_text_edits(ctx, &[UNLOCK_PIN_ID]);
         self.set_restore_failure("Falsche PIN");
     }
@@ -270,7 +270,7 @@ impl AegisApp {
         match backup.restore() {
             Ok(session) => {
                 self.enter_restored(ctx, session, now);
-                if self.status.is_empty() {
+                if self.status.text.is_empty() {
                     self.set_saved_status("Backup wiederhergestellt");
                 }
             }
@@ -290,14 +290,14 @@ impl AegisApp {
             if self.restore_attempts.waiting(now).is_some() {
                 return; // die Ansicht zeigt die Restzeit
             }
-            match vault.check_pin(self.pin.as_bytes()) {
+            match vault.check_pin(self.unlock_form.pin.as_bytes()) {
                 Ok(()) => {}
                 Err(AegisError::WrongPin) => return self.wrong_restore_pin(ctx, now),
                 Err(e) => return self.set_status(e.to_string(), true),
             }
         }
         let Some(Gate::Unconfirmed { vault, .. }) = self.gate.take() else { return };
-        match vault.confirm(self.pin.as_bytes()) {
+        match vault.confirm(self.unlock_form.pin.as_bytes()) {
             Ok(session) => self.enter_restored(ctx, session, now),
             Err(e) => self.set_status(e.to_string(), true),
         }
@@ -337,10 +337,10 @@ impl AegisApp {
             Some(Gate::Form(Form { shared: true, .. })) if self.pending.is_none() => self.earlier_failures(),
             _ => None,
         };
-        let shown = if self.status.is_empty() { warning } else { Some(self.status.clone()) };
+        let shown = if self.status.text.is_empty() { warning } else { Some(self.status.text.clone()) };
         if let Some(text) = shown.filter(|_| self.session.is_none()) {
             ui.add_space(LOCK_MESSAGE_GAP);
-            self.lock_message(&mut ui, &text, self.status_error || self.status.is_empty());
+            self.lock_message(&mut ui, &text, self.status.error || self.status.text.is_empty());
         }
     }
 
@@ -354,7 +354,7 @@ impl AegisApp {
             _ => "Noch keine Datei gewählt".to_string(),
         };
 
-        let code_start = self.code_start.clone();
+        let code_start = self.unlock_form.code_start.clone();
         let intro = if code_start.is_some() {
             "Gib Master-Passwort, PIN und Notfallcode ein."
         } else {
@@ -404,15 +404,15 @@ impl AegisApp {
 
     fn master_field(&mut self, ui: &mut egui::Ui, enabled: bool) -> bool {
         field_label(ui, "Master-Passwort");
-        let field = ui.add_enabled(enabled, password_input(&mut self.password, UNLOCK_PASSWORD_ID));
+        let field = ui.add_enabled(enabled, password_input(&mut self.unlock_form.password, UNLOCK_PASSWORD_ID));
         field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
     }
 
     fn pin_field(&mut self, ui: &mut egui::Ui, enabled: bool) -> bool {
         field_label(ui, "PIN");
-        let field = ui.add_enabled(enabled, pin_input(&mut self.pin, UNLOCK_PIN_ID));
+        let field = ui.add_enabled(enabled, pin_input(&mut self.unlock_form.pin, UNLOCK_PIN_ID));
         if field.changed() {
-            keep_digits(&mut self.pin);
+            keep_digits(&mut self.unlock_form.pin);
         }
         field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
     }
@@ -457,9 +457,9 @@ impl AegisApp {
         let mut enter = false;
         if needs_pin {
             field_label(ui, "PIN");
-            let field = ui.add_enabled(waiting.is_none(), pin_input(&mut self.pin, UNLOCK_PIN_ID));
+            let field = ui.add_enabled(waiting.is_none(), pin_input(&mut self.unlock_form.pin, UNLOCK_PIN_ID));
             if field.changed() {
-                keep_digits(&mut self.pin);
+                keep_digits(&mut self.unlock_form.pin);
             }
             enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.add_space(LOCK_BUTTON_GAP);

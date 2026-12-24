@@ -1,6 +1,9 @@
 //! Startbildschirm, Update-Prüfung und Start des Updaters.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use aegis_ui::{icons, motion, theme};
 use aegis_update::UpdateStatus;
@@ -17,6 +20,27 @@ const UPDATE_POLL_FOR: Duration = Duration::from_secs(2 * 60);
 const SPLASH_MIN: Duration = Duration::from_millis(900);
 /// Spätestens dann geht es zum Entsperren; die Prüfung läuft im Hintergrund weiter.
 const SPLASH_MAX: Duration = Duration::from_secs(8);
+
+/// Alles rund um Updates: laufende Prüfung, Ergebnis und was davon zu sehen ist.
+#[derive(Default)]
+pub(super) struct Updates {
+    /// Pfad des Updaters, falls er neben der App liegt.
+    pub(super) updater: Option<PathBuf>,
+    pub(super) poll: Option<UpdatePoll>,
+    pub(super) status: Option<UpdateStatus>,
+    /// „Später“ gilt nur für diese Sitzung der App.
+    pub(super) dismissed: bool,
+    /// Die Karte neben dem Update-Symbol ist offen.
+    pub(super) open: bool,
+    /// Wo das Update-Symbol in diesem Durchlauf steht, falls es eins gibt.
+    pub(super) spot: Option<Rect>,
+    /// „Aktualisieren“ hat nichts installiert: steht nach dem Neustart kurz neben dem Update-Symbol.
+    pub(super) notice: Option<UpdateNotice>,
+    /// Fehler der letzten Installation (beim Start einmal aus `update.json` gelesen), bis er geschlossen wird.
+    pub(super) install_failure: Option<String>,
+    /// Startbildschirm mit Update-Prüfung; nur nach dem Öffnen der App, nie nach dem Sperren.
+    pub(super) splash: Option<Splash>,
+}
 
 /// Wartet auf das Ergebnis einer laufenden Update-Prüfung des Updaters.
 pub(super) struct UpdatePoll {
@@ -78,10 +102,10 @@ fn splash_step(elapsed: Duration, checking: bool, status: Option<&UpdateStatus>)
 impl AegisApp {
     /// Schaltet den Startbildschirm weiter, sobald die Prüfung fertig ist (oder zu lange dauert).
     pub(super) fn advance_splash(&mut self, ctx: &egui::Context, now: Instant) {
-        let Some(splash) = &self.splash else { return };
+        let Some(splash) = &self.updates.splash else { return };
         let elapsed = now.duration_since(splash.shown_at);
-        match splash_step(elapsed, self.update_poll.is_some(), self.update_status.as_ref()) {
-            SplashStep::Leave => self.splash = None,
+        match splash_step(elapsed, self.updates.poll.is_some(), self.updates.status.as_ref()) {
+            SplashStep::Leave => self.updates.splash = None,
             SplashStep::Offer => {}
             SplashStep::Wait => ctx.request_repaint_after(Duration::from_millis(100)),
         }
@@ -89,8 +113,8 @@ impl AegisApp {
 
     /// Fertig geprüft und Update gefunden: Version und ob es ein Sicherheitsupdate ist.
     pub(super) fn offered_update(&self) -> Option<(String, bool)> {
-        match &self.update_status {
-            Some(UpdateStatus::Available { version, security, .. }) if self.update_poll.is_none() => {
+        match &self.updates.status {
+            Some(UpdateStatus::Available { version, security, .. }) if self.updates.poll.is_none() => {
                 Some((version.to_string(), *security))
             }
             _ => None,
@@ -165,18 +189,19 @@ impl AegisApp {
     /// Startet `--check` und wartet danach auf ein frisches Ergebnis in `update.json`.
     pub(super) fn start_update_check(&mut self, manual: bool) -> std::io::Result<()> {
         let updater = self
+            .updates
             .updater
             .clone()
             .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "Updater nicht gefunden"))?;
         let started_at = aegis_update::now();
         updates::spawn_check(&updater)?;
-        self.update_poll = Some(UpdatePoll::start(started_at, manual));
+        self.updates.poll = Some(UpdatePoll::start(started_at, manual));
         Ok(())
     }
 
     /// Liest regelmäßig die Statusdatei, bis ein Ergebnis dieser Prüfung da ist (höchstens 2 Minuten).
     pub(super) fn poll_update_status(&mut self, ctx: &egui::Context, now: Instant) {
-        let Some(poll) = &mut self.update_poll else { return };
+        let Some(poll) = &mut self.updates.poll else { return };
         if now >= poll.next_read {
             poll.next_read = now + UPDATE_POLL_EVERY;
             let fresh = aegis_update::status_path()
@@ -190,7 +215,7 @@ impl AegisApp {
         }
         if now >= poll.give_up_at {
             let manual = poll.manual;
-            self.update_poll = None;
+            self.updates.poll = None;
             if manual {
                 self.report(updates::CHECK_FAILED, updates::CHECK_TIMEOUT_NOTICE, Level::Hint);
             }
@@ -201,19 +226,19 @@ impl AegisApp {
 
     /// Übernimmt das Ergebnis der Prüfung und meldet es, wenn ausdrücklich gesucht wurde.
     pub(super) fn finish_check(&mut self, status: UpdateStatus, manual: bool) {
-        self.update_poll = None;
+        self.updates.poll = None;
         if manual {
             match updates::check_notice(&status) {
                 Some((text, true)) => self.report(updates::CHECK_FAILED, text, Level::Hint),
                 Some((text, false)) => self.set_status(text, false),
                 None => {
                     // Ausdrücklich gesucht: ein früheres „Später“ gilt dann nicht mehr.
-                    self.update_dismissed = false;
+                    self.updates.dismissed = false;
                     // Das Ergebnis zeigt die Karte neben dem Update-Symbol. Gesperrt bleibt sie zu.
-                    self.update_open = self.session.is_some();
+                    self.updates.open = self.session.is_some();
                     // „Suche nach Updates…“ stimmt nicht mehr.
-                    if self.status == updates::CHECKING_NOTICE {
-                        self.status.clear();
+                    if self.status.text == updates::CHECKING_NOTICE {
+                        self.status.text.clear();
                     }
                 }
             }
@@ -225,20 +250,20 @@ impl AegisApp {
                 self.messages.add(&text, Level::Important, status.checked_at());
             }
         }
-        self.update_status = Some(status);
+        self.updates.status = Some(status);
     }
 
     /// Nach dem Neustart durch „Aktualisieren“: Es gab doch nichts zu installieren. `found` ist, was die
     /// erneute Prüfung des Updaters ergeben hat. Das Symbol zeigt es, kurz steht es auch daneben.
     pub(super) fn report_nothing_installed(&mut self, found: UpdateStatus) {
         let note = updates::banner_note(&updates::banner_for(Some(&found)));
-        self.update_notice = Some(UpdateNotice::new(note.is_some()));
+        self.updates.notice = Some(UpdateNotice::new(note.is_some()));
         // Nicht bestätigt oder abgelehnt steht nach dem Entsperren ausführlich in der Liste.
         if let Some(note) = note {
             let text = format!("{}. {note}", updates::NOTHING_INSTALLED);
             self.messages.add(&text, Level::Important, found.checked_at());
         }
-        self.update_status = Some(found);
+        self.updates.status = Some(found);
     }
 
     pub(super) fn updater_not_started(&mut self, reason: &str) {
@@ -247,7 +272,7 @@ impl AegisApp {
 
     /// „Aktualisieren“: sperrt, startet den Updater und schließt die App, damit er sie ersetzen kann.
     pub(super) fn install_update(&mut self, ctx: &egui::Context) {
-        let Some(updater) = self.updater.clone() else {
+        let Some(updater) = self.updates.updater.clone() else {
             self.updater_not_started("nicht gefunden");
             return;
         };

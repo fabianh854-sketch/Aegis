@@ -10,13 +10,12 @@ use eframe::egui::{
 };
 
 use super::{
-    fade_in,
     messages::pulse,
+    status::{fade_in, tuck_away, ARRIVED, ERROR_VISIBLE_FOR, STATUS_VISIBLE_FOR},
     title_bar::{app_version, status_line, StatusLine},
-    tuck_away,
     update_check::BannerAction,
     widgets::ICON_STROKE,
-    AegisApp, ARRIVED, ERROR_VISIBLE_FOR, STATUS_VISIBLE_FOR,
+    AegisApp,
 };
 use crate::{
     local_time,
@@ -122,11 +121,11 @@ impl AegisApp {
     /// Steht nach dem Neustart kurz rechts neben dem Symbol und gleitet dann hinein, wie die Meldungen in
     /// der Titelleiste.
     pub(super) fn show_update_notice(&mut self, ui: &mut egui::Ui, badge: &UpdateBadge, now: Instant) {
-        let (Some(notice), Some(spot)) = (&mut self.update_notice, self.update_spot) else { return };
+        let (Some(notice), Some(spot)) = (&mut self.updates.notice, self.updates.spot) else { return };
         if notice.arrived.is_some() {
             return;
         }
-        if self.update_open {
+        if self.updates.open {
             notice.until = notice.until.min(now); // die Karte zeigt dasselbe
         }
         let leaving = tuck_away(ui.ctx(), now, notice.until);
@@ -156,7 +155,7 @@ impl AegisApp {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, format!("Updates: {}", badge.summary()))
         });
         let over = motion::hover_of(ui, &response);
-        let lit = over.max(motion::switch(ui.ctx(), response.id.with("open"), self.update_open));
+        let lit = over.max(motion::switch(ui.ctx(), response.id.with("open"), self.updates.open));
         let color = match badge {
             UpdateBadge::Update { .. } => theme::ACCENT,
             UpdateBadge::Security { .. } => theme::DANGER,
@@ -179,16 +178,16 @@ impl AegisApp {
         } else {
             0.0
         };
-        let arrived = self.update_notice.as_ref().and_then(|n| n.arrived);
+        let arrived = self.updates.notice.as_ref().and_then(|n| n.arrived);
         draw_symbol(&painter, spot.center(), badge, color, turn, pulse(ui.ctx(), now, arrived));
 
         if enabled {
-            self.update_spot = Some(spot);
+            self.updates.spot = Some(spot);
         }
         if response.clicked() {
-            self.update_open = !self.update_open;
+            self.updates.open = !self.updates.open;
         }
-        if !self.update_open {
+        if !self.updates.open {
             response.on_hover_text(badge.summary());
         }
     }
@@ -200,11 +199,11 @@ impl AegisApp {
         badge: &UpdateBadge,
         banner: &Banner,
     ) -> Option<BannerAction> {
-        let Some(spot) = self.update_spot.take() else {
-            self.update_open = false; // hier gibt es kein Symbol, z. B. im geöffneten Eintrag
+        let Some(spot) = self.updates.spot.take() else {
+            self.updates.open = false; // hier gibt es kein Symbol, z. B. im geöffneten Eintrag
             return None;
         };
-        let t = motion::switch(ctx, Id::new("update_card"), self.update_open);
+        let t = motion::switch(ctx, Id::new("update_card"), self.updates.open);
         if t == 0.0 {
             return None;
         }
@@ -213,7 +212,7 @@ impl AegisApp {
             .pivot(Align2::LEFT_BOTTOM)
             .fixed_pos(spot.right_bottom() + egui::vec2(14.0, 0.0))
             .fade_in(false)
-            .enabled(self.update_open);
+            .enabled(self.updates.open);
         let card = area
             .show(ctx, |ui| {
                 motion::toward(ui, t, 0.75 + 0.25 * t, spot.center(), |ui| self.update_card_content(ui, badge, banner))
@@ -222,9 +221,9 @@ impl AegisApp {
 
         let pointer = ctx.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.any_pressed()));
         let outside = pointer.is_some_and(|p| !card.response.rect.contains(p) && !spot.contains(p));
-        let escape = self.update_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let escape = self.updates.open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if outside || escape || card.inner.is_some() {
-            self.update_open = false;
+            self.updates.open = false;
         }
         card.inner
     }
@@ -246,7 +245,7 @@ impl AegisApp {
             if let UpdateBadge::Update { version, .. } | UpdateBadge::Security { version } = badge {
                 versions(ui, version);
             }
-            let text = match (updates::banner_note(banner), &self.update_status) {
+            let text = match (updates::banner_note(banner), &self.updates.status) {
                 (Some(note), _) => note,
                 (None, Some(UpdateStatus::Error { message, .. })) if *badge == UpdateBadge::CheckFailed => {
                     message.clone()
@@ -271,7 +270,7 @@ impl AegisApp {
                 }
                 UpdateBadge::Checking | UpdateBadge::Unknown => {}
                 UpdateBadge::UpToDate | UpdateBadge::CheckFailed | UpdateBadge::Stale | UpdateBadge::Rejected => {
-                    let checked = self.update_status.as_ref().and_then(|s| local_time::local(s.checked_at()));
+                    let checked = self.updates.status.as_ref().and_then(|s| local_time::local(s.checked_at()));
                     if let Some(at) = checked {
                         ui.label(theme::muted(format!("Zuletzt geprüft: {at}"), 13.0));
                     }

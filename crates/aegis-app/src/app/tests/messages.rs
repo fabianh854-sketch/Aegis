@@ -54,7 +54,7 @@ fn a_message_glides_into_the_mark() {
     play(&mut app, &ctx, 0.5);
     app.messages.lock();
     app.warn("Kurz gesagt", LONG);
-    let until = app.status_until;
+    let until = app.status.until;
     let line = |app: &mut AegisApp, now| {
         placed_texts(app, &ctx, now).into_iter().find(|(t, _)| t == "Kurz gesagt").map(|(_, rect)| rect)
     };

@@ -1,8 +1,16 @@
-//! Eingabefelder für Master-Passwort, PIN und Notfallcode und das Löschen ihres Textverlaufs.
+//! Eingabefelder für Master-Passwort, PIN und Notfallcode das Löschen ihres Textverlaufs und
+//! geschütztes Kopieren.
+
+use std::time::{Duration, Instant};
 
 use aegis_core::tidy_code;
 use eframe::egui::{self, text::CCursor, text::CCursorRange, FontId, Margin};
 use zeroize::Zeroizing;
+
+use super::AegisApp;
+
+/// So lange bleibt ein kopiertes Geheimnis in der Zwischenablage.
+pub(super) const CLIPBOARD_CLEAR_AFTER: Duration = Duration::from_secs(30);
 
 /// Feste Ids der Master-Passwort-Felder. Ihr egui-Zustand (Undo-Verlauf mit Klartextkopien)
 /// wird über diese Ids gelöscht, sobald die App das Passwort selbst verwirft.
@@ -135,6 +143,34 @@ pub(super) fn forget_text_edits(ctx: &egui::Context, ids: &[&str]) {
 /// Wie [`forget_text_edits`], für alle Textfelder.
 pub(super) fn forget_all_text_edits(ctx: &egui::Context) {
     ctx.data_mut(|data| data.remove_by_type::<egui::widgets::text_edit::TextEditState>());
+}
+
+impl AegisApp {
+    /// Kopiert ein Geheimnis geschützt. Klappt das nicht, normal kopieren und darauf hinweisen.
+    pub(super) fn copy_secret(&mut self, ctx: &egui::Context, secret: &str) {
+        if secret.is_empty() {
+            return;
+        }
+        let clear_after = self.settings.clear_clipboard.then_some(CLIPBOARD_CLEAR_AFTER);
+        if self.clipboard.copy(secret, clear_after, Instant::now()).is_err() {
+            ctx.copy_text(secret.to_string());
+            self.warn(
+                "Kopiert, aber ungeschützt",
+                "Kopiert – Verlauf konnte nicht ausgeschlossen werden. Der Text kann noch im Zwischenablage-Verlauf von Windows stehen (Win+V)",
+            );
+        }
+        ctx.request_repaint();
+    }
+
+    /// Strg+C und Strg+X in Textfeldern: egui würde den Text ungeschützt kopieren (Win+V-Verlauf,
+    /// kein Leeren). Hier abfangen und wie beim Knopf „Kopieren“ behandeln. Gilt für alle Felder,
+    /// denn auch Notizen enthalten Geheimnisse.
+    /// Markierte Labels kopiert egui erst nach diesem Durchlauf, also an dieser Stelle vorbei:
+    /// Labels mit Geheimnissen brauchen deshalb `selectable(false)`.
+    pub(super) fn protect_copied_text(&mut self, ctx: &egui::Context) {
+        let copied = Zeroizing::new(ctx.output_mut(|o| std::mem::take(&mut o.copied_text)));
+        self.copy_secret(ctx, &copied);
+    }
 }
 
 #[cfg(test)]

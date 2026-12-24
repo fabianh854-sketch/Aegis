@@ -216,7 +216,7 @@ fn list_glides_softly_onto_whole_entries() {
         assert_eq!(way[0], way[3], "erst nach einer kurzen Pause");
     }
     // Danach ist Ruhe: kein ständiges Neuzeichnen.
-    app.status.clear(); // „Gespeichert“ blendet nach der echten Uhr ein
+    app.status.text.clear(); // „Gespeichert“ blendet nach der echten Uhr ein
     play(&mut app, &ctx, 0.1);
     let input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0))),

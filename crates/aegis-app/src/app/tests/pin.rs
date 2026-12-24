@@ -12,17 +12,17 @@ fn first_start_then_pin_setup_then_pin_unlock() {
 
     // Zu einfache und ungleiche PINs werden abgelehnt, der Tresor bleibt ohne PIN.
     set_pin(&mut app, &ctx, None, "123456");
-    assert_eq!(app.status, "Diese PIN ist zu leicht zu erraten (Zahlenfolge)");
-    *app.new_pin = "482915".into();
-    *app.new_pin_confirm = "482916".into();
+    assert_eq!(app.status.text, "Diese PIN ist zu leicht zu erraten (Zahlenfolge)");
+    *app.pin_form.new = "482915".into();
+    *app.pin_form.confirm = "482916".into();
     app.save_pin(&ctx, PinProof::FirstSetup, Instant::now());
-    assert_eq!(app.status, "Die PINs stimmen nicht überein");
+    assert_eq!(app.status.text, "Die PINs stimmen nicht überein");
     assert!(app.needs_pin());
 
     set_pin(&mut app, &ctx, None, "482915");
     assert!(!app.needs_pin());
-    assert_eq!(app.status, "PIN festgelegt");
-    assert!(app.new_pin.is_empty() && app.new_pin_confirm.is_empty(), "PIN-Felder geleert");
+    assert_eq!(app.status.text, "PIN festgelegt");
+    assert!(app.pin_form.new.is_empty() && app.pin_form.confirm.is_empty(), "PIN-Felder geleert");
     assert!(app.pin_lock.is_some(), "PIN-Sperre ist vorbereitet");
 
     // Einen Eintrag speichern, sperren, mit PIN wieder öffnen: Eintrag ist da.
@@ -35,7 +35,7 @@ fn first_start_then_pin_setup_then_pin_unlock() {
     pin(&mut app, &ctx, "482915");
     let session = app.session.as_ref().expect("mit PIN entsperrt");
     assert_eq!(session.vault().entries[0].title, "GitHub");
-    assert!(app.pin.is_empty(), "PIN-Feld geleert");
+    assert!(app.unlock_form.pin.is_empty(), "PIN-Feld geleert");
 }
 
 #[test]
@@ -45,11 +45,11 @@ fn wrong_pins_count_down_wait_and_finally_need_the_master() {
     let mut now = Instant::now();
     for left in ["4 Versuche", "3 Versuche", "2 Versuche", "1 Versuch"] {
         pin_at(&mut app, &ctx, "000000", now);
-        assert_eq!(app.status, format!("Falsche PIN – noch {left}, dann 60 Sekunden Wartezeit"));
-        assert!(app.pin.is_empty(), "falsche PIN wird aus dem Feld gelöscht");
+        assert_eq!(app.status.text, format!("Falsche PIN – noch {left}, dann 60 Sekunden Wartezeit"));
+        assert!(app.unlock_form.pin.is_empty(), "falsche PIN wird aus dem Feld gelöscht");
     }
     pin_at(&mut app, &ctx, "000000", now);
-    assert_eq!(app.status, "5 falsche PINs");
+    assert_eq!(app.status.text, "5 falsche PINs");
     // Während der Wartezeit hilft auch die richtige PIN nicht und nichts wird gezählt.
     pin_at(&mut app, &ctx, "482915", now + Duration::from_secs(59));
     assert!(app.session.is_none() && app.pin_guard.failures() == 5);
@@ -60,14 +60,14 @@ fn wrong_pins_count_down_wait_and_finally_need_the_master() {
         pin_at(&mut app, &ctx, "000000", now);
     }
     assert!(app.pin_lock.is_none(), "nach der letzten Stufe keine PIN mehr");
-    assert_eq!(app.status, "Zu viele falsche PINs – bitte mit dem Master-Passwort entsperren");
+    assert_eq!(app.status.text, "Zu viele falsche PINs – bitte mit dem Master-Passwort entsperren");
     pin_at(&mut app, &ctx, "482915", now);
     assert!(app.session.is_none());
 
     master_at(&mut app, &ctx, MASTER, now);
     assert!(app.session.is_some());
     assert!(app.pin_lock.is_some(), "nach dem Master-Passwort gilt die PIN wieder");
-    assert_eq!(app.status, "Vor dem Entsperren: 40 falsche PINs");
+    assert_eq!(app.status.text, "Vor dem Entsperren: 40 falsche PINs");
     assert_eq!(app.pin_guard.failures(), 0);
 }
 
@@ -80,7 +80,7 @@ fn pin_needs_the_master_again_after_eight_hours() {
     assert!(app.pin_lock.is_some());
     frame(&mut app, &ctx, start + Duration::from_secs(8 * 3600), vec![]);
     assert!(app.pin_lock.is_none());
-    assert_eq!(app.status, "Nach 8 Stunden ist wieder das Master-Passwort nötig");
+    assert_eq!(app.status.text, "Nach 8 Stunden ist wieder das Master-Passwort nötig");
 }
 
 /// Ohne gezeichneten Durchlauf (minimiertes Fenster) muss die Frist trotzdem gelten.
@@ -122,7 +122,7 @@ fn successful_pin_resets_failure_count() {
     pin(&mut app, &ctx, "000000");
     pin(&mut app, &ctx, "482915");
     assert!(app.session.is_some());
-    assert_eq!(app.status, "Vor dem Entsperren: 1 falsche PIN");
+    assert_eq!(app.status.text, "Vor dem Entsperren: 1 falsche PIN");
     assert_eq!(app.pin_guard.failures(), 0);
 }
 
@@ -130,13 +130,13 @@ fn successful_pin_resets_failure_count() {
 fn forgot_pin_unlocks_with_master() {
     let (mut app, ctx) = ready("forgot");
     app.lock(&ctx);
-    app.use_master = true; // „PIN vergessen?“
+    app.unlock_form.use_master = true; // „PIN vergessen?“
     master(&mut app, &ctx, "falsches-passwort");
     assert!(app.session.is_none());
-    assert!(app.status_error);
+    assert!(app.status.error);
     master(&mut app, &ctx, MASTER);
     assert!(app.session.is_some());
-    assert!(!app.use_master);
+    assert!(!app.unlock_form.use_master);
     // Die PIN gilt danach weiter.
     app.lock(&ctx);
     pin(&mut app, &ctx, "482915");
@@ -148,19 +148,22 @@ fn change_pin_in_settings() {
     let (mut app, ctx) = ready("change");
     for wrong in ["", "48291", "4829157391640"] {
         set_pin(&mut app, &ctx, Some(wrong), "739164");
-        assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern", "{wrong:?}");
+        assert_eq!(app.status.text, "Eine PIN hat 6 bis 12 Ziffern", "{wrong:?}");
     }
     set_pin(&mut app, &ctx, Some("111222"), "123456");
-    assert_eq!(app.status, "Diese PIN ist zu leicht zu erraten (Zahlenfolge)");
+    assert_eq!(app.status.text, "Diese PIN ist zu leicht zu erraten (Zahlenfolge)");
     assert_eq!(app.pin_guard.failures(), 0, "Tippfehler kosten keinen Versuch");
     for (wrong, left) in [("111222", 4), ("4829150", 3)] {
         set_pin(&mut app, &ctx, Some(wrong), "739164");
-        assert_eq!(app.status, format!("Aktuelle PIN ist falsch – noch {left} Versuche, dann 60 Sekunden Wartezeit"));
+        assert_eq!(
+            app.status.text,
+            format!("Aktuelle PIN ist falsch – noch {left} Versuche, dann 60 Sekunden Wartezeit")
+        );
     }
-    assert!(app.current_pin.is_empty());
+    assert!(app.pin_form.current.is_empty());
 
     set_pin(&mut app, &ctx, Some("482915"), "739164");
-    assert_eq!(app.status, "PIN geändert");
+    assert_eq!(app.status.text, "PIN geändert");
     assert_eq!(app.pin_guard.failures(), 0, "nach der richtigen PIN von vorn zählen");
     assert_eq!(app.session.as_ref().unwrap().vault().pin.as_deref(), Some("739164"));
 
@@ -181,23 +184,23 @@ fn wrong_pins_count_together_in_settings_and_on_the_lock_screen() {
     }
     app.lock(&ctx);
     pin_at(&mut app, &ctx, "000000", now);
-    assert_eq!(app.status, "Falsche PIN – noch 1 Versuch, dann 60 Sekunden Wartezeit");
+    assert_eq!(app.status.text, "Falsche PIN – noch 1 Versuch, dann 60 Sekunden Wartezeit");
     master_at(&mut app, &ctx, MASTER, now);
     assert_eq!(app.pin_guard.failures(), 0);
 
     for _ in 0..5 {
         change_pin_at(&mut app, &ctx, "000000", now);
     }
-    assert_eq!(app.status, "5 falsche PINs");
+    assert_eq!(app.status.text, "5 falsche PINs");
     change_pin_at(&mut app, &ctx, "482915", now);
-    assert_eq!(app.status, "Nächster Versuch in 1:00", "auch die richtige PIN muss warten");
+    assert_eq!(app.status.text, "Nächster Versuch in 1:00", "auch die richtige PIN muss warten");
     app.lock(&ctx);
     pin_at(&mut app, &ctx, "482915", now + Duration::from_secs(59));
     assert!(app.session.is_none(), "die Wartezeit gilt auch im Sperrbildschirm");
     pin_at(&mut app, &ctx, "482915", now + Duration::from_secs(61));
     assert!(app.session.is_some());
     change_pin_at(&mut app, &ctx, "482915", now + Duration::from_secs(61));
-    assert_eq!(app.status, "PIN geändert");
+    assert_eq!(app.status.text, "PIN geändert");
 }
 
 #[test]
@@ -210,16 +213,16 @@ fn too_many_wrong_pins_in_settings_need_the_master() {
         change_pin_at(&mut app, &ctx, "000000", now);
     }
     let blocked = "Zu viele falsche PINs – bitte „PIN vergessen?“ wählen";
-    assert_eq!(app.status, blocked);
+    assert_eq!(app.status.text, blocked);
     assert!(app.pin_lock.is_none(), "auch im Sperrbildschirm keine PIN mehr");
     assert!(vault_path(&app).exists(), "falsche PINs löschen nie den Tresor");
     now += Duration::from_secs(48 * 3600);
     change_pin_at(&mut app, &ctx, "482915", now);
-    assert_eq!(app.status, blocked, "die richtige PIN hilft nicht mehr");
+    assert_eq!(app.status.text, blocked, "die richtige PIN hilft nicht mehr");
     assert_eq!(app.pin_guard.failures(), 40);
 
     forgotten_pin(&mut app, &ctx, MASTER, "739164", now);
-    assert_eq!(app.status, "PIN geändert");
+    assert_eq!(app.status.text, "PIN geändert");
     assert_eq!(app.pin_guard.failures(), 0);
     app.lock(&ctx);
     pin(&mut app, &ctx, "739164");
@@ -243,14 +246,14 @@ fn changing_the_master_resets_wrong_pins() {
 fn long_pin_is_typed_completely_and_confirmed_with_enter() {
     let (mut app, ctx) = ready_to_draw("long-pin");
     set_pin(&mut app, &ctx, Some("482915"), "739164208517");
-    assert_eq!(app.status, "PIN geändert");
+    assert_eq!(app.status.text, "PIN geändert");
     app.lock(&ctx);
     frame(&mut app, &ctx, Instant::now(), vec![]);
     type_text(&mut app, &ctx, "739164208517");
     assert!(app.pending.is_none(), "beim Tippen startet nichts");
     press(&mut app, &ctx, egui::Key::Enter);
     settle(&mut app, &ctx);
-    assert!(app.session.is_some(), "{}", app.status);
+    assert!(app.session.is_some(), "{}", app.status.text);
 }
 
 /// Eine eingefügte PIN wird nie still gekürzt: Der Nutzer wüsste sonst nicht, welche PIN gilt.
@@ -263,11 +266,11 @@ fn pasted_pin_is_saved_completely_or_not_at_all() {
         paste(&mut app, &ctx, id, "4829 1573 9164 5");
     }
     app.save_pin(&ctx, PinProof::FirstSetup, Instant::now());
-    assert_eq!(app.status, "Die PIN muss aus 6 bis 12 Ziffern bestehen");
+    assert_eq!(app.status.text, "Die PIN muss aus 6 bis 12 Ziffern bestehen");
     assert!(app.needs_pin());
 
-    app.new_pin.clear();
-    app.new_pin_confirm.clear();
+    app.pin_form.new.clear();
+    app.pin_form.confirm.clear();
     for id in ["new_pin", "new_pin_confirm"] {
         paste(&mut app, &ctx, id, " 4829 1573 9164 ");
     }
@@ -277,7 +280,7 @@ fn pasted_pin_is_saved_completely_or_not_at_all() {
     assert_eq!(text_edit_states(&ctx), 0, "kein Rest im Undo-Verlauf");
 
     app.nav = Nav::Settings;
-    app.show_pin_form = true;
+    app.pin_form.open = true;
     frame(&mut app, &ctx, Instant::now(), vec![]);
     for (id, text) in
         [("current_pin", "4829 1573 9164"), ("new_pin", "7391-6420-8517"), ("new_pin_confirm", "7391-6420-8517")]
@@ -292,7 +295,7 @@ fn pasted_pin_is_saved_completely_or_not_at_all() {
     paste(&mut app, &ctx, "unlock_pin", "7391 6420 8517");
     press(&mut app, &ctx, egui::Key::Enter);
     settle(&mut app, &ctx);
-    assert!(app.session.is_some(), "{}", app.status);
+    assert!(app.session.is_some(), "{}", app.status.text);
 }
 
 /// Eine PIN mit falscher Länge kann nicht stimmen und kostet deshalb nirgends einen Versuch.
@@ -303,12 +306,12 @@ fn too_long_pin_is_refused_without_an_attempt() {
     theme::install_fonts(&ctx);
     paste(&mut app, &ctx, "unlock_pin", long);
     press(&mut app, &ctx, egui::Key::Enter);
-    assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern");
+    assert_eq!(app.status.text, "Eine PIN hat 6 bis 12 Ziffern");
     assert!(app.pending.is_none());
     assert_eq!(app.pin_guard.failures(), 0);
 
     check_backup_at(&mut app, &ctx, &copy, (MASTER, "4829157391645"), Instant::now());
-    assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern");
+    assert_eq!(app.status.text, "Eine PIN hat 6 bis 12 Ziffern");
     assert_eq!((app.master_attempts.count(), app.restore_attempts.count()), (0, 0));
     app.close_gate(&ctx);
 
@@ -318,12 +321,12 @@ fn too_long_pin_is_refused_without_an_attempt() {
     assert!(matches!(app.gate, Some(Gate::Unconfirmed { .. })));
     paste(&mut app, &ctx, "unlock_pin", long);
     app.confirm_vault(&ctx, Instant::now());
-    assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern");
+    assert_eq!(app.status.text, "Eine PIN hat 6 bis 12 Ziffern");
     assert_eq!(app.restore_attempts.count(), 0);
-    app.pin.clear();
+    app.unlock_form.pin.clear();
     paste(&mut app, &ctx, "unlock_pin", "4829 15");
     app.confirm_vault(&ctx, Instant::now());
-    assert!(app.session.is_some(), "{}", app.status);
+    assert!(app.session.is_some(), "{}", app.status.text);
 }
 
 #[test]
@@ -333,14 +336,14 @@ fn too_short_pin_costs_no_attempt_and_keeps_the_field_ready() {
     frame(&mut app, &ctx, Instant::now(), vec![]);
     type_text(&mut app, &ctx, "48291");
     press(&mut app, &ctx, egui::Key::Enter);
-    assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern");
+    assert_eq!(app.status.text, "Eine PIN hat 6 bis 12 Ziffern");
     assert!(app.pending.is_none());
     assert_eq!(app.pin_guard.failures(), 0);
     frame(&mut app, &ctx, Instant::now(), vec![]);
     type_text(&mut app, &ctx, "5");
     press(&mut app, &ctx, egui::Key::Enter);
     settle(&mut app, &ctx);
-    assert!(app.session.is_some(), "{}", app.status);
+    assert!(app.session.is_some(), "{}", app.status.text);
 }
 
 #[test]
@@ -385,11 +388,11 @@ fn forgotten_pin_is_replaced_with_the_master_password() {
     let (mut app, ctx) = ready("pin-forgotten");
     let now = Instant::now();
     forgotten_pin(&mut app, &ctx, MASTER, "123456", now);
-    assert!(app.status.starts_with("Diese PIN ist zu leicht zu erraten"));
+    assert!(app.status.text.starts_with("Diese PIN ist zu leicht zu erraten"));
     assert_eq!(app.restore_attempts.count(), 0);
     forgotten_pin(&mut app, &ctx, MASTER, "739164", now);
-    assert_eq!(app.status, "PIN geändert");
-    assert!(app.pin_master.is_empty() && app.new_pin.is_empty());
+    assert_eq!(app.status.text, "PIN geändert");
+    assert!(app.pin_form.master.is_empty() && app.pin_form.new.is_empty());
     assert_eq!(app.restore_attempts.count(), 0);
     app.lock(&ctx);
     pin(&mut app, &ctx, "482915");
@@ -404,25 +407,25 @@ fn forgotten_pin_needs_the_right_master_and_waits_after_five_failures() {
     app.persisted.delete_vault_after_failures = true;
     let now = Instant::now();
     forgotten_pin(&mut app, &ctx, "", "739164", now);
-    assert_eq!((app.status.as_str(), app.restore_attempts.count()), ("Bitte das Master-Passwort eingeben", 0));
+    assert_eq!((app.status.text.as_str(), app.restore_attempts.count()), ("Bitte das Master-Passwort eingeben", 0));
     forgotten_pin(&mut app, &ctx, "falsch", "739164", now);
-    assert_eq!(app.status, "Falsches Master-Passwort – noch 4 Versuche, dann 60 Sekunden Wartezeit");
+    assert_eq!(app.status.text, "Falsches Master-Passwort – noch 4 Versuche, dann 60 Sekunden Wartezeit");
     for _ in 0..4 {
         forgotten_pin(&mut app, &ctx, "falsch", "739164", now);
     }
     forgotten_pin(&mut app, &ctx, MASTER, "739164", now);
-    assert_eq!(app.status, "Nächster Versuch in 1:00");
+    assert_eq!(app.status.text, "Nächster Versuch in 1:00");
     assert_eq!(app.session.as_ref().unwrap().vault().pin.as_deref(), Some("482915"));
     assert_eq!(app.master_attempts.count(), 0);
     assert!(vault_path(&app).exists(), "hier wird nie der Tresor gelöscht");
     forgotten_pin(&mut app, &ctx, MASTER, "739164", now + Duration::from_secs(61));
-    assert_eq!(app.status, "PIN geändert");
+    assert_eq!(app.status.text, "PIN geändert");
 }
 
 #[test]
 fn settings_show_the_wait_for_the_current_pin() {
     let (mut app, ctx) = ready_to_draw("change-pin-notice");
-    (app.nav, app.show_pin_form) = (Nav::Settings, true);
+    (app.nav, app.pin_form.open) = (Nav::Settings, true);
     for _ in 0..5 {
         change_pin_at(&mut app, &ctx, "000000", Instant::now());
     }
@@ -430,7 +433,7 @@ fn settings_show_the_wait_for_the_current_pin() {
     let texts = texts_at(&mut app, &ctx, 1200.0);
     assert!(!has(&texts, "Speichern") && waits(&texts), "{texts:?}");
     // Mit dem Master-Passwort geht es sofort weiter.
-    app.pin_forgotten = true;
+    app.pin_form.forgotten = true;
     let texts = texts_at(&mut app, &ctx, 1200.0);
     assert!(has(&texts, "Speichern") && !waits(&texts), "{texts:?}");
 }
@@ -439,9 +442,9 @@ fn settings_show_the_wait_for_the_current_pin() {
 fn lock_clears_the_forgotten_pin_form() {
     let (mut app, ctx) = ready_to_draw("pin-forgotten-lock");
     app.nav = Nav::Settings;
-    (app.show_pin_form, app.pin_forgotten) = (true, true);
-    *app.pin_master = "abc".into();
+    (app.pin_form.open, app.pin_form.forgotten) = (true, true);
+    *app.pin_form.master = "abc".into();
     frame(&mut app, &ctx, Instant::now(), vec![]);
     app.lock(&ctx);
-    assert!(app.pin_master.is_empty() && !app.pin_forgotten);
+    assert!(app.pin_form.master.is_empty() && !app.pin_form.forgotten);
 }

@@ -1,5 +1,7 @@
 //! Bewegungen: Seitenwechsel, Auf- und Zuklappen.
 
+use zeroize::Zeroize;
+
 use super::*;
 
 /// Entscheidend für die Sicherheit: Eine laufende Bewegung darf nichts aus dem Tresor länger zeigen.
@@ -10,10 +12,10 @@ fn locking_during_an_animation_hides_everything_at_once() {
     type Step = (&'static str, fn(&mut AegisApp));
     let steps: [Step; 6] = [
         ("page", |app| app.nav = Nav::Favorites),
-        ("search", |app| app.search = "git".into()),
-        ("search-close", |app| (app.search, app.search_open) = (String::new(), false)),
+        ("search", |app| app.search.text = "git".into()),
+        ("search-close", |app| (app.search.text, app.search.open) = (String::new(), false)),
         ("entry", |app| app.open_editor(Some(0))),
-        ("form", |app| (app.nav, app.show_pin_form) = (Nav::Settings, true)),
+        ("form", |app| (app.nav, app.pin_form.open) = (Nav::Settings, true)),
         ("status", |app| app.set_saved_status("Gespeichert")),
     ];
     for (name, step) in steps {
@@ -84,7 +86,7 @@ fn a_new_page_can_be_used_while_it_moves_in() {
     assert!(app.editor.is_none());
     click(&mut app, &ctx, SEARCH_BUTTON);
     type_text(&mut app, &ctx, "ban");
-    assert_eq!(app.search, "ban", "tippen geht, während das Suchfeld noch aufgeht");
+    assert_eq!(app.search.text, "ban", "tippen geht, während das Suchfeld noch aufgeht");
 }
 
 #[test]
@@ -96,7 +98,7 @@ fn filtered_rows_fold_away_and_come_back() {
     let has = |texts: &[String], text: &str| texts.iter().any(|t| t == text);
     app.open_search();
     play(&mut app, &ctx, 0.5);
-    app.search = "git".into();
+    app.search.text = "git".into();
     play(&mut app, &ctx, 0.05);
     assert!(has(&drawn_texts(&mut app, &ctx), "Bank"), "klappt noch zu");
     click(&mut app, &ctx, egui::pos2(816.0, 125.0));
@@ -104,7 +106,7 @@ fn filtered_rows_fold_away_and_come_back() {
     play(&mut app, &ctx, 0.5);
     let texts = drawn_texts(&mut app, &ctx);
     assert!(has(&texts, "GitHub") && !has(&texts, "Bank"), "{texts:?}");
-    app.search.clear();
+    app.search.text.clear();
     play(&mut app, &ctx, 0.5);
     assert!(has(&drawn_texts(&mut app, &ctx), "Bank"));
 
@@ -118,14 +120,14 @@ fn filtered_rows_fold_away_and_come_back() {
 fn closing_form_takes_no_more_input() {
     let (mut app, ctx) = ready_to_animate("form-close");
     app.nav = Nav::Settings;
-    app.show_master_form = true;
+    app.master_form.open = true;
     play(&mut app, &ctx, 0.5);
     ctx.memory_mut(|m| m.request_focus(egui::Id::new("current_master")));
     play(&mut app, &ctx, 0.05);
     type_text(&mut app, &ctx, "ab");
-    assert_eq!(*app.current_master, "ab");
-    app.show_master_form = false;
-    app.current_master.zeroize();
+    assert_eq!(*app.master_form.current, "ab");
+    app.master_form.open = false;
+    app.master_form.current.zeroize();
     type_text(&mut app, &ctx, "cd");
-    assert!(app.current_master.is_empty());
+    assert!(app.master_form.current.is_empty());
 }

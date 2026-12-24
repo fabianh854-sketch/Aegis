@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use aegis_core::{AegisError, MasterChange, Session};
 use aegis_ui::{motion, theme};
 use eframe::egui::{self, RichText};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::{
     extra_key::extra_key_problem,
@@ -23,13 +23,22 @@ use crate::{settings, updates};
 /// Beide Schutzschalter werden absichtlich nicht gespeichert: Nach jedem Start sind sie wieder an.
 const OFF_UNTIL_RESTART: &str = "Ausschalten gilt nur bis zum nächsten Start";
 
+/// Formular „Master-Passwort ändern“.
+#[derive(Default)]
+pub(super) struct MasterForm {
+    pub(super) open: bool,
+    pub(super) current: Zeroizing<String>,
+    pub(super) new: Zeroizing<String>,
+    pub(super) confirm: Zeroizing<String>,
+}
+
 impl AegisApp {
     pub(super) fn settings_view(&mut self, ui: &mut egui::Ui) {
         let mut change_master = false;
         let mut change_pin = false;
         let now = Instant::now();
         let master_waiting = self.restore_attempts.waiting(now);
-        let pin_waiting = if self.pin_forgotten { master_waiting } else { self.pin_guard.waiting(now) };
+        let pin_waiting = if self.pin_form.forgotten { master_waiting } else { self.pin_guard.waiting(now) };
         ui.label(theme::page_title("Einstellungen"));
         // Kein Abstand nötig: Die Zeilen bringen oben schon 16 px mit.
 
@@ -68,11 +77,11 @@ impl AegisApp {
                 ui.add_space(8.0);
             });
 
-            let has_updater = self.updater.is_some();
+            let has_updater = self.updates.updater.is_some();
             let update_height = if has_updater { BUTTON_ROW_HEIGHT } else { 0.0 };
             setting_row(ui, "Updates", None, update_height, |ui| {
                 if has_updater {
-                    let busy = self.update_poll.is_some();
+                    let busy = self.updates.poll.is_some();
                     if ui.add_enabled(!busy, theme::secondary_button("Jetzt nach Updates suchen")).clicked() {
                         match self.start_update_check(true) {
                             Ok(()) => self.set_status(updates::CHECKING_NOTICE, false),
@@ -85,29 +94,29 @@ impl AegisApp {
             });
 
             // Offenes Formular: der Button schließt es wieder.
-            let label = if self.show_master_form { "Abbrechen" } else { "Master-Passwort ändern" };
+            let label = if self.master_form.open { "Abbrechen" } else { "Master-Passwort ändern" };
             if setting_row(ui, "Master-Passwort ändern", None, BUTTON_ROW_HEIGHT, |ui| {
                 ui.add(theme::secondary_button(label)).clicked()
             }) {
-                self.show_master_form = !self.show_master_form;
-                self.current_master.zeroize();
-                self.new_master.zeroize();
-                self.new_master_confirm.zeroize();
+                self.master_form.open = !self.master_form.open;
+                self.master_form.current.zeroize();
+                self.master_form.new.zeroize();
+                self.master_form.confirm.zeroize();
                 forget_text_edits(ui.ctx(), &[CURRENT_MASTER_ID, NEW_MASTER_ID, NEW_MASTER_CONFIRM_ID]);
             }
-            motion::reveal(ui, "master_form", self.show_master_form, |ui| {
+            motion::reveal(ui, "master_form", self.master_form.open, |ui| {
                 theme::card().show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     ui.add(
-                        password_input(&mut self.current_master, CURRENT_MASTER_ID)
+                        password_input(&mut self.master_form.current, CURRENT_MASTER_ID)
                             .hint_text(theme::muted("Aktuelles Master-Passwort", 15.0)),
                     );
                     ui.add(
-                        password_input(&mut self.new_master, NEW_MASTER_ID)
+                        password_input(&mut self.master_form.new, NEW_MASTER_ID)
                             .hint_text(theme::muted("Neues Master-Passwort (mind. 12 Zeichen)", 15.0)),
                     );
                     ui.add(
-                        password_input(&mut self.new_master_confirm, NEW_MASTER_CONFIRM_ID)
+                        password_input(&mut self.master_form.confirm, NEW_MASTER_CONFIRM_ID)
                             .hint_text(theme::muted("Wiederholen", 15.0)),
                     );
                     ui.add_space(4.0);
@@ -116,36 +125,36 @@ impl AegisApp {
                 ui.add_space(8.0);
             });
 
-            let label = if self.show_pin_form { "Abbrechen" } else { "PIN ändern" };
+            let label = if self.pin_form.open { "Abbrechen" } else { "PIN ändern" };
             let hint = Some("Entsperrt Aegis nach dem Sperren");
             if setting_row(ui, "PIN ändern", hint, BUTTON_ROW_HEIGHT, |ui| {
                 ui.add(theme::secondary_button(label)).clicked()
             }) {
-                self.show_pin_form = !self.show_pin_form;
-                self.pin_forgotten = false;
-                self.current_pin.zeroize();
-                self.pin_master.zeroize();
-                self.new_pin.zeroize();
-                self.new_pin_confirm.zeroize();
+                self.pin_form.open = !self.pin_form.open;
+                self.pin_form.forgotten = false;
+                self.pin_form.current.zeroize();
+                self.pin_form.master.zeroize();
+                self.pin_form.new.zeroize();
+                self.pin_form.confirm.zeroize();
                 forget_text_edits(ui.ctx(), &[CURRENT_PIN_ID, PIN_MASTER_ID, NEW_PIN_ID, NEW_PIN_CONFIRM_ID]);
             }
-            motion::reveal(ui, "pin_form", self.show_pin_form, |ui| {
+            motion::reveal(ui, "pin_form", self.pin_form.open, |ui| {
                 theme::card().show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
-                    if self.pin_forgotten {
+                    if self.pin_form.forgotten {
                         ui.add(
-                            password_input(&mut self.pin_master, PIN_MASTER_ID)
+                            password_input(&mut self.pin_form.master, PIN_MASTER_ID)
                                 .hint_text(theme::muted("Master-Passwort", 15.0)),
                         );
                     } else {
                         let hint = theme::muted("Aktuelle PIN", 15.0);
-                        if ui.add(pin_input(&mut self.current_pin, CURRENT_PIN_ID).hint_text(hint)).changed() {
-                            keep_digits(&mut self.current_pin);
+                        if ui.add(pin_input(&mut self.pin_form.current, CURRENT_PIN_ID).hint_text(hint)).changed() {
+                            keep_digits(&mut self.pin_form.current);
                         }
                     }
                     let fields = [
-                        (&mut self.new_pin, NEW_PIN_ID, "Neue PIN (6 bis 12 Ziffern)"),
-                        (&mut self.new_pin_confirm, NEW_PIN_CONFIRM_ID, "Wiederholen"),
+                        (&mut self.pin_form.new, NEW_PIN_ID, "Neue PIN (6 bis 12 Ziffern)"),
+                        (&mut self.pin_form.confirm, NEW_PIN_CONFIRM_ID, "Wiederholen"),
                     ];
                     for (text, id, hint) in fields {
                         let field = ui.add(pin_input(text, id).hint_text(theme::muted(hint, 15.0)));
@@ -157,11 +166,11 @@ impl AegisApp {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 16.0;
                         change_pin = save_button(ui, pin_waiting);
-                        let label = if self.pin_forgotten { "Doch mit aktueller PIN" } else { "PIN vergessen?" };
+                        let label = if self.pin_form.forgotten { "Doch mit aktueller PIN" } else { "PIN vergessen?" };
                         if ui.add(theme::link_button(label, theme::ACCENT, 13.0)).clicked() {
-                            self.pin_forgotten = !self.pin_forgotten;
-                            self.current_pin.zeroize();
-                            self.pin_master.zeroize();
+                            self.pin_form.forgotten = !self.pin_form.forgotten;
+                            self.pin_form.current.zeroize();
+                            self.pin_form.master.zeroize();
                             forget_text_edits(ui.ctx(), &[CURRENT_PIN_ID, PIN_MASTER_ID]);
                         }
                     });
@@ -189,7 +198,7 @@ impl AegisApp {
         }
         if change_pin {
             let ctx = ui.ctx().clone();
-            let proof = if self.pin_forgotten { PinProof::Master } else { PinProof::CurrentPin };
+            let proof = if self.pin_form.forgotten { PinProof::Master } else { PinProof::CurrentPin };
             self.save_pin(&ctx, proof, Instant::now());
         }
     }
@@ -274,25 +283,25 @@ impl AegisApp {
     }
 
     pub(super) fn change_master(&mut self, ctx: &egui::Context, now: Instant) {
-        if self.current_master.is_empty() {
+        if self.master_form.current.is_empty() {
             self.set_status("Bitte das aktuelle Passwort eingeben", true);
             return;
         }
-        if let Err(msg) = validate_new_master(&self.new_master, &self.new_master_confirm) {
+        if let Err(msg) = validate_new_master(&self.master_form.new, &self.master_form.confirm) {
             self.set_status(msg, true);
             return;
         }
-        let current = std::mem::take(&mut self.current_master);
+        let current = std::mem::take(&mut self.master_form.current);
         forget_text_edits(ctx, &[CURRENT_MASTER_ID]);
-        let (new, kdf) = (self.new_master.clone(), self.kdf.clone());
+        let (new, kdf) = (self.master_form.new.clone(), self.kdf.clone());
         let change = |session: &mut Session| session.change_master(current.as_bytes(), new.as_bytes(), &kdf);
         let Some(result) = self.try_open_master(now, change) else { return };
         match result {
             Ok(outcome) => {
-                self.new_master.zeroize();
-                self.new_master_confirm.zeroize();
+                self.master_form.new.zeroize();
+                self.master_form.confirm.zeroize();
                 forget_text_edits(ctx, &[NEW_MASTER_ID, NEW_MASTER_CONFIRM_ID]);
-                self.show_master_form = false;
+                self.master_form.open = false;
                 // Ein vorbereiteter Notfallcode gehört noch zum alten Master-Passwort.
                 self.close_extra_key(ctx);
                 // Wie nach dem Entsperren mit dem Master-Passwort.

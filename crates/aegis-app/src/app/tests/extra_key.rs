@@ -1,5 +1,8 @@
 //! Zusatznummer und Notfallcode.
 
+use eframe::egui::Id;
+use zeroize::Zeroizing;
+
 use super::*;
 use crate::app::extra_key::{Panel, Plan};
 
@@ -19,12 +22,14 @@ fn prepare_at(app: &mut AegisApp, ctx: &egui::Context, plan: Plan, master: &str,
 /// Schaltet die Zusatznummer ein oder wechselt sie und gibt den Notfallcode zurück.
 fn new_code(app: &mut AegisApp, ctx: &egui::Context, plan: Plan) -> String {
     prepare(app, ctx, plan, MASTER, "");
-    let Panel::WriteDown(plan, switch) = std::mem::take(&mut app.extra_key.panel) else { panic!("{}", app.status) };
+    let Panel::WriteDown(plan, switch) = std::mem::take(&mut app.extra_key.panel) else {
+        panic!("{}", app.status.text)
+    };
     let code = switch.code().unwrap().to_string();
     app.extra_key.panel = Panel::TypeBack(plan, switch);
     *app.extra_key.typed = code.to_lowercase();
     app.finish_extra_key(ctx);
-    assert!(matches!(app.extra_key.panel, Panel::Done(_)), "{}", app.status);
+    assert!(matches!(app.extra_key.panel, Panel::Done(_)), "{}", app.status.text);
     settle(app, ctx);
     code
 }
@@ -41,33 +46,35 @@ fn with_extra_key(name: &str) -> (AegisApp, egui::Context, String) {
 fn extra_key_is_switched_on_only_after_typing_the_code() {
     let (mut app, ctx) = ready("extra-on");
     prepare(&mut app, &ctx, Plan::TurnOn, "", "");
-    assert_eq!(app.status, "Bitte das Master-Passwort eingeben");
+    assert_eq!(app.status.text, "Bitte das Master-Passwort eingeben");
     prepare(&mut app, &ctx, Plan::TurnOn, "falsch", "");
-    assert_eq!(app.status, "Falsches Master-Passwort – noch 4 Versuche, dann 60 Sekunden Wartezeit");
+    assert_eq!(app.status.text, "Falsches Master-Passwort – noch 4 Versuche, dann 60 Sekunden Wartezeit");
     assert!(app.extra_key.master.is_empty());
 
     prepare(&mut app, &ctx, Plan::TurnOn, MASTER, "");
     assert_eq!(app.restore_attempts.count(), 0, "richtig: von vorn zählen");
-    let Panel::WriteDown(plan, switch) = std::mem::take(&mut app.extra_key.panel) else { panic!("{}", app.status) };
+    let Panel::WriteDown(plan, switch) = std::mem::take(&mut app.extra_key.panel) else {
+        panic!("{}", app.status.text)
+    };
     let code = switch.code().unwrap().to_string();
     app.extra_key.panel = Panel::TypeBack(plan, switch);
     let wrong = format!("{}{}", &code[..31], if code.ends_with('7') { '8' } else { '7' });
     for typed in ["", &code[..4], &wrong] {
         *app.extra_key.typed = typed.into();
         app.finish_extra_key(&ctx);
-        assert_eq!(app.status, "Der Notfallcode stimmt so nicht. Bitte prüfe ihn auf Vertipper");
+        assert_eq!(app.status.text, "Der Notfallcode stimmt so nicht. Bitte prüfe ihn auf Vertipper");
         assert!(matches!(app.extra_key.panel, Panel::TypeBack(..)));
         assert_eq!(app.session.as_ref().unwrap().extra_key_start(), None);
     }
     *app.extra_key.typed = code.clone();
     app.finish_extra_key(&ctx);
-    assert_eq!(app.status, "Zusatznummer eingeschaltet");
+    assert_eq!(app.status.text, "Zusatznummer eingeschaltet");
     assert!(app.extra_key.typed.is_empty());
     settle(&mut app, &ctx);
 
     // PIN und Master-Passwort reichen auf diesem PC wie bisher.
     app.lock(&ctx);
-    assert_eq!(app.code_start, None);
+    assert_eq!(app.unlock_form.code_start, None);
     pin(&mut app, &ctx, "482915");
     assert_eq!(app.session.as_ref().unwrap().extra_key_start().as_deref(), Some(&code[..4]));
     app.lock(&ctx);
@@ -80,21 +87,21 @@ fn code_can_be_shown_renewed_and_switched_off() {
     let (mut app, ctx, code) = with_extra_key("extra-manage");
     for pin in ["", "48291"] {
         prepare(&mut app, &ctx, Plan::Show, MASTER, pin);
-        assert_eq!(app.status, "Eine PIN hat 6 bis 12 Ziffern");
+        assert_eq!(app.status.text, "Eine PIN hat 6 bis 12 Ziffern");
         assert_eq!((app.restore_attempts.count(), app.pin_guard.failures()), (0, 0));
     }
     prepare(&mut app, &ctx, Plan::Show, MASTER, "000000");
-    assert_eq!(app.status, "Falsche PIN – noch 4 Versuche, dann 60 Sekunden Wartezeit");
+    assert_eq!(app.status.text, "Falsche PIN – noch 4 Versuche, dann 60 Sekunden Wartezeit");
     prepare(&mut app, &ctx, Plan::Show, MASTER, "482915");
-    let Panel::Code(shown) = &app.extra_key.panel else { panic!("{}", app.status) };
+    let Panel::Code(shown) = &app.extra_key.panel else { panic!("{}", app.status.text) };
     assert_eq!(shown.as_str(), code);
 
     let renewed = new_code(&mut app, &ctx, Plan::Renew);
-    assert_eq!(app.status, "Notfallcode gewechselt");
+    assert_eq!(app.status.text, "Notfallcode gewechselt");
     assert_ne!(renewed, code);
 
     prepare(&mut app, &ctx, Plan::TurnOff, MASTER, "");
-    assert_eq!(app.status, "Zusatznummer ausgeschaltet");
+    assert_eq!(app.status.text, "Zusatznummer ausgeschaltet");
     assert!(matches!(app.extra_key.panel, Panel::Done(Plan::TurnOff)));
     assert!(!app.files.as_ref().unwrap().key.exists());
     app.lock(&ctx);
@@ -112,13 +119,13 @@ fn wrong_pins_for_the_code_count_with_all_others() {
     }
     assert_eq!((app.pin_guard.failures(), app.restore_attempts.count()), (3, 0), "das Master-Passwort war richtig");
     change_pin_at(&mut app, &ctx, "000000", now);
-    assert_eq!(app.status, "Aktuelle PIN ist falsch – noch 1 Versuch, dann 60 Sekunden Wartezeit");
+    assert_eq!(app.status.text, "Aktuelle PIN ist falsch – noch 1 Versuch, dann 60 Sekunden Wartezeit");
     prepare_at(&mut app, &ctx, Plan::Show, MASTER, "000000", now);
     prepare_at(&mut app, &ctx, Plan::Show, MASTER, "482915", now);
-    assert_eq!(app.status, "Nächster Versuch in 1:00", "auch die richtige PIN muss warten");
+    assert_eq!(app.status.text, "Nächster Versuch in 1:00", "auch die richtige PIN muss warten");
     now += Duration::from_secs(61);
     prepare_at(&mut app, &ctx, Plan::Show, MASTER, "482915", now);
-    assert!(matches!(app.extra_key.panel, Panel::Code(_)), "{}", app.status);
+    assert!(matches!(app.extra_key.panel, Panel::Code(_)), "{}", app.status.text);
     assert_eq!(app.pin_guard.failures(), 0);
 
     for _ in 0..40 {
@@ -127,7 +134,7 @@ fn wrong_pins_for_the_code_count_with_all_others() {
     }
     assert!(app.pin_guard.blocked() && app.pin_lock.is_none());
     prepare_at(&mut app, &ctx, Plan::Show, MASTER, "482915", now);
-    assert_eq!(app.status, "Zu viele falsche PINs – bitte „PIN vergessen?“ wählen");
+    assert_eq!(app.status.text, "Zu viele falsche PINs – bitte „PIN vergessen?“ wählen");
     // Umschalten braucht keine PIN, nur das Master-Passwort. Danach gilt auch die PIN wieder.
     new_code(&mut app, &ctx, Plan::Renew);
     assert_eq!(app.pin_guard.failures(), 0);
@@ -143,7 +150,7 @@ fn changing_the_master_discards_a_prepared_code() {
     prepare(&mut app, &ctx, Plan::TurnOn, MASTER, "");
     assert!(matches!(app.extra_key.panel, Panel::WriteDown(..)));
     change_master(&mut app, &ctx, MASTER, NEW_MASTER, Instant::now());
-    assert_eq!(app.status, "Master-Passwort geändert");
+    assert_eq!(app.status.text, "Master-Passwort geändert");
     assert!(matches!(app.extra_key.panel, Panel::Closed));
 }
 
@@ -241,7 +248,7 @@ fn code_is_never_handed_to_other_programs() {
 
     app.nav = Nav::Settings;
     prepare(&mut app, &ctx, Plan::TurnOn, MASTER, "");
-    let Panel::WriteDown(_, switch) = &app.extra_key.panel else { panic!("{}", app.status) };
+    let Panel::WriteDown(_, switch) = &app.extra_key.panel else { panic!("{}", app.status.text) };
     let code = switch.code().unwrap().to_string();
     check(&texts(&mut app), &code, NOT_READ);
     let Panel::WriteDown(plan, switch) = std::mem::take(&mut app.extra_key.panel) else { unreachable!() };
@@ -251,14 +258,14 @@ fn code_is_never_handed_to_other_programs() {
     app.finish_extra_key(&ctx);
     settle(&mut app, &ctx);
     prepare(&mut app, &ctx, Plan::Show, MASTER, "482915");
-    assert!(matches!(app.extra_key.panel, Panel::Code(_)), "{}", app.status);
+    assert!(matches!(app.extra_key.panel, Panel::Code(_)), "{}", app.status.text);
     check(&texts(&mut app), &code, NOT_READ);
 
     let files = app.files.clone().unwrap();
     drop(app);
     fs::remove_file(&files.key).unwrap();
     let mut app = app_at(Ok(files));
-    *app.code = super::secret_fields::grouped_code(&code).to_string();
+    *app.unlock_form.code = super::secret_fields::grouped_code(&code).to_string();
     check(&texts(&mut app), &code, "•••• •••• •••• ••••");
 }
 
@@ -271,7 +278,7 @@ fn missing_number_asks_for_the_code_and_never_counts_as_a_failure() {
     fs::remove_file(&files.key).unwrap();
     let mut app = app_at(Ok(files.clone()));
     app.persisted.delete_vault_after_failures = true;
-    assert_eq!(app.code_start.as_deref(), Some(&code[..4]));
+    assert_eq!(app.unlock_form.code_start.as_deref(), Some(&code[..4]));
     let other = {
         let (_, _, other) = with_extra_key("extra-lost-other");
         other
@@ -281,25 +288,29 @@ fn missing_number_asks_for_the_code_and_never_counts_as_a_failure() {
     let swapped = format!("{}{}{}{}", &code[..at], &code[at + 1..at + 2], &code[at..at + 1], &code[at + 2..]);
     for _ in 0..3 {
         for typed in ["", "ABCD", swapped.as_str(), &other] {
-            *app.code = typed.into();
+            *app.unlock_form.code = typed.into();
             master(&mut app, &ctx, MASTER);
-            assert!(app.session.is_none() && app.status_error, "{typed}: {}", app.status);
-            assert_eq!(app.master_attempts.count(), 0, "{typed}: {}", app.status);
+            assert!(app.session.is_none() && app.status.error, "{typed}: {}", app.status.text);
+            assert_eq!(app.master_attempts.count(), 0, "{typed}: {}", app.status.text);
         }
     }
-    assert!(app.status.ends_with(&format!("Sie braucht den Code, der mit {} beginnt", &code[..4])), "{}", app.status);
+    assert!(
+        app.status.text.ends_with(&format!("Sie braucht den Code, der mit {} beginnt", &code[..4])),
+        "{}",
+        app.status.text
+    );
     assert!(files.vault.exists());
 
     // Richtiger Code, falsches Passwort: ein echter Fehlversuch.
-    *app.code = code.clone();
+    *app.unlock_form.code = code.clone();
     master(&mut app, &ctx, "falsch");
     assert_eq!(app.master_attempts.count(), 1);
     master(&mut app, &ctx, MASTER);
-    assert_eq!(titles(&app), ["Bank"], "{}", app.status);
-    assert!(app.code.is_empty());
+    assert_eq!(titles(&app), ["Bank"], "{}", app.status.text);
+    assert!(app.unlock_form.code.is_empty());
     app.lock(&ctx);
     app.pin_lock = None;
-    assert_eq!(app.code_start, None, "die Nummer ist wieder gespeichert");
+    assert_eq!(app.unlock_form.code_start, None, "die Nummer ist wieder gespeichert");
     master(&mut app, &ctx, MASTER);
     assert!(app.session.is_some());
 }
@@ -309,11 +320,15 @@ fn missing_number_asks_for_the_code_and_never_counts_as_a_failure() {
 fn number_lost_while_locked_brings_up_the_field() {
     let (mut app, ctx, code) = with_extra_key("extra-late");
     app.lock(&ctx);
-    app.use_master = true;
+    app.unlock_form.use_master = true;
     fs::write(&app.files.as_ref().unwrap().key, "kaputt").unwrap();
     master(&mut app, &ctx, MASTER);
-    assert_eq!(app.code_start.as_deref(), Some(&code[..4]));
-    assert_eq!((app.master_attempts.count(), app.password.as_str()), (0, MASTER), "das Passwort bleibt stehen");
+    assert_eq!(app.unlock_form.code_start.as_deref(), Some(&code[..4]));
+    assert_eq!(
+        (app.master_attempts.count(), app.unlock_form.password.as_str()),
+        (0, MASTER),
+        "das Passwort bleibt stehen"
+    );
 }
 
 #[test]
@@ -321,15 +336,15 @@ fn backup_on_a_new_pc_needs_the_code() {
     let (old, _, code) = with_extra_key("extra-old-pc");
     let source = vault_path(&old);
     let (mut app, ctx) = app("extra-new-pc");
-    assert_eq!(app.code_start, None);
+    assert_eq!(app.unlock_form.code_start, None);
     let now = Instant::now();
     check_backup_at(&mut app, &ctx, &source, (MASTER, "482915"), now);
-    assert_eq!(app.status, format!("Bitte auch den Notfallcode eingeben, der mit {} beginnt", &code[..4]));
-    *app.code = code.clone();
+    assert_eq!(app.status.text, format!("Bitte auch den Notfallcode eingeben, der mit {} beginnt", &code[..4]));
+    *app.unlock_form.code = code.clone();
     app.check_backup(ctx.clone(), now);
     settle(&mut app, &ctx);
-    assert!(matches!(app.gate, Some(Gate::Backup { .. })), "{}", app.status);
-    assert!(app.code.is_empty());
+    assert!(matches!(app.gate, Some(Gate::Backup { .. })), "{}", app.status.text);
+    assert!(app.unlock_form.code.is_empty());
     app.restore_backup(&ctx, now);
     settle(&mut app, &ctx);
     assert_eq!(titles(&app), ["Bank"]);
@@ -350,7 +365,7 @@ fn restoring_warns_before_the_number_is_lost() {
         }
         let now = Instant::now();
         check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
-        assert!(matches!(app.gate, Some(Gate::Backup { .. })), "{}", app.status);
+        assert!(matches!(app.gate, Some(Gate::Backup { .. })), "{}", app.status.text);
         let texts = drawn_texts(&mut app, &ctx).join(" ").replace('\n', " ");
         assert_eq!(texts.contains("Die Zusatznummer ist danach aus"), lost, "{texts}");
         let cancel = place(&drawn(&mut app, &ctx), "Abbrechen");
@@ -370,7 +385,7 @@ fn vault_without_its_number_is_refused_like_an_outdated_one() {
     app.pin_lock = None;
     fs::write(vault_path(&app), plain).unwrap();
     master(&mut app, &ctx, MASTER);
-    assert!(app.session.is_none() && app.status.contains("ohne Zusatznummer gespeichert"), "{}", app.status);
+    assert!(app.session.is_none() && app.status.text.contains("ohne Zusatznummer gespeichert"), "{}", app.status.text);
     assert_eq!(app.master_attempts.count(), 0);
 }
 
@@ -379,7 +394,7 @@ fn deleting_after_failures_removes_the_number_too() {
     let (mut app, ctx, _) = with_extra_key("extra-destroy");
     app.persisted.delete_vault_after_failures = true;
     app.lock(&ctx);
-    app.use_master = true;
+    app.unlock_form.use_master = true;
     for _ in 0..5 {
         master(&mut app, &ctx, "falsch");
     }

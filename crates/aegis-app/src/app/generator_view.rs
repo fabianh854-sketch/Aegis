@@ -10,9 +10,25 @@ use super::{
 };
 use crate::generator;
 
+/// Einstellungen des Generators und das zuletzt erzeugte Passwort.
+pub(super) struct Generated {
+    pub(super) options: generator::Options,
+    pub(super) password: Zeroizing<String>,
+    /// Zählt „Neu erzeugen“, damit sich das neue Passwort einblendet.
+    count: u32,
+}
+
+impl Default for Generated {
+    fn default() -> Self {
+        let options = generator::Options::default();
+        let password = Zeroizing::new(generator::generate(&options).unwrap_or_default());
+        Self { options, password, count: 0 }
+    }
+}
+
 impl AegisApp {
     pub(super) fn regenerate(&mut self) {
-        self.gen_password = Zeroizing::new(generator::generate(&self.gen_opts).unwrap_or_default());
+        self.generated.password = Zeroizing::new(generator::generate(&self.generated.options).unwrap_or_default());
     }
 
     pub(super) fn generator_view(&mut self, ui: &mut egui::Ui) {
@@ -24,13 +40,13 @@ impl AegisApp {
         // Passwort und Länge stehen fest, nur die übrigen Einstellungen darunter scrollen.
         theme::plain_card(theme::SURFACE_HI).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let shown = if self.gen_password.is_empty() {
+            let shown = if self.generated.password.is_empty() {
                 "Mindestens eine Zeichengruppe wählen".to_string()
             } else {
-                self.gen_password.to_string()
+                self.generated.password.to_string()
             };
             // Nicht markierbar, sonst kopiert Strg+C an der geschützten Zwischenablage vorbei.
-            let opacity = motion::appear(ui.ctx(), egui::Id::new("generated"), self.gen_count);
+            let opacity = motion::appear(ui.ctx(), egui::Id::new("generated"), self.generated.count);
             let color = theme::TEXT.gamma_multiply(opacity);
             let text = RichText::new(shown).size(20.0).family(theme::mono_medium()).color(color);
             ui.add(egui::Label::new(text).selectable(false));
@@ -38,7 +54,7 @@ impl AegisApp {
                 // Balken auf Höhe der 36 px hohen Buttons.
                 ui.vertical(|ui| {
                     ui.add_space((36.0 - STRENGTH_HEIGHT) / 2.0);
-                    strength_bars(ui, &self.gen_password);
+                    strength_bars(ui, &self.generated.password);
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
@@ -47,16 +63,16 @@ impl AegisApp {
                     }
                     if ui.add(theme::secondary_button("Neu erzeugen")).clicked() {
                         regenerate = true;
-                        self.gen_count = self.gen_count.wrapping_add(1);
+                        self.generated.count = self.generated.count.wrapping_add(1);
                     }
                 });
             });
         });
-        regenerate |= length_slider(ui, &mut self.gen_opts.length, 12, 32);
+        regenerate |= length_slider(ui, &mut self.generated.options.length, 12, 32);
 
         theme::scroll_area(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let opts = &mut self.gen_opts;
+            let opts = &mut self.generated.options;
             for (label, value) in [
                 ("Großbuchstaben", &mut opts.upper),
                 ("Kleinbuchstaben", &mut opts.lower),
@@ -69,7 +85,7 @@ impl AegisApp {
         });
 
         if copy {
-            let secret = self.gen_password.clone();
+            let secret = self.generated.password.clone();
             self.copy_secret(ui.ctx(), &secret);
         }
         if regenerate {

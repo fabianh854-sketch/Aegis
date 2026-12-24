@@ -1,29 +1,32 @@
 //! Sperren: von Hand und von selbst, und was dabei aus dem Speicher und der Zwischenablage verschwindet.
 
+use zeroize::Zeroizing;
+
 use super::*;
+use crate::app::secret_fields::CLIPBOARD_CLEAR_AFTER;
 
 #[test]
 fn lock_overwrites_the_search_text() {
     let (mut app, ctx) = ready("search");
-    app.search = "Bank".into();
+    app.search.text = "Bank".into();
     app.lock(&ctx);
-    assert!(app.search.is_empty());
+    assert!(app.search.text.is_empty());
     // `zeroize` nullt den Puffer; `clear` ließe den Text im Speicher stehen.
-    let start = app.search.as_ptr();
-    // SAFETY: Der Puffer gehört `app.search` und war mit 4 Bytes gefüllt, also initialisiert.
+    let start = app.search.text.as_ptr();
+    // SAFETY: Der Puffer gehört `app.search.text` und war mit 4 Bytes gefüllt, also initialisiert.
     assert_eq!(unsafe { std::slice::from_raw_parts(start, 4) }, [0; 4]);
 }
 
 #[test]
 fn lock_clears_all_secret_fields() {
     let (mut app, ctx) = ready("clear");
-    *app.current_pin = "4829".into();
-    *app.new_pin = "73".into();
-    *app.current_master = "abc".into();
-    app.show_pin_form = true;
+    *app.pin_form.current = "4829".into();
+    *app.pin_form.new = "73".into();
+    *app.master_form.current = "abc".into();
+    app.pin_form.open = true;
     app.lock(&ctx);
-    assert!(app.current_pin.is_empty() && app.new_pin.is_empty() && app.current_master.is_empty());
-    assert!(!app.show_pin_form);
+    assert!(app.pin_form.current.is_empty() && app.pin_form.new.is_empty() && app.master_form.current.is_empty());
+    assert!(!app.pin_form.open);
 }
 
 #[test]
@@ -35,7 +38,7 @@ fn input_after_a_long_pause_does_not_skip_auto_lock() {
     let later = start + AUTO_LOCK_AFTER;
     frame(&mut app, &ctx, later, vec![egui::Event::PointerMoved(egui::pos2(9.0, 9.0))]);
     assert!(app.session.is_none(), "die fällige Sperre muss vor der neuen Eingabe greifen");
-    assert_eq!(app.status, "Automatisch gesperrt");
+    assert_eq!(app.status.text, "Automatisch gesperrt");
 }
 
 #[test]
@@ -88,7 +91,7 @@ fn vault_locks_after_the_chosen_time() {
 fn next_frame_is_never_later_than_the_lock() {
     let (mut app, ctx) = ready_to_draw("autolock-wake");
     choose_lock_time(&mut app, &ctx, "1");
-    app.status.clear();
+    app.status.text.clear();
     let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
     let now = app.last_activity + Duration::from_secs(57);
     let out = ctx.run(egui::RawInput { screen_rect, ..Default::default() }, |ctx| app.frame(ctx, now));
@@ -114,11 +117,11 @@ fn typed_password(name: &str) -> (AegisApp, egui::Context) {
 #[test]
 fn lock_forgets_typed_text_and_generated_password() {
     let (mut app, ctx) = typed_password("lock-undo");
-    let generated = app.gen_password.to_string();
+    let generated = app.generated.password.to_string();
     app.lock(&ctx);
     assert_eq!(text_edit_states(&ctx), 0, "Undo-Verlauf mit Klartext bleibt nach dem Sperren");
-    assert_ne!(*app.gen_password, generated);
-    assert!(!app.gen_password.is_empty(), "der Generator zeigt danach ein neues Passwort");
+    assert_ne!(*app.generated.password, generated);
+    assert!(!app.generated.password.is_empty(), "der Generator zeigt danach ein neues Passwort");
 }
 
 /// Sonst holt Strg+Z im nächsten Eintrag das Passwort des vorigen zurück.
@@ -215,21 +218,21 @@ fn lock_forgets_the_vault_before_it_clears_the_clipboard() {
     let (mut app, ctx) = ready_to_draw("copy-lock-order");
     app.clipboard = ClipboardGuard::new(Box::new(Stuck));
     app.copy_secret(&ctx, "Sehr-Geheim-7");
-    app.current_master = Zeroizing::new("Pruef-Tresor-2026!".into());
-    app.code = Zeroizing::new("0123".into());
+    app.master_form.current = Zeroizing::new("Pruef-Tresor-2026!".into());
+    app.unlock_form.code = Zeroizing::new("0123".into());
     app.extra_key.typed = Zeroizing::new("0123".into());
     app.open_editor(None);
     let locked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.lock(&ctx)));
     assert!(locked.is_err(), "das Leeren wurde versucht");
-    assert!(app.session.is_none() && app.editor.is_none() && app.current_master.is_empty());
-    assert!(app.code.is_empty() && app.extra_key.typed.is_empty(), "Notfallcode");
+    assert!(app.session.is_none() && app.editor.is_none() && app.master_form.current.is_empty());
+    assert!(app.unlock_form.code.is_empty() && app.extra_key.typed.is_empty(), "Notfallcode");
 }
 
 #[test]
 fn generated_password_cannot_be_selected_and_copied() {
     let (mut app, ctx) = ready_to_draw("generator-copy");
     app.nav = Nav::Generator;
-    let secret = app.gen_password.to_string();
+    let secret = app.generated.password.to_string();
     let modifiers = egui::Modifiers::NONE;
     // Dreifachklick markiert eine Textzeile; über die ganze Höhe der Passwortkarte versuchen.
     for y in (90..220).step_by(6) {
@@ -243,7 +246,7 @@ fn generated_password_cannot_be_selected_and_copied() {
         let out = frame(&mut app, &ctx, Instant::now(), vec![egui::Event::Copy]);
         assert_ne!(out.copied_text, secret, "Passwort bei y = {y} kopiert");
     }
-    assert_eq!(*app.gen_password, secret, "kein Klick hat ein neues Passwort erzeugt");
+    assert_eq!(*app.generated.password, secret, "kein Klick hat ein neues Passwort erzeugt");
 }
 
 #[test]

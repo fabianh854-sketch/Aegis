@@ -47,7 +47,7 @@ fn lock_time_counts_only_after_apply() {
 
     choose_lock_time(&mut app, &ctx, "10");
     assert_eq!(app.persisted.lock_after.minutes(), 10);
-    assert_eq!(app.status, "Sperrt jetzt nach 10 Minuten");
+    assert_eq!(app.status.text, "Sperrt jetzt nach 10 Minuten");
     assert!(!offered(&mut app));
 }
 
@@ -55,7 +55,7 @@ fn lock_time_counts_only_after_apply() {
 fn lock_time_that_cannot_be_saved_is_reported() {
     let (mut app, ctx) = ready_to_draw("autolock-unsaved");
     choose_lock_time(&mut app, &ctx, "1");
-    assert_eq!(app.status_short, "Einstellung nicht gespeichert");
+    assert_eq!(app.status.short, "Einstellung nicht gespeichert");
 }
 
 #[test]

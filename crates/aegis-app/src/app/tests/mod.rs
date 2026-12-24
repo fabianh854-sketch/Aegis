@@ -14,7 +14,7 @@ mod scroll;
 mod settings_page;
 mod update;
 
-use std::fs;
+use std::{fs, time::Duration};
 
 use eframe::egui::Pos2;
 
@@ -71,8 +71,8 @@ fn master(app: &mut AegisApp, ctx: &egui::Context, password: &str) {
 
 fn master_at(app: &mut AegisApp, ctx: &egui::Context, password: &str, now: Instant) {
     let first = app.files.as_ref().is_ok_and(|f| !f.vault.exists());
-    *app.password = password.into();
-    *app.confirm = password.into();
+    *app.unlock_form.password = password.into();
+    *app.unlock_form.confirm = password.into();
     app.unlock(first, ctx.clone(), now);
     settle_at(app, ctx, now);
 }
@@ -82,16 +82,16 @@ fn pin(app: &mut AegisApp, ctx: &egui::Context, value: &str) {
 }
 
 fn pin_at(app: &mut AegisApp, ctx: &egui::Context, value: &str, now: Instant) {
-    *app.pin = value.into();
+    *app.unlock_form.pin = value.into();
     app.unlock_with_pin(ctx.clone(), now);
     settle_at(app, ctx, now);
 }
 
 /// `current: None` = Ersteinrichtung, `Some` = Ändern in den Einstellungen.
 fn set_pin(app: &mut AegisApp, ctx: &egui::Context, current: Option<&str>, new: &str) {
-    *app.current_pin = current.unwrap_or_default().into();
-    *app.new_pin = new.into();
-    *app.new_pin_confirm = new.into();
+    *app.pin_form.current = current.unwrap_or_default().into();
+    *app.pin_form.new = new.into();
+    *app.pin_form.confirm = new.into();
     let proof = if current.is_some() { PinProof::CurrentPin } else { PinProof::FirstSetup };
     app.save_pin(ctx, proof, Instant::now());
     settle(app, ctx);
@@ -107,9 +107,9 @@ fn ready(name: &str) -> (AegisApp, egui::Context) {
 }
 
 fn change_pin_at(app: &mut AegisApp, ctx: &egui::Context, current: &str, now: Instant) {
-    *app.current_pin = current.into();
-    *app.new_pin = "739164".into();
-    *app.new_pin_confirm = "739164".into();
+    *app.pin_form.current = current.into();
+    *app.pin_form.new = "739164".into();
+    *app.pin_form.confirm = "739164".into();
     app.save_pin(ctx, PinProof::CurrentPin, now);
     settle_at(app, ctx, now);
 }
@@ -293,7 +293,7 @@ fn save_entry(app: &mut AegisApp, title: &str) {
     app.open_editor(None);
     app.editor.as_mut().unwrap().entry.title = title.into();
     app.save_editor();
-    assert_eq!(app.status, "Gespeichert");
+    assert_eq!(app.status.text, "Gespeichert");
 }
 
 /// Gesperrter Tresor mit „Alt“ und „Neu“; dazu eine Kopie von vor „Neu“ an einem anderen Ort.
@@ -322,24 +322,24 @@ fn check_backup_at(
         app.open_restore(ctx);
     }
     app.choose_backup(source.to_path_buf());
-    *app.password = login.0.into();
-    *app.pin = login.1.into();
+    *app.unlock_form.password = login.0.into();
+    *app.unlock_form.pin = login.1.into();
     app.check_backup(ctx.clone(), now);
     settle_at(app, ctx, now);
 }
 
 fn forgotten_pin(app: &mut AegisApp, ctx: &egui::Context, password: &str, new: &str, now: Instant) {
-    *app.pin_master = password.into();
-    *app.new_pin = new.into();
-    *app.new_pin_confirm = new.into();
+    *app.pin_form.master = password.into();
+    *app.pin_form.new = new.into();
+    *app.pin_form.confirm = new.into();
     app.save_pin(ctx, PinProof::Master, now);
     settle(app, ctx);
 }
 
 fn change_master(app: &mut AegisApp, ctx: &egui::Context, current: &str, new: &str, now: Instant) {
-    *app.current_master = current.into();
-    *app.new_master = new.into();
-    *app.new_master_confirm = new.into();
+    *app.master_form.current = current.into();
+    *app.master_form.new = new.into();
+    *app.master_form.confirm = new.into();
     app.change_master(ctx, now);
     settle(app, ctx);
 }

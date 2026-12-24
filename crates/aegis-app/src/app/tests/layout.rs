@@ -17,7 +17,7 @@ fn new_screens_draw_without_panic() {
         pin_at(&mut app, &ctx, "000000", now);
     }
     frame(&mut app, &ctx, now, vec![]);
-    app.use_master = true;
+    app.unlock_form.use_master = true;
     for _ in 0..5 {
         master_at(&mut app, &ctx, "falsch", now);
     }
@@ -28,7 +28,7 @@ fn new_screens_draw_without_panic() {
 fn generator_shows_every_option_without_cutting_it_off() {
     let (mut app, ctx) = ready_to_draw("generator-layout");
     app.nav = Nav::Generator;
-    app.gen_opts.length = 32;
+    app.generated.options.length = 32;
     app.regenerate();
     for sidebar_open in [false, true] {
         app.sidebar_open = sidebar_open;
@@ -39,7 +39,7 @@ fn generator_shows_every_option_without_cutting_it_off() {
             shapes = ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes;
         }
         // Von oben nach unten: Passwort, Knöpfe, Länge, dann die übrigen Einstellungen.
-        let password = app.gen_password.to_string();
+        let password = app.generated.password.to_string();
         let order = [&password, "Kopieren", "Länge", "Großbuchstaben", "Symbole", "Mehrdeutige Zeichen ausschließen"];
         let mut above = 0.0;
         for text in order {
@@ -92,7 +92,7 @@ fn headings_stay_in_place_when_the_page_changes() {
     let mut lock_screens = Vec::new();
     let mut note = |app: &mut AegisApp, title: &str| lock_screens.push(place(&drawn(app, &ctx), title).center());
     note(&mut app, "Tresor entsperren"); // PIN
-    app.use_master = true;
+    app.unlock_form.use_master = true;
     note(&mut app, "Tresor entsperren");
     let now = Instant::now();
     check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
@@ -157,7 +157,7 @@ fn off_center(app: &mut AegisApp, ctx: &egui::Context) -> Vec<String> {
 fn lock_texts_break_after_punctuation() {
     let (mut app, ctx) = ready_to_draw("break");
     app.lock(&ctx);
-    app.use_master = true;
+    app.unlock_form.use_master = true;
     app.set_status("Falsches Master-Passwort – noch 4 Versuche, dann 60 Sekunden Wartezeit", true);
     let mut first_lines = Vec::new();
     for shape in drawn(&mut app, &ctx) {
@@ -186,7 +186,7 @@ fn lock_screens_are_centered_except_for_field_labels_and_cards() {
     let (mut app, ctx, copy) = with_copy("center");
     app.set_status("Falsche PIN – noch 4 Versuche, dann 60 Sekunden Wartezeit", true);
     assert_eq!(off_center(&mut app, &ctx), ["PIN"]);
-    app.use_master = true;
+    app.unlock_form.use_master = true;
     app.set_status(wrong, true);
     assert_eq!(off_center(&mut app, &ctx), ["Master-Passwort"]);
 
