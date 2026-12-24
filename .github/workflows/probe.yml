@@ -21,7 +21,7 @@ jobs:
         with: { name: out, path: C:\out, retention-days: 1 }
   e2e:
     needs: build
-    strategy: { fail-fast: false, matrix: { part: [kopie, kopie042, frist, helfer, helfer042, helferupd, luecken] } }
+    strategy: { fail-fast: false, matrix: { part: [kopie, kopie043, frist, helfer, helfer043, helferupd, luecken] } }
     runs-on: windows-latest
     timeout-minutes: 45
     env: { GH_TOKEN: "${{ github.token }}", GALLIUM_DRIVER: llvmpipe, PYTHONUTF8: "1" }
@@ -33,8 +33,8 @@ jobs:
       - run: pip install pywinauto==0.6.9 pillow psutil pywin32
       - run: ./e2e/mesa.ps1
       - run: |
-          foreach ($v in '0.3.6','0.3.7','0.3.8','0.3.9','0.4.0','0.4.1','0.4.2') { gh release download "v$v" --repo fabianh854-sketch/Aegis --pattern 'aegis*setup.exe' --dir C:\old }
-          gh release download v0.4.2 --repo fabianh854-sketch/Aegis --pattern 'aegis*.exe' --dir C:\old42
+          foreach ($v in '0.3.6','0.3.7','0.3.8','0.3.9','0.4.0','0.4.1','0.4.2','0.4.3') { gh release download "v$v" --repo fabianh854-sketch/Aegis --pattern 'aegis*setup.exe' --dir C:\old }
+          gh release download v0.4.3 --repo fabianh854-sketch/Aegis --pattern 'aegis*.exe' --dir C:\old43
           mkdir C:\t -Force
       - run: python e2e/${{ matrix.part == 'einzel' && 'einzel.py' || 'full.py' }} ${{ matrix.part }}
   release-skript:

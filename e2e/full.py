@@ -1,6 +1,6 @@
 import traceback, json, re, win32clipboard, win32con, win32file, win32gui, win32process
 from drv import *
-NEU=r"C:\out\neu"; ALT=r"C:\out\alt"; PART=sys.argv[1]; OLDV={"von036":"0.3.6","von037":"0.3.7","von038":"0.3.8","von039":"0.3.9","von040":"0.4.0","von041":"0.4.1"}.get(PART,"0.4.2"); OLDSETUP=rf"C:\old\aegis-v{OLDV}-setup.exe"; STATE=LOCAL/"Aegis"/"vault-state.dat"
+NEU=r"C:\out\neu"; ALT=r"C:\out\alt"; PART=sys.argv[1]; OLDV={"von036":"0.3.6","von037":"0.3.7","von038":"0.3.8","von039":"0.3.9","von040":"0.4.0","von041":"0.4.1","von042":"0.4.2"}.get(PART,"0.4.3"); OLDSETUP=rf"C:\old\aegis-v{OLDV}-setup.exe"; STATE=LOCAL/"Aegis"/"vault-state.dat"
 S="Aegis Setup"; U="Aegis deinstallieren"; A="Aegis"
 MASTER="Probe-Tresor-2026!"; WEAK="240812"; PIN="739164"; SECRET="Geheim-Wort-77x"
 LOCK=LOCAL/"Aegis"/"running.lock"
@@ -454,13 +454,13 @@ def g3_kopiertes_passwort():
     nav("set"); time.sleep(1); toggle(Z); kopieren(); nav("set"); time.sleep(1); toggle(Z); sperren(); ok("lief noch eine Frist, wird beim Sperren geleert", wait(lambda: not clip(),5)); sauber("gesperrt, Frist lief"); auf()
     nav("set"); time.sleep(1); toggle(Z); kopieren(); sperren(); ok("Leeren an: beim Sperren leer", wait(lambda: not clip(),5)); sauber("gesperrt, Leeren an"); auf()
 def m1_einrichten():
-    """Wie l1, aber wahlweise mit dem echten v0.4.2 als Vergleich."""
-    if not PART.endswith("042"): return l1_einrichten()
-    wizard(OLDSETUP); ok("echtes 0.4.2 installiert", has(S,"ist installiert",30)); wizard_end(); win(A,30); find(A,"bestätigen",45)
+    """Wie l1, aber wahlweise mit dem echten v0.4.3 als Vergleich."""
+    if not PART.endswith("043"): return l1_einrichten()
+    wizard(OLDSETUP); ok("echtes 0.4.3 installiert", has(S,"ist installiert",30)); wizard_end(); win(A,30); find(A,"bestätigen",45)
     put(A,0,MASTER); put(A,1,MASTER); keyboard.send_keys("{ENTER}"); find(A,"PIN festlegen",60); put(A,0,PIN); put(A,1,PIN); keyboard.send_keys("{ENTER}")
     click(A,"Neuer Eintrag",30,ctype="Button"); put(A,0,"Testkonto"); put(A,2,SECRET); click(A,"Speichern",ctype="Button"); has(A,"Testkonto")
 # ---- Rest des kopierten Passworts, neu in v0.4.4. Je Messung ein anderes Passwort, sonst zählt ein alter Block mehrfach.
-VERS="0.4.2" if PART.endswith("042") else "neu"; ZA="Zwischenablage nach"; PW=[SECRET,"Kiesel-Turm-31q","Walnuss-Boot-58z","Laterne-Moos-94k"]
+VERS="0.4.3" if PART.endswith("043") else "neu"; ZA="Zwischenablage nach"; PW=[SECRET,"Kiesel-Turm-31q","Walnuss-Boot-58z","Laterne-Moos-94k"]
 def nur_eins(): return wait(lambda: len(procs("aegis.exe"))==1,10)
 def suche(): nur_eins(); h,j=scan({f"{k}/{p[:6]}":p.encode(k) for p in PW for k in("utf-8","utf-16le")}); return h,j
 def m1b_weitere_eintraege():
@@ -513,13 +513,12 @@ def h1_formate_und_dauer():
                     try: cmd.add(" ".join(p.cmdline()[1:]))
                     except Exception: pass
     for i in range(10):
-        mouse.move(coords=xy); time.sleep(.25); n=seq(); mouse.press(coords=xy); time.sleep(.12); mouse.release(coords=xy); t=time.perf_counter()
+        mouse.move(coords=xy); time.sleep(.25); n=seq(); mouse.press(coords=xy); time.sleep(.12); t=time.perf_counter(); ctypes.windll.user32.mouse_event(4,0,0,0,0)
         while seq()==n and time.perf_counter()-t<6: pass
         D.append((time.perf_counter()-t)*1000); time.sleep(3)
     print("DAUER",VERS,"Klick bis Zwischenablage in ms:",[round(d) for d in D],"Median",round(statistics.median(D))); ok("Kopieren dauert unter 500 ms", statistics.median(D)<500, round(statistics.median(D)))
     ok("Kopieren hat geklappt, Hilfsprozess ist beendet", clip() in PW and nur_eins(), len(procs("aegis.exe"))); f=formate(); print("FORMATE",VERS,f)
-    ok("Ausschluss aus dem Verlauf steht drin", f.get("CanIncludeInClipboardHistory")==bytes(4), f); ok("Ausschluss aus der Cloud steht drin", f.get("CanUploadToCloudClipboard")==bytes(4), f)
-    print("Ausschluss für Beobachter:", "ExcludeClipboardContentFromMonitorProcessing" in f)
+    ok("Ausschluss aus Verlauf, Cloud und Beobachtern steht drin", "ExcludeClipboardContentFromMonitorProcessing" in f, f)
     t=threading.Thread(target=lauschen); t.start()
     for i in range(8): mouse.move(coords=xy); time.sleep(.25); mouse.press(coords=xy); time.sleep(.12); mouse.release(coords=xy); time.sleep(2.7)
     stop[0]=True; t.join(); print("BEFEHLSZEILEN",VERS,cmd); ok("kein Passwort in einer Befehlszeile", not any(p in c for p in PW for c in cmd), cmd)
@@ -531,10 +530,32 @@ def h2_hilfsprozess_direkt():
     for i in range(5): assert lauf("--clipboard-set",f"wort{i}")==71
     print("DAUER Hilfsprozess in ms:",D); ok("setzt den Text", clip()=="wort4"); ok("fremder Text bleibt", lauf("--clipboard-clear","anderes")==71 and clip()=="wort4"); ok("fremder Text bleibt auch beim Sperren", lauf("--clipboard-clear-always","anderes")==71 and clip()=="wort4")
     ok("eigener Text wird geleert", lauf("--clipboard-clear","wort4")==71 and not clip())
-    lauf("--clipboard-set","wort9"); win32clipboard.OpenClipboard()
+    lauf("--clipboard-set","wort9"); halt=besitzer(False)  # ohne Fenster dürften zwei Prozesse sie zugleich öffnen
     try: c1=lauf("--clipboard-clear","wort9"); t1=D[-1]
-    finally: win32clipboard.CloseClipboard()
+    finally: halt.set(); time.sleep(.5)
     ok("Zwischenablage gerade gesperrt: später noch einmal", c1==72 and clip()=="wort9", (c1,t1)); ok("kein Prozess übrig, Aegis läuft weiter", nur_eins())
+def besitzer(anbieten):
+    """Eigenes Fenster mit Nachrichtenschleife: hält die Zwischenablage offen oder bietet Text an, den es nie liefert."""
+    import threading
+    bereit=threading.Event(); fertig=threading.Event(); u=ctypes.windll.user32; u.SetClipboardData.argtypes=[ctypes.c_uint,ctypes.c_void_p]
+    def f():
+        h=win32gui.CreateWindowEx(0,"STATIC","probe",0,0,0,0,0,0,0,0,None)
+        for _ in range(50):
+            if u.OpenClipboard(ctypes.c_void_p(h)): break
+            time.sleep(.05)
+        if anbieten: u.EmptyClipboard(); u.SetClipboardData(13,None); u.CloseClipboard()
+        bereit.set()
+        while not fertig.is_set(): win32gui.PumpWaitingMessages(); time.sleep(.005)
+        if not anbieten: u.CloseClipboard()
+        win32gui.DestroyWindow(h)
+    threading.Thread(target=f,daemon=True).start(); assert bereit.wait(10); return fertig
+def h6_nicht_lesbar_und_festgehalten():
+    da=lambda: bool(win32clipboard.IsClipboardFormatAvailable(13))
+    frisch(); kopiere(0); halt=besitzer(True); ok("Gegenprobe: Text steht da, lässt sich aber nicht lesen", da()); sperre(); print("nicht lesbarer Text nach dem Sperren noch da:",VERS,da()); ok("nicht lesbarer Text wird beim Sperren geleert", wait(lambda: not da(),5)); halt.set(); time.sleep(.5); pin(PIN); has(A,"Testkonto",20)
+    fremd=[p for p in PW if p!=kopiere(1)][:2]; N={p[:6]:p.encode() for p in fremd}; h,j=scan(N); ok("Gegenprobe: offen sind die anderen Passwörter im Speicher", len(h)==2, list(h))
+    halt=besitzer(False); t=time.time(); nav("lock"); h,j=scan(N); print("SPERREN bei festgehaltener Zwischenablage",VERS,"Suche fertig nach",round(time.time()-t,1),"s, noch da:",list(h))
+    if VERS=="neu": ok("Tresor ist schon zu, während Aegis auf die Zwischenablage wartet", not h, list(h))
+    wait(lambda: "Gib deine PIN ein" in alltext(),30); print("Sperrbildschirm nach",VERS,round(time.time()-t,1),"s"); halt.set(); time.sleep(.5); ok("Aegis reagiert wieder", has(A,"Gib deine PIN ein",10)); print("Text noch da:",VERS,da()); pin(PIN); ok("PIN entsperrt danach", has(A,"Testkonto",20))
 def h3_fremder_inhalt():
     import win32clipboard as c
     frisch(); kopiere(0)
@@ -548,14 +569,14 @@ def h4_schliessen_nach_kopieren():
         frisch(); details(i); r=win(A).rectangle(); click(A,"Passwort kopieren",ctype="Button"); press(r.right-23,r.top+20)
         ok(f"Schließen gleich nach dem Kopieren, {i+1}: beendet, nichts übrig", wait(lambda: not procs("aegis.exe"),10), len(procs("aegis.exe"))); ok("Zwischenablage ist leer", wait(lambda: not clip(),3), bool(clip())); start_app()
 def h5_update_nach_kopieren():
-    """Als 0.4.1 ausgegeben, bietet das echte 0.4.2 an: direkt nach dem Kopieren aktualisieren."""
+    """Als 0.4.1 ausgegeben, bietet das echte 0.4.3 an: direkt nach dem Kopieren aktualisieren."""
     wizard(ALT+r"\setup.exe"); ok("Installation (als 0.4.1 ausgegeben)", has(S,"ist installiert",30)); wizard_end(); win(A,30); click(A,"Später",45,exact=True,ctype="Button"); find(A,"bestätigen",20)
     put(A,0,MASTER); put(A,1,MASTER); keyboard.send_keys("{ENTER}"); find(A,"PIN festlegen",60); put(A,0,PIN); put(A,1,PIN); keyboard.send_keys("{ENTER}"); click(A,"Neuer Eintrag",30,ctype="Button"); put(A,0,"Testkonto"); put(A,2,SECRET); click(A,"Speichern",ctype="Button"); has(A,"Testkonto")
     click(A,"Updates: Update auf",ctype="Button"); b=find(A,"Jetzt aktualisieren",10,ctype="Button").rectangle(); keyboard.send_keys("{ESC}"); time.sleep(.8); u=find(A,"Updates: Update auf",10,ctype="Button").rectangle()
     m=lambda r: ((r.left+r.right)//2,(r.top+r.bottom)//2); click(A,"Details",ctype="Button"); click(A,"Passwort kopieren",ctype="Button"); voll=clip(); press(*m(u)); press(*m(b)); shot("nach-klick")
-    ok("war kopiert", voll==SECRET); ok("aegis.exe ist das echte 0.4.2", wait(lambda: sha(DIR/"aegis.exe")==sha(r"C:\old42\aegis.exe"),120)); ok("Updater ist der echte 0.4.2", wait(lambda: sha(DIR/"aegis-updater.exe")==sha(r"C:\old42\aegis-updater.exe"),20))
+    ok("war kopiert", voll==SECRET); ok("aegis.exe ist das echte 0.4.3", wait(lambda: sha(DIR/"aegis.exe")==sha(r"C:\old43\aegis.exe"),120)); ok("Updater ist der echte 0.4.3", wait(lambda: sha(DIR/"aegis-updater.exe")==sha(r"C:\old43\aegis-updater.exe"),20))
     ok("App startet neu, nur einmal", wait(lambda: len(procs("aegis.exe"))==1,30)); ok("Zwischenablage ist leer", not clip()); master_unlock(); ok("Tresor öffnet", has(A,"Testkonto",30), alltext()[:300])
-PARTS={"frist":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"frist042":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"kopie":[m1_einrichten,m1b_weitere_eintraege,m2_messen],"kopie042":[m1_einrichten,m1b_weitere_eintraege,m2_messen],"helfer":[m1_einrichten,m1b_weitere_eintraege,h1_formate_und_dauer,h2_hilfsprozess_direkt,h3_fremder_inhalt,h4_schliessen_nach_kopieren],"helfer042":[m1_einrichten,m1b_weitere_eintraege,h1_formate_und_dauer,h3_fremder_inhalt],"helferupd":[h5_update_nach_kopieren],"main":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,s5_grundfunktionen,s5a_favoriten,s5b_alte_datei,s5c_backup_wiederherstellen,s5d_stand_fehlt,s5e_pin_vergessen,s6_pin_sperre],
+PARTS={"frist":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"frist043":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"kopie":[m1_einrichten,m1b_weitere_eintraege,m2_messen],"kopie043":[m1_einrichten,m1b_weitere_eintraege,m2_messen],"helfer":[m1_einrichten,m1b_weitere_eintraege,h1_formate_und_dauer,h2_hilfsprozess_direkt,h3_fremder_inhalt,h4_schliessen_nach_kopieren,h6_nicht_lesbar_und_festgehalten],"helfer043":[m1_einrichten,m1b_weitere_eintraege,h1_formate_und_dauer,h3_fremder_inhalt,h6_nicht_lesbar_und_festgehalten],"helferupd":[h5_update_nach_kopieren],"main":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,s5_grundfunktionen,s5a_favoriten,s5b_alte_datei,s5c_backup_wiederherstellen,s5d_stand_fehlt,s5e_pin_vergessen,s6_pin_sperre],
  "rest":[l1_einrichten,s8_neustart_und_einstellungen,s9_tresor_loeschen,s10_deinstallieren_mit_tresor_behalten,s11_neu_installieren_und_alter_tresor,s12_alles_loeschen],
  "von037":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
  "von039":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
