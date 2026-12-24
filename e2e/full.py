@@ -1,6 +1,6 @@
 import traceback, json, re, win32clipboard, win32con, win32file, win32gui, win32process
 from drv import *
-NEU=r"C:\out\neu"; ALT=r"C:\out\alt"; PART=sys.argv[1]; OLDV={"von036":"0.3.6","von037":"0.3.7","von038":"0.3.8","von039":"0.3.9","von040":"0.4.0","von041":"0.4.1","von042":"0.4.2","von043":"0.4.3","von044":"0.4.4","altdein":"0.3.6"}.get(PART,"@REL@"); OLDSETUP=rf"C:\old\aegis-v{OLDV}-setup.exe"; STATE=LOCAL/"Aegis"/"vault-state.dat"
+NEU=r"C:\out\neu"; ALT=r"C:\out\alt"; PART=sys.argv[1]; OLDV={"von036":"0.3.6","von037":"0.3.7","von038":"0.3.8","von039":"0.3.9","von040":"0.4.0","von041":"0.4.1","von042":"0.4.2","von043":"0.4.3","von044":"0.4.4","von045":"0.4.5","altdein":"0.3.6"}.get(PART,"@REL@"); OLDSETUP=rf"C:\old\aegis-v{OLDV}-setup.exe"; STATE=LOCAL/"Aegis"/"vault-state.dat"
 S="Aegis Setup"; U="Aegis deinstallieren"; A="Aegis"
 MASTER="Probe-Tresor-2026!"; WEAK="240812"; PIN="739164"; SECRET="Geheim-Wort-77x"
 LOCK=LOCAL/"Aegis"/"running.lock"
@@ -652,7 +652,7 @@ PARTS={"frist":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"frist043":[m1_ein
  "von037":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
  "von039":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
  "von040":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
- "von044":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
+ "von044":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],"von045":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
  "von043":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
  "von042":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
  "von041":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
@@ -662,7 +662,7 @@ PARTS={"frist":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"frist043":[m1_ein
  "ohne":[m1_einrichten,o0_vorbereiten],"ohne043":[m1_einrichten,o0_vorbereiten],
  "altdein":[s1_alte_version_mit_tresor,a1_alte_deinstallation_warnt,a2_updater_erneuert_sie,a3_deinstallieren,a4_deinstallieren_waehrend_des_ladens],
  "offen":[m1_einrichten,l11_oft],"offen043":[m1_einrichten,l11_oft],
- "blitz":[m1_einrichten,b1_blitz],"blitz043":[m1_einrichten,b1_blitz],"schirm":[m1_einrichten,b2_ohne_anzeige],"plus":[m1_einrichten,p2_plus_nach_einfuegen],"plus043":[m1_einrichten,p2_plus_nach_einfuegen],"einfuegen":[m1_einrichten,e1_einfuegen,e2_tasten,e3_nur_im_feld],"einfuegen043":[m1_einrichten,e1_einfuegen],
+ "blitz":[m1_einrichten,b1_blitz],"blitz043":[m1_einrichten,b1_blitz],"schirm":[m1_einrichten,b2_ohne_anzeige],"plus":[m1_einrichten,p1_plus,p2_plus_nach_einfuegen],"plus043":[m1_einrichten,p1_plus,p2_plus_nach_einfuegen],"einfuegen":[m1_einrichten,e1_einfuegen,e2_tasten,e3_nur_im_feld],"einfuegen043":[m1_einrichten,e1_einfuegen],
  "bremse":[l1_einrichten,l8_pin_aendern_bremst,l7_master_aendern_bremst],
  "lock":[l1_einrichten,l2_liste_rollt,l3_meldungen,l4_weiches_scrollen,l5_doppelter_start,l6_karte_verschluesselung,s7_auto_sperre_minimiert,s7a_sperrzeit_eine_minute,l10_verdeckt_und_minimiert,l11_offener_eintrag,l8_pin_aendern_bremst,l9_groessengrenze,l7_master_aendern_bremst],"setup":[s13_installer],
  "zusatz":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,z1_update_aendert_nichts,z2_einschalten,z3_neustart,z4_anzeigen_und_auto_sperre],

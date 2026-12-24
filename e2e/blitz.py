@@ -142,7 +142,9 @@ def lege(t):
 def e1_einfuegen():
     E={"^v":"Einfueg-Aa71x","+{INSERT}":"Einfueg-Bb82y"}; N={f"{p}/{k}":p.encode(k) for p in E.values() for k in("utf-8","utf-16le")}; frisch()
     for i,(tasten,p) in enumerate(E.items()):
-        nav("list"); click(A,"Neuer Eintrag",30,ctype="Button"); put(A,0,f"Eingefuegt{i}"); lege(p); click_el(edits(A)[2]); keyboard.send_keys(tasten); time.sleep(.8); click(A,"Speichern",ctype="Button"); ok(f"{tasten}: Eintrag gespeichert", has(A,f"Eingefuegt{i}",10)); h,j=scan(N); print("EINFUEGEN",VERS,tasten,"offen",{k:len(v) for k,v in h.items()},j); ok(f"{tasten}: Gegenprobe, eingefügtes Passwort ist im offenen Tresor", f"{p}/utf-8" in h, list(h))
+        nav("list"); click(A,"Neuer Eintrag",30,ctype="Button")
+        if not wait(lambda: edits(A),4): print("KLICK VERLOREN, bekannt, auch in v0.4.5 (siehe p2_plus_nach_einfuegen)",VERS,i); click(A,"Neuer Eintrag",30,ctype="Button")
+        put(A,0,f"Eingefuegt{i}"); lege(p); click_el(edits(A)[2]); keyboard.send_keys(tasten); time.sleep(.8); click(A,"Speichern",ctype="Button"); ok(f"{tasten}: Eintrag gespeichert", has(A,f"Eingefuegt{i}",10)); h,j=scan(N); print("EINFUEGEN",VERS,tasten,"offen",{k:len(v) for k,v in h.items()},j); ok(f"{tasten}: Gegenprobe, eingefügtes Passwort ist im offenen Tresor", f"{p}/utf-8" in h, list(h))
     ok("fremder Text bleibt nach dem Einfügen in der Zwischenablage", clip()==p); sperre(); h,j=scan(N); print("EINFUEGEN",VERS,"gesperrt",{k:len(v) for k,v in h.items()},j)
     if VERS=="neu": ok("gesperrt: kein eingefügtes Passwort im Speicher", not h, (list(h),j))
     pin(PIN); has(A,"Testkonto",20)
