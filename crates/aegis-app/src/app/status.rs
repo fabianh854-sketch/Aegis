@@ -116,7 +116,7 @@ impl AegisApp {
 
     /// Meldung oder Hinweis unter dem Formular eines Sperrbildschirms, neu eingeblendet mit jeder Meldung.
     pub(super) fn lock_message(&self, ui: &mut egui::Ui, text: &str, error: bool) {
-        let opacity = motion::appear(ui.ctx(), Id::new("lock_message"), self.status.at);
+        let opacity = motion::appear(ui.ctx(), Id::unique("lock_message"), self.status.at);
         let color = if error { theme::DANGER } else { theme::MUTED };
         ui.scope(|ui| {
             ui.multiply_opacity(opacity);
@@ -126,6 +126,6 @@ impl AegisApp {
 
     /// Versatz für das Eingabefeld der Sperrbildschirme, das nach jeder Fehlermeldung kurz wackelt.
     pub(super) fn error_shake(&self, ctx: &egui::Context) -> Vec2 {
-        egui::vec2(motion::shake(ctx, Id::new("lock_shake"), self.status.error_at), 0.0)
+        egui::vec2(motion::shake(ctx, Id::unique("lock_shake"), self.status.error_at), 0.0)
     }
 }

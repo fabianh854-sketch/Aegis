@@ -8,7 +8,7 @@ license.workspace = true
 aegis-core = { path = "../aegis-core" }
 aegis-ui = { path = "../aegis-ui" }
 aegis-update = { path = "../aegis-update" }
-eframe = { version = "0.34", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
 arboard = { version = "3.6", default-features = false }
 zeroize = "1"
 serde = { version = "1", features = ["derive"] }

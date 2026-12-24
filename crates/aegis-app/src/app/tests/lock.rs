@@ -1,5 +1,7 @@
 //! Sperren: von Hand und von selbst, und was dabei aus dem Speicher und der Zwischenablage verschwindet.
 
+use std::sync::{Arc, Mutex};
+
 use zeroize::Zeroizing;
 
 use super::*;
@@ -86,24 +88,38 @@ fn vault_locks_after_the_chosen_time() {
     }
 }
 
-/// Ein minimiertes Fenster bekommt keine Eingaben: Aegis muss sich rechtzeitig selbst wecken.
+/// Ein minimiertes oder ganz verdecktes Fenster zeichnet egui nicht, es ruft nur `advance` auf. Aegis muss
+/// sich dann selbst wecken, rechtzeitig sperren und danach noch zwei Bilder verlangen: Erst dann hat egui
+/// die Texte aus dem offenen Tresor vergessen.
 #[test]
-fn next_frame_is_never_later_than_the_lock() {
-    let (mut app, ctx) = ready_to_draw("autolock-wake");
+fn hidden_window_locks_in_time_and_lets_egui_forget_its_texts() {
+    let (mut app, ctx) = ready_to_draw("autolock-hidden");
     choose_lock_time(&mut app, &ctx, "1");
     app.status.text.clear();
-    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
-    let now = app.last_activity + Duration::from_secs(57);
-    let mut minimized = |now| {
-        let input = egui::RawInput { screen_rect, ..Default::default() };
-        let out = ctx.run_ui(input, |ui| app.advance(ui.ctx(), now)); // gezeichnet wird dann nichts
-        (out.viewport_output[&egui::ViewportId::ROOT].repaint_delay, app.session.is_some())
+    let start = Instant::now();
+    // Der Klick auf „Minimieren“ steht danach weiter in den Eingaben, zählt aber nur einmal.
+    frame(&mut app, &ctx, start, vec![egui::Event::PointerMoved(egui::pos2(830.0, 20.0))]);
+
+    let delay = Arc::new(Mutex::new(Duration::MAX));
+    let shortest = Arc::clone(&delay);
+    ctx.set_request_repaint_callback(move |info| {
+        let mut shortest = shortest.lock().unwrap();
+        *shortest = info.delay.min(*shortest);
+    });
+    let hidden = |app: &mut AegisApp, seconds| {
+        *delay.lock().unwrap() = Duration::MAX;
+        let now = start + Duration::from_secs(seconds);
+        let out = ctx.run_logic(&egui::RawInput::default(), |ctx| app.advance(ctx, now));
+        let commands: Vec<_> = out.viewport_commands.into_values().flatten().collect();
+        (*delay.lock().unwrap(), commands.contains(&egui::ViewportCommand::RequestPaintWhileHidden))
     };
-    let (delay, open) = minimized(now);
-    assert!(open);
-    assert!(delay <= Duration::from_secs(3), "nächstes Bild erst nach {delay:?}");
-    let (_, open) = minimized(now + Duration::from_secs(3));
-    assert!(!open, "sperrt auch minimiert");
+    let (delay, paint) = hidden(&mut app, 57);
+    assert!(app.session.is_some() && !paint);
+    assert!(delay <= Duration::from_secs(3), "wacht erst nach {delay:?} auf");
+    assert_eq!(hidden(&mut app, 60), (Duration::ZERO, true));
+    assert!(app.session.is_none(), "sperrt auch minimiert");
+    assert_eq!(hidden(&mut app, 60), (Duration::ZERO, true));
+    assert!(!hidden(&mut app, 60).1, "danach ist Ruhe");
 }
 
 /// Neuer Eintrag, dessen Passwort eingetippt wurde.
@@ -112,7 +128,7 @@ fn typed_password(name: &str) -> (AegisApp, egui::Context) {
     app.open_editor(None);
     app.editor.as_mut().unwrap().entry.title = "Bank".into();
     frame(&mut app, &ctx, Instant::now(), vec![]);
-    ctx.memory_mut(|m| m.request_focus(egui::Id::new("entry_password")));
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("entry_password")));
     frame(&mut app, &ctx, Instant::now(), vec![]);
     type_text(&mut app, &ctx, "Bank-Geheim-1");
     assert_eq!(app.editor.as_ref().unwrap().entry.password, "Bank-Geheim-1");
@@ -130,6 +146,34 @@ fn lock_forgets_typed_text_and_generated_password() {
     assert!(!app.generated.password.is_empty(), "der Generator zeigt danach ein neues Passwort");
 }
 
+/// egui benutzt zum Setzen aller Texte denselben Puffer und überschreibt nur dessen Anfang. An ihn kommt man
+/// von außen nicht heran; dass er weg ist, zeigt der Zwischenspeicher der Zeichen, der mit ihm neu entsteht.
+#[test]
+fn shown_secrets_do_not_stay_in_the_buffer_for_text() {
+    let glyphs = |ctx: &egui::Context| ctx.fonts(|f| f.image().pixels().iter().filter(|p| p.a() > 0).count());
+    type Hide = fn(&mut AegisApp, &egui::Context);
+    let everywhere: [(&str, Hide); 4] = [
+        ("Sperren", |app, ctx| app.lock(ctx)),
+        ("Eintrag schließen", |app, _| app.editor = None),
+        ("Notfallcode schließen", |app, ctx| app.close_extra_key(ctx)),
+        ("Notfallcode im Sperrbildschirm", |app, ctx| app.close_gate(ctx)),
+    ];
+    for (name, hide) in everywhere {
+        let (mut app, ctx) = ready_to_draw("lock-text-buffer");
+        if name == "Eintrag schließen" {
+            app.open_editor(None);
+        }
+        drawn(&mut app, &ctx);
+        run_ui(&ctx, egui::RawInput::default(), |ui| {
+            ui.label(egui::RichText::new(('!'..='~').collect::<String>()).size(40.0));
+        });
+        let before = glyphs(&ctx);
+        hide(&mut app, &ctx);
+        drawn(&mut app, &ctx);
+        assert!(glyphs(&ctx) < before, "{name}");
+    }
+}
+
 /// Sonst holt Strg+Z im nächsten Eintrag das Passwort des vorigen zurück.
 #[test]
 fn closing_an_entry_forgets_its_typed_text() {
@@ -137,7 +181,7 @@ fn closing_an_entry_forgets_its_typed_text() {
     app.save_editor();
     assert!(app.editor.is_none());
     frame(&mut app, &ctx, Instant::now(), vec![]);
-    let id = egui::Id::new("entry_password");
+    let id = egui::Id::unique("entry_password");
     let state = ctx.data_mut(|d| d.get_temp::<egui::widgets::text_edit::TextEditState>(id));
     assert!(state.is_none(), "Verlauf des Passwortfelds ist noch da");
 }
@@ -152,7 +196,7 @@ fn revealed_password(name: &str) -> (AegisApp, egui::Context, MemoryClipboard) {
     editor.entry.password = "Sehr-Geheim-7".into();
     editor.reveal = true;
     frame(&mut app, &ctx, Instant::now(), vec![]);
-    ctx.memory_mut(|m| m.request_focus(egui::Id::new("entry_password")));
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("entry_password")));
     let select_all = egui::Event::Key {
         key: egui::Key::A,
         physical_key: None,

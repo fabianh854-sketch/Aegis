@@ -63,8 +63,7 @@ fn main() -> eframe::Result {
         "Aegis",
         options,
         Box::new(|cc| {
-            theme::install_fonts(&cc.egui_ctx);
-            theme::apply(&cc.egui_ctx);
+            theme::init(cc);
             Ok(Box::new(AegisApp::new()))
         }),
     )

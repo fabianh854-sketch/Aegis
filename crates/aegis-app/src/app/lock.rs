@@ -29,6 +29,16 @@ impl AegisApp {
         }
     }
 
+    /// egui behält die Texte der letzten beiden Bilder und zeichnet ein minimiertes oder verdecktes Fenster
+    /// von sich aus nicht neu. Ohne die zwei Bilder nach dem Sperren blieben offene Passwörter dort stehen.
+    pub(super) fn draw_while_hidden(&mut self, ctx: &egui::Context) {
+        if self.forget_frames > 0 {
+            self.forget_frames -= 1;
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint();
+        }
+    }
+
     pub(super) fn lock(&mut self, ctx: &egui::Context) {
         self.session = None; // Schlüssel und Einträge werden beim Drop genullt
         self.gate = None;
@@ -43,6 +53,8 @@ impl AegisApp {
         // Der Undo-Verlauf aller Felder enthält Klartext: Master-Passwort, Einträge, Notizen.
         forget_all_text_edits(ctx);
         motion::forget_all(ctx);
+        self.forget_frames = 2;
+        ctx.request_repaint();
         // Das zuletzt gezeigte Passwort kann inzwischen in Gebrauch sein.
         self.regenerate();
         // Ist die PIN-Sperre noch nicht fertig, gilt diesmal das Master-Passwort. Sonst würde der

@@ -1,7 +1,10 @@
 //! Einträge: Suche, Favoriten, Kopieren und Bearbeiten.
 
 use super::*;
-use crate::app::entries::COPIED_FOR;
+use crate::app::{
+    entries::COPIED_FOR,
+    extra_key::{Panel, Plan},
+};
 
 const NEW_ENTRY_BUTTON: Pos2 = egui::pos2(830.0, 86.0);
 
@@ -113,6 +116,46 @@ fn a_title_without_a_username_is_centered_in_its_row() {
     assert!((title.y - row_center).abs() < 2.0, "Titel bei {}, Mitte bei {row_center}", title.y);
 }
 
+/// Alles, was sich anklicken lässt, sagt Vorleseprogrammen, was es ist und wie es heißt.
+#[test]
+fn everything_clickable_has_a_role_and_a_name() {
+    use egui::accesskit::{Action, Role};
+    let (mut app, ctx) = ready_to_draw("clickable-roles");
+    save_entry(&mut app, "Bank");
+    let mut missing = std::collections::BTreeSet::new();
+    let mut check = |app: &mut AegisApp, page: &str| {
+        for _ in 0..2 {
+            let update = frame(app, &ctx, Instant::now(), vec![]).accesskit_update.unwrap();
+            for (_, node) in update.nodes.iter().filter(|(_, node)| node.supports_action(Action::Click)) {
+                let named = node.label().or(node.placeholder()).is_some() || !node.labelled_by().is_empty();
+                // Text ist anklickbar, damit man ihn markieren kann. Er meldet sich mit seinem Inhalt.
+                let named = named || (node.role() == Role::Label && node.value().is_some());
+                // Den Rollbalken benennt egui nicht, seine Rolle sagt genug.
+                if node.role() == Role::Unknown || !(named || node.role() == Role::ScrollBar) {
+                    missing.insert(format!("{page}: {:?} {:?} {:?}", node.role(), node.label(), node.bounds()));
+                }
+            }
+        }
+    };
+    for open in [false, true] {
+        app.sidebar_open = open;
+        for nav in [Nav::Entries, Nav::Favorites, Nav::Generator, Nav::Settings] {
+            app.nav = nav;
+            check(&mut app, &format!("Seite {}", nav as u8));
+        }
+    }
+    (app.pin_form.open, app.master_form.open) = (true, true);
+    app.extra_key.panel = Panel::Password(Plan::TurnOn);
+    check(&mut app, "Formulare");
+    app.open_editor(Some(0));
+    check(&mut app, "Eintrag");
+    app.lock(&ctx);
+    check(&mut app, "Sperrbildschirm");
+    app.open_restore(&ctx);
+    check(&mut app, "Wiederherstellen");
+    assert!(missing.is_empty(), "{missing:#?}");
+}
+
 #[test]
 fn icon_buttons_have_a_name_for_screen_readers() {
     let (mut app, ctx) = ready_to_draw("icon-names");
@@ -147,7 +190,7 @@ fn text_buttons_light_up_under_the_mouse() {
     let areas = |app: &mut AegisApp, text: &str, color: egui::Color32, events: Vec<egui::Event>| {
         let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
         let input = egui::RawInput { screen_rect, events, ..Default::default() };
-        let shapes = ctx.run_ui(input, |ui| app.frame(ui, Instant::now())).shapes;
+        let shapes = run_ui(&ctx, input, |ui| app.frame(ui, Instant::now())).shapes;
         let fill = color.gamma_multiply(0.22);
         let count = shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == fill)).count();
         (count, visible_text(&shapes, text)[0].0)

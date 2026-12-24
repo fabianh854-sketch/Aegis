@@ -128,7 +128,8 @@ pub(super) enum Icon {
 /// Eintrag der Seitenleiste: Symbol links, Text 14 px. `open` geht von 0 (nur das Symbol) bis 1.
 /// Die Fläche hinter dem ausgewählten Eintrag zeichnet die Seitenleiste, weil sie dorthin gleitet.
 pub(super) fn nav_button(ui: &mut egui::Ui, rect: Rect, selected: bool, icon: Icon, label: &str, open: f32) -> bool {
-    let response = ui.interact(rect, egui::Id::new(("nav", label)), Sense::click());
+    let response = ui.interact(rect, egui::Id::unique(("nav", label)), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let over = motion::hover(ui.ctx(), response.id, response.hovered() && !selected);
     let chosen = motion::hover(ui.ctx(), response.id.with("selected"), selected);
     // Sperren ist im Entwurf rot markiert.
@@ -322,7 +323,7 @@ pub(super) fn copy_button(ui: &mut egui::Ui, label: &str, done: f32) -> bool {
 fn square_button(ui: &mut egui::Ui, button: theme::Button, label: &str, size: f32) -> egui::Response {
     let response = ui.add_sized(egui::Vec2::splat(size), button.min_size(egui::Vec2::ZERO));
     let enabled = ui.is_enabled();
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     response
 }
 
@@ -332,9 +333,9 @@ fn square_button(ui: &mut egui::Ui, button: theme::Button, label: &str, size: f3
 pub(super) fn star_button(ui: &mut egui::Ui, index: usize, favorite: bool) -> bool {
     let label = if favorite { "Aus Favoriten entfernen" } else { "Zu Favoriten hinzufügen" };
     let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(32.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, favorite, label));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, favorite, label));
     let over = highlight(ui, rect, &response, theme::ACCENT);
-    let filled = motion::switch(ui.ctx(), egui::Id::new(("star", index)), favorite);
+    let filled = motion::switch(ui.ctx(), egui::Id::unique(("star", index)), favorite);
     let scale = 1.0 + 0.3 * (filled * std::f32::consts::PI).sin();
     let color = motion::mix(theme::MUTED, theme::ACCENT, filled.max(over));
     draw_star(ui.painter(), rect.center(), color, filled, scale);
@@ -365,7 +366,7 @@ fn bare_button(ui: &mut egui::Ui, size: egui::Vec2, label: &str, color: egui::Co
     // Die ganze Fläche ist anklickbar, nicht nur der Inhalt.
     let area = rect.expand2(egui::vec2(10.0, 5.0));
     let response = ui.interact(area, space.id.with("button"), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     highlight(ui, area, &response, color);
     (rect, response)
 }
@@ -426,12 +427,13 @@ pub(super) fn unlock_button(ui: &mut egui::Ui, label: &str, busy: bool) -> egui:
 }
 
 /// Schalter im Stil des Entwurfs: 36 × 20, Akzentgrün, wenn aktiv.
-pub(super) fn toggle(ui: &mut egui::Ui, value: &mut bool) -> egui::Response {
+pub(super) fn toggle(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
     let (rect, mut response) = ui.allocate_exact_size(egui::vec2(36.0, 20.0), Sense::click());
     if response.clicked() {
         *value = !*value;
         response.mark_changed();
     }
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *value, label));
     let on = motion::switch(ui.ctx(), response.id.with("on"), *value);
     let over = motion::hover_of(ui, &response);
     let painter = ui.painter();
@@ -517,7 +519,7 @@ fn draw_lock(painter: &egui::Painter, c: Pos2, color: Color32) {
 
 /// Zeile mit Schalter rechts. Gibt `true` zurück, wenn er umgelegt wurde.
 pub(super) fn toggle_row(ui: &mut egui::Ui, label: &str, hint: Option<&str>, value: &mut bool, height: f32) -> bool {
-    setting_row(ui, label, hint, height, |ui| toggle(ui, value).changed())
+    setting_row(ui, label, hint, height, |ui| toggle(ui, value, label).changed())
 }
 
 /// Längen-Regler in einer Zeile: „Länge“, grüne Spur, Zahl als Griff, 12 und 32 an den Enden.
@@ -546,6 +548,7 @@ pub(super) fn length_slider(ui: &mut egui::Ui, value: &mut usize, min: usize, ma
         }
     }
 
+    response.widget_info(|| egui::WidgetInfo::slider(true, *value as f64, "Länge"));
     // Der Griff gleitet zum neuen Wert, statt von Stufe zu Stufe zu springen.
     let t = motion::glide(ui.ctx(), response.id.with("value"), (*value - min) as f32 / (max - min) as f32);
     let x = track.left() + t * track.width();
@@ -572,7 +575,7 @@ pub(super) fn length_slider(ui: &mut egui::Ui, value: &mut usize, min: usize, ma
 pub(super) fn lock_time_choice(ui: &mut egui::Ui, chosen: &mut LockAfter, enabled: bool) {
     const CELL: egui::Vec2 = egui::vec2(36.0, 28.0);
     const EDGE: f32 = 4.0;
-    let id = egui::Id::new("lock_time");
+    let id = egui::Id::unique("lock_time");
     let on = motion::switch(ui.ctx(), id.with("enabled"), enabled);
     ui.scope(|ui| {
         ui.multiply_opacity(egui::lerp(0.4..=1.0, on));
@@ -591,8 +594,7 @@ pub(super) fn lock_time_choice(ui: &mut egui::Ui, chosen: &mut LockAfter, enable
             let response = ui.interact(rect, id.with(k), sense);
             let label = format!("Nach {} sperren", choice.text());
             let is_chosen = choice == *chosen;
-            response
-                .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, is_chosen, &label));
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, is_chosen, &label));
             if enabled {
                 let over =
                     motion::hover(ui.ctx(), response.id, (response.hovered() || response.has_focus()) && !is_chosen);

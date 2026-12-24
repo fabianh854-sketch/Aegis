@@ -37,7 +37,7 @@ fn wrong_master_focuses_the_field_only_when_it_is_drawn() {
     master_at(&mut app, &ctx, "falsch", Instant::now());
     assert_eq!(focused(), None);
     frame(&mut app, &ctx, Instant::now(), vec![]);
-    assert_eq!(focused(), Some(egui::Id::new("unlock_password")));
+    assert_eq!(focused(), Some(egui::Id::unique("unlock_password")));
 }
 
 #[test]

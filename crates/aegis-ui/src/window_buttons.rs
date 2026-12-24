@@ -23,8 +23,8 @@ pub fn show(ui: &mut egui::Ui, bar: Rect, closable: bool) {
     let y = bar.center().y;
 
     let button = |id: &str, area: Rect, x: f32, enabled: bool, name: &str, hover: (Color32, Color32)| {
-        let response = ui.interact(area, egui::Id::new(id), if enabled { Sense::click() } else { Sense::hover() });
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
+        let response = ui.interact(area, egui::Id::unique(id), if enabled { Sense::click() } else { Sense::hover() });
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
         let over = motion::hover(ui.ctx(), response.id, enabled && response.hovered());
         let fill = motion::mix(Color32::TRANSPARENT, hover.0, over);
         let color = if enabled { motion::mix(theme::MUTED, hover.1, over) } else { theme::BORDER };
@@ -52,6 +52,7 @@ pub fn show(ui: &mut egui::Ui, bar: Rect, closable: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::run_ui;
 
     const BAR: Rect = Rect { min: egui::pos2(0.0, 0.0), max: egui::pos2(880.0, 40.0) };
 
@@ -67,11 +68,12 @@ mod tests {
         let mut commands = Vec::new();
         for event in [egui::Event::PointerMoved(pos), button(true), button(false)] {
             let input = egui::RawInput { screen_rect: Some(BAR), events: vec![event], ..Default::default() };
-            let out = ctx.run_ui(input, |ui| {
-                egui::CentralPanel::default().show_inside(ui, |ui| show(ui, BAR, closable));
+            let out = run_ui(&ctx, input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| show(ui, BAR, closable));
             });
             commands.extend(out.viewport_output.into_values().flat_map(|v| v.commands));
         }
+        commands.retain(|c| !matches!(c, ViewportCommand::SetTheme(_))); // schickt egui beim ersten Mal selbst
         commands
     }
 

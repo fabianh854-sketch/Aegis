@@ -37,7 +37,7 @@ use self::{
     navigation::{Nav, Page, Shown},
     pin::PinForm,
     restore::Gate,
-    secret_fields::forget_all_text_edits,
+    secret_fields::{forget_all_text_edits, ignore_foreign_text},
     settings_view::MasterForm,
     status::{Status, ARRIVED},
     title_bar::{status_line, title_bar, StatusLine, TITLE_BAR_HEIGHT},
@@ -107,6 +107,8 @@ pub struct AegisApp {
     status: Status,
     messages: Messages,
     last_activity: Instant,
+    /// So viele Bilder zeichnet egui nach dem Sperren noch, auch wenn das Fenster nicht zu sehen ist.
+    forget_frames: u8,
     clipboard: ClipboardGuard<Box<dyn Backend>>,
     generated: Generated,
     // Einstellungen
@@ -164,6 +166,7 @@ impl Default for AegisApp {
             status: Status::default(),
             messages: Messages::default(),
             last_activity: Instant::now(),
+            forget_frames: 0,
             clipboard: ClipboardGuard::new(Box::new(ProcessClipboard::new(SystemClipboard))),
             generated: Generated::default(),
             settings: Settings { auto_lock: true, clear_clipboard: true },
@@ -225,16 +228,11 @@ impl AegisApp {
     /// minimiertem Fenster, wenn egui gar nichts zeichnet. `now` kommt von außen, damit Tests Zeit vergehen
     /// lassen können.
     fn advance(&mut self, ctx: &egui::Context, now: Instant) {
-        // Erst messen, dann die neue Eingabe zählen: Nach Minimieren oder Standby kommt der erste
-        // Durchlauf oft erst mit einer Eingabe, und die darf eine fällige Sperre nicht aufheben.
         let idle = now.duration_since(self.last_activity);
-        if ctx.input(|i| !i.events.is_empty()) {
-            self.last_activity = now;
-        }
-
         self.lock_when_idle(ctx, idle);
         self.expire_gate(ctx, idle);
         self.expire_pin(ctx, now);
+        self.draw_while_hidden(ctx);
 
         // Nach ein paar Sekunden gleitet jede Meldung aus der Titelleiste in das Symbol daneben.
         if !self.status.text.is_empty() && self.session.is_some() {
@@ -260,12 +258,18 @@ impl AegisApp {
     /// Zeichnet das Fenster und führt aus, was darin angeklickt wurde.
     fn draw(&mut self, ui: &mut egui::Ui, now: Instant) {
         let ctx = &ui.ctx().clone();
+        // Neue Eingaben zählen erst hier, nach `advance`: Nach Minimieren oder Standby kommt der erste
+        // Durchlauf oft erst mit einer Eingabe, und die darf eine fällige Sperre nicht aufheben. Ohne
+        // Zeichnen liefert egui außerdem immer wieder die Eingaben des letzten Bilds.
+        if ctx.input(|i| !i.events.is_empty()) {
+            self.last_activity = now;
+        }
         // Ein Fenster ohne Windows-Rahmen: eigener Rand mit Radius 12 und eigene Titelleiste.
         let mark = self
             .mark
             .get_or_insert_with(|| ctx.load_texture("aegis-mark", icons::mark_image(), egui::TextureOptions::LINEAR))
             .id();
-        egui::CentralPanel::default().frame(theme::window()).show_inside(ui, |ui| {
+        egui::CentralPanel::default().frame(theme::window()).show(ui, |ui| {
             let app_rect = ui.max_rect();
             let title_rect = Rect::from_min_size(app_rect.min, egui::vec2(app_rect.width(), TITLE_BAR_HEIGHT));
             let unlocked = self.session.is_some();
@@ -375,6 +379,10 @@ impl eframe::App for AegisApp {
     /// Transparent, damit die runden Fensterecken des Entwurfs sichtbar sind.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         egui::Rgba::TRANSPARENT.to_array()
+    }
+
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        ignore_foreign_text(input);
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

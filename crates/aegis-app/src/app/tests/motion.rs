@@ -39,7 +39,7 @@ fn locking_during_an_animation_hides_everything_at_once() {
                 let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
                 let later = Instant::now() + AUTO_LOCK_AFTER;
                 let input = egui::RawInput { screen_rect, ..Default::default() };
-                let out = ctx.run_ui(input, |ui| app.frame(ui, later));
+                let out = run_ui(&ctx, input, |ui| app.frame(ui, later));
                 all_texts(&out.shapes)
             } else {
                 app.lock(&ctx);
@@ -68,7 +68,8 @@ fn every_page_comes_to_rest() {
         std::thread::sleep(Duration::from_millis(250)); // Meldungen blenden nach der echten Uhr ein
         play(&mut app, &ctx, 0.3);
         let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
-        let out = ctx.run_ui(egui::RawInput { screen_rect, ..Default::default() }, |ui| app.frame(ui, Instant::now()));
+        let out =
+            run_ui(&ctx, egui::RawInput { screen_rect, ..Default::default() }, |ui| app.frame(ui, Instant::now()));
         let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         assert!(delay >= Duration::from_secs(5), "Seite {}: nächstes Bild schon nach {delay:?}", nav as u8);
     }
@@ -122,7 +123,7 @@ fn closing_form_takes_no_more_input() {
     app.nav = Nav::Settings;
     app.master_form.open = true;
     play(&mut app, &ctx, 0.5);
-    ctx.memory_mut(|m| m.request_focus(egui::Id::new("current_master")));
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("current_master")));
     play(&mut app, &ctx, 0.05);
     type_text(&mut app, &ctx, "ab");
     assert_eq!(*app.master_form.current, "ab");
