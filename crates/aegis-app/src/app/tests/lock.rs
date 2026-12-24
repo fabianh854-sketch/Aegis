@@ -1,0 +1,272 @@
+//! Sperren: von Hand und von selbst, und was dabei aus dem Speicher und der Zwischenablage verschwindet.
+
+use super::*;
+
+#[test]
+fn lock_overwrites_the_search_text() {
+    let (mut app, ctx) = ready("search");
+    app.search = "Bank".into();
+    app.lock(&ctx);
+    assert!(app.search.is_empty());
+    // `zeroize` nullt den Puffer; `clear` ließe den Text im Speicher stehen.
+    let start = app.search.as_ptr();
+    // SAFETY: Der Puffer gehört `app.search` und war mit 4 Bytes gefüllt, also initialisiert.
+    assert_eq!(unsafe { std::slice::from_raw_parts(start, 4) }, [0; 4]);
+}
+
+#[test]
+fn lock_clears_all_secret_fields() {
+    let (mut app, ctx) = ready("clear");
+    *app.current_pin = "4829".into();
+    *app.new_pin = "73".into();
+    *app.current_master = "abc".into();
+    app.show_pin_form = true;
+    app.lock(&ctx);
+    assert!(app.current_pin.is_empty() && app.new_pin.is_empty() && app.current_master.is_empty());
+    assert!(!app.show_pin_form);
+}
+
+#[test]
+fn input_after_a_long_pause_does_not_skip_auto_lock() {
+    let (mut app, ctx) = ready_to_draw("autolock");
+    let start = Instant::now();
+    frame(&mut app, &ctx, start, vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+    // Minimiert oder Standby: kein Durchlauf, bis die Mausbewegung das Fenster weckt.
+    let later = start + AUTO_LOCK_AFTER;
+    frame(&mut app, &ctx, later, vec![egui::Event::PointerMoved(egui::pos2(9.0, 9.0))]);
+    assert!(app.session.is_none(), "die fällige Sperre muss vor der neuen Eingabe greifen");
+    assert_eq!(app.status, "Automatisch gesperrt");
+}
+
+#[test]
+fn regular_input_keeps_the_vault_open() {
+    let (mut app, ctx) = ready_to_draw("active");
+    let start = Instant::now();
+    for minute in 0..12 {
+        let now = start + Duration::from_secs(60 * minute);
+        frame(&mut app, &ctx, now, vec![egui::Event::PointerMoved(egui::pos2(minute as f32, 5.0))]);
+    }
+    assert!(app.session.is_some());
+}
+
+#[test]
+fn auto_lock_can_be_switched_off() {
+    let (mut app, ctx) = ready_to_draw("autolock-off");
+    app.settings.auto_lock = false;
+    let start = Instant::now();
+    frame(&mut app, &ctx, start, vec![]);
+    frame(&mut app, &ctx, start + AUTO_LOCK_AFTER * 10, vec![egui::Event::PointerGone]);
+    assert!(app.session.is_some());
+}
+
+#[test]
+fn vault_locks_after_the_chosen_time() {
+    let (mut app, ctx) = ready_to_draw("autolock-time");
+    app.settings_path = Some(vault_path(&app).with_file_name("settings.json"));
+    for minutes in [1, 3, 5, 7, 10] {
+        choose_lock_time(&mut app, &ctx, &minutes.to_string());
+        let unit = if minutes == 1 { "Minute" } else { "Minuten" };
+        place(&drawn(&mut app, &ctx), &format!("Nach {minutes} {unit} Inaktivität"));
+
+        let due = app.last_activity + Duration::from_secs(60 * minutes);
+        frame(&mut app, &ctx, due - Duration::from_secs(1), vec![]);
+        assert!(app.session.is_some(), "{minutes}: zu früh gesperrt");
+        // Auch hier zählt eine Eingabe nicht mehr, die erst nach Ablauf kommt.
+        frame(&mut app, &ctx, due, vec![egui::Event::PointerMoved(egui::pos2(9.0, 9.0))]);
+        assert!(app.session.is_none(), "{minutes}: nicht gesperrt");
+
+        // Die Wahl gilt auch nach einem Neustart.
+        app.persisted = settings::Persisted::default();
+        app.reload_persisted();
+        assert_eq!(app.persisted.lock_after.duration(), Duration::from_secs(60 * minutes));
+        pin(&mut app, &ctx, "482915");
+    }
+}
+
+/// Ein minimiertes Fenster bekommt keine Eingaben: Aegis muss sich rechtzeitig selbst wecken.
+#[test]
+fn next_frame_is_never_later_than_the_lock() {
+    let (mut app, ctx) = ready_to_draw("autolock-wake");
+    choose_lock_time(&mut app, &ctx, "1");
+    app.status.clear();
+    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+    let now = app.last_activity + Duration::from_secs(57);
+    let out = ctx.run(egui::RawInput { screen_rect, ..Default::default() }, |ctx| app.frame(ctx, now));
+    let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert!(app.session.is_some());
+    assert!(delay <= Duration::from_secs(3), "nächstes Bild erst nach {delay:?}");
+}
+
+/// Neuer Eintrag, dessen Passwort eingetippt wurde.
+fn typed_password(name: &str) -> (AegisApp, egui::Context) {
+    let (mut app, ctx) = ready_to_draw(name);
+    app.open_editor(None);
+    app.editor.as_mut().unwrap().entry.title = "Bank".into();
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    ctx.memory_mut(|m| m.request_focus(egui::Id::new("entry_password")));
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    type_text(&mut app, &ctx, "Bank-Geheim-1");
+    assert_eq!(app.editor.as_ref().unwrap().entry.password, "Bank-Geheim-1");
+    assert!(text_edit_states(&ctx) > 0, "egui merkt sich den Verlauf des Felds");
+    (app, ctx)
+}
+
+#[test]
+fn lock_forgets_typed_text_and_generated_password() {
+    let (mut app, ctx) = typed_password("lock-undo");
+    let generated = app.gen_password.to_string();
+    app.lock(&ctx);
+    assert_eq!(text_edit_states(&ctx), 0, "Undo-Verlauf mit Klartext bleibt nach dem Sperren");
+    assert_ne!(*app.gen_password, generated);
+    assert!(!app.gen_password.is_empty(), "der Generator zeigt danach ein neues Passwort");
+}
+
+/// Sonst holt Strg+Z im nächsten Eintrag das Passwort des vorigen zurück.
+#[test]
+fn closing_an_entry_forgets_its_typed_text() {
+    let (mut app, ctx) = typed_password("close-undo");
+    app.save_editor();
+    assert!(app.editor.is_none());
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    let id = egui::Id::new("entry_password");
+    let state = ctx.data_mut(|d| d.get_temp::<egui::widgets::text_edit::TextEditState>(id));
+    assert!(state.is_none(), "Verlauf des Passwortfelds ist noch da");
+}
+
+/// Wie `ready_to_draw`, mit einem neuen Eintrag, dessen Passwort angezeigt und ganz markiert ist.
+fn revealed_password(name: &str) -> (AegisApp, egui::Context, MemoryClipboard) {
+    let (mut app, ctx) = ready_to_draw(name);
+    let clipboard = MemoryClipboard::default();
+    app.clipboard = ClipboardGuard::new(Box::new(clipboard.clone()));
+    app.open_editor(None);
+    let editor = app.editor.as_mut().unwrap();
+    editor.entry.password = "Sehr-Geheim-7".into();
+    editor.reveal = true;
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    ctx.memory_mut(|m| m.request_focus(egui::Id::new("entry_password")));
+    let select_all = egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    frame(&mut app, &ctx, Instant::now(), vec![select_all]);
+    (app, ctx, clipboard)
+}
+
+#[test]
+fn ctrl_c_and_ctrl_x_on_a_shown_password_use_the_protected_clipboard() {
+    for (name, event) in [("ctrl-c", egui::Event::Copy), ("ctrl-x", egui::Event::Cut)] {
+        let (mut app, ctx, clipboard) = revealed_password(name);
+        let out = frame(&mut app, &ctx, Instant::now(), vec![event]);
+        assert_eq!(out.copied_text, "", "{name}: nichts über die normale Zwischenablage");
+        assert_eq!(clipboard.content.borrow().as_deref(), Some("Sehr-Geheim-7"), "{name}");
+        // Und wie beim Knopf „Kopieren“ nach 30 Sekunden wieder weg.
+        frame(&mut app, &ctx, Instant::now() + CLIPBOARD_CLEAR_AFTER, vec![]);
+        assert_eq!(*clipboard.content.borrow(), None, "{name}");
+    }
+}
+
+/// Ohne automatisches Leeren bleibt der Text beim Sperren in der Zwischenablage, Aegis selbst vergisst ihn.
+#[test]
+fn lock_forgets_the_copied_password_even_without_clearing() {
+    let (mut app, ctx) = ready_to_draw("copy-lock-keep");
+    let clipboard = MemoryClipboard::default();
+    app.clipboard = ClipboardGuard::new(Box::new(clipboard.clone()));
+    app.settings.clear_clipboard = false;
+    app.copy_secret(&ctx, "Sehr-Geheim-7");
+    app.lock(&ctx);
+    assert_eq!(clipboard.content.borrow().as_deref(), Some("Sehr-Geheim-7"), "Einstellung ist aus");
+    // Leeren wirkt nur auf einen Wert, den Aegis noch kennt.
+    app.clipboard.clear_now();
+    assert_eq!(clipboard.content.borrow().as_deref(), Some("Sehr-Geheim-7"), "Aegis kennt das Passwort noch");
+}
+
+/// Mit Frist kopiert, danach das Leeren ausgeschaltet: Die Frist gilt weiter und endet spätestens beim Sperren.
+#[test]
+fn lock_clears_a_copy_whose_time_is_still_running() {
+    let (mut app, ctx) = ready_to_draw("copy-lock-timer");
+    let clipboard = MemoryClipboard::default();
+    app.clipboard = ClipboardGuard::new(Box::new(clipboard.clone()));
+    app.copy_secret(&ctx, "Sehr-Geheim-7");
+    app.settings.clear_clipboard = false;
+    app.lock(&ctx);
+    assert_eq!(*clipboard.content.borrow(), None);
+}
+
+/// Das Leeren kann auf andere Programme warten. Bis dahin müssen Tresor und Felder schon gelöscht sein.
+#[test]
+fn lock_forgets_the_vault_before_it_clears_the_clipboard() {
+    /// Bricht beim Leeren ab, damit sichtbar wird, was davor geschehen ist.
+    struct Stuck;
+    impl Backend for Stuck {
+        fn set_secret(&mut self, _text: &str) -> Result<(), ()> {
+            Ok(())
+        }
+        fn read(&mut self) -> Option<String> {
+            panic!("hängt")
+        }
+        fn clear(&mut self) -> bool {
+            panic!("hängt")
+        }
+    }
+    let (mut app, ctx) = ready_to_draw("copy-lock-order");
+    app.clipboard = ClipboardGuard::new(Box::new(Stuck));
+    app.copy_secret(&ctx, "Sehr-Geheim-7");
+    app.current_master = Zeroizing::new("Pruef-Tresor-2026!".into());
+    app.code = Zeroizing::new("0123".into());
+    app.extra_key.typed = Zeroizing::new("0123".into());
+    app.open_editor(None);
+    let locked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.lock(&ctx)));
+    assert!(locked.is_err(), "das Leeren wurde versucht");
+    assert!(app.session.is_none() && app.editor.is_none() && app.current_master.is_empty());
+    assert!(app.code.is_empty() && app.extra_key.typed.is_empty(), "Notfallcode");
+}
+
+#[test]
+fn generated_password_cannot_be_selected_and_copied() {
+    let (mut app, ctx) = ready_to_draw("generator-copy");
+    app.nav = Nav::Generator;
+    let secret = app.gen_password.to_string();
+    let modifiers = egui::Modifiers::NONE;
+    // Dreifachklick markiert eine Textzeile; über die ganze Höhe der Passwortkarte versuchen.
+    for y in (90..220).step_by(6) {
+        let pos = egui::pos2(130.0, y as f32);
+        frame(&mut app, &ctx, Instant::now(), vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false, true, false, true, false] {
+            let button = egui::PointerButton::Primary;
+            let click = egui::Event::PointerButton { pos, button, pressed, modifiers };
+            frame(&mut app, &ctx, Instant::now(), vec![click]);
+        }
+        let out = frame(&mut app, &ctx, Instant::now(), vec![egui::Event::Copy]);
+        assert_ne!(out.copied_text, secret, "Passwort bei y = {y} kopiert");
+    }
+    assert_eq!(*app.gen_password, secret, "kein Klick hat ein neues Passwort erzeugt");
+}
+
+#[test]
+fn copy_buttons_beside_the_fields_use_the_protected_clipboard() {
+    let (mut app, ctx) = ready_to_draw("copy-buttons");
+    let clipboard = MemoryClipboard::default();
+    app.clipboard = ClipboardGuard::new(Box::new(clipboard.clone()));
+    app.open_editor(None);
+    let [username, password] = copy_buttons(&mut app, &ctx);
+
+    // Ein leeres Feld lässt die Zwischenablage in Ruhe.
+    *clipboard.content.borrow_mut() = Some("vorher".into());
+    for button in [username, password] {
+        click(&mut app, &ctx, button.center());
+        assert_eq!(clipboard.content.borrow().as_deref(), Some("vorher"));
+    }
+
+    let entry = &mut app.editor.as_mut().unwrap().entry;
+    (entry.username, entry.password) = ("max.muster".into(), "Sehr-Geheim-7".into());
+    for (button, text) in [(username, "max.muster"), (password, "Sehr-Geheim-7")] {
+        click(&mut app, &ctx, button.center());
+        assert_eq!(clipboard.content.borrow().as_deref(), Some(text));
+        frame(&mut app, &ctx, Instant::now() + CLIPBOARD_CLEAR_AFTER, vec![]);
+        assert_eq!(*clipboard.content.borrow(), None, "{text} nach 30 Sekunden wieder weg");
+    }
+}
