@@ -104,7 +104,7 @@ mod tests {
     use windows_sys::{
         w,
         Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+            CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
         },
     };
 
@@ -112,10 +112,11 @@ mod tests {
     fn minimized_window_comes_back_and_is_minimized_again() {
         let (none, style) = (std::ptr::null_mut(), WS_OVERLAPPEDWINDOW | WS_VISIBLE);
         // SAFETY: Eingebaute Fensterklasse, keine Zeiger außer den festen Texten. Mit WS_EX_TOOLWINDOW hält es
-        // der Test in `single_instance` nicht für das Hauptfenster.
+        // der Test in `single_instance` nicht für das Hauptfenster. Ohne WS_EX_NOACTIVATE holt Windows es nach
+        // vorn, wenn nebenher ein anderes Fenster schließt, und dann bleibt es zu Recht offen.
         let window = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW,
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 w!("STATIC"),
                 w!(""),
                 style,

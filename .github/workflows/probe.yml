@@ -41,3 +41,22 @@ jobs:
           Runde 'fremde Fenster nebenbei, nur minimized' $eins 300
           Runde 'fremde Fenster nebenbei, beide' $beide 300
           Stop-Process -Id $job.Id
+  einzeln:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env: { PYTHONUTF8: "1" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: v0.4.6 }
+      - run: cargo test --workspace --locked --no-run
+      - name: Unveraenderter Stand v0.4.6
+        shell: pwsh
+        run: |
+          function Lauf($name, $count) { foreach ($i in 1..$count) {
+            $t = Measure-Command { cargo test --workspace --locked *> C:\o.txt }
+            "== ${name} ${i}: Exit $LASTEXITCODE, $([int]$t.TotalSeconds) s"
+            Select-String -Path C:\o.txt 'FAILED|panicked' | ForEach-Object { "   $($_.Line)" }
+          } }
+          Lauf 'normal' 6
+          $env:RUST_TEST_THREADS = 1
+          Lauf 'nacheinander' 6
