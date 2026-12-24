@@ -11,9 +11,19 @@ const RETRY: Duration = Duration::from_secs(1);
 pub trait Backend {
     /// Kopiert `text` geschützt (ohne Verlauf/Cloud). `Err`, wenn das nicht ging.
     fn set_secret(&mut self, text: &str) -> Result<(), ()>;
-    /// Aktueller Text. `None`, wenn nicht lesbar (gesperrt oder kein Text).
+    /// Aktueller Text, leer ohne Text. `None`, wenn nicht lesbar (gerade gesperrt).
     fn read(&mut self) -> Option<String>;
     fn clear(&mut self) -> bool;
+
+    /// Leert, wenn dort genau `text` liegt. Ist der Inhalt nicht lesbar, leert nur `always` trotzdem.
+    /// `false`: nicht lesbar und deshalb noch nicht entschieden.
+    fn clear_own(&mut self, text: &str, always: bool) -> bool {
+        let own = self.read().map(Zeroizing::new).map(|current| current.as_str() == text);
+        if own.unwrap_or(always) {
+            self.clear();
+        }
+        own.is_some() || always
+    }
 }
 
 /// Systemzwischenablage über arboard. Jeder Aufruf öffnet sie neu, damit sie nicht blockiert bleibt.
@@ -32,7 +42,11 @@ impl Backend for SystemClipboard {
     }
 
     fn read(&mut self) -> Option<String> {
-        arboard::Clipboard::new().ok()?.get_text().ok()
+        match arboard::Clipboard::new().ok()?.get_text() {
+            Ok(text) => Some(text),
+            Err(arboard::Error::ContentNotAvailable) => Some(String::new()),
+            Err(_) => None,
+        }
     }
 
     fn clear(&mut self) -> bool {
@@ -49,6 +63,9 @@ impl Backend for Box<dyn Backend> {
     }
     fn clear(&mut self) -> bool {
         (**self).clear()
+    }
+    fn clear_own(&mut self, text: &str, always: bool) -> bool {
+        (**self).clear_own(text, always)
     }
 }
 
@@ -77,26 +94,18 @@ impl<B: Backend> ClipboardGuard<B> {
         if now < at {
             return Some(at - now);
         }
-        match self.backend.read().map(Zeroizing::new) {
-            None => Some(RETRY),
-            Some(current) => {
-                if self.holds(&current) {
-                    self.backend.clear();
-                }
-                self.forget();
-                None
-            }
+        let Some(held) = &self.held else { return None };
+        if !self.backend.clear_own(held, false) {
+            return Some(RETRY);
         }
+        self.forget();
+        None
     }
 
     /// Sperren/Beenden: leert, wenn unser Wert drin ist oder sich das nicht prüfen lässt.
     pub fn clear_now(&mut self) {
-        if self.held.is_none() {
-            return;
-        }
-        let foreign = matches!(self.backend.read().map(Zeroizing::new), Some(current) if !self.holds(&current));
-        if !foreign {
-            self.backend.clear();
+        if let Some(held) = &self.held {
+            self.backend.clear_own(held, true);
         }
         self.forget();
     }
@@ -109,10 +118,6 @@ impl<B: Backend> ClipboardGuard<B> {
         } else {
             self.forget();
         }
-    }
-
-    fn holds(&self, current: &str) -> bool {
-        self.held.as_deref().is_some_and(|h| h.as_str() == current)
     }
 
     fn forget(&mut self) {

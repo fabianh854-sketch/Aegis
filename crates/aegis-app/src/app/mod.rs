@@ -41,6 +41,7 @@ use self::{
 use crate::{
     attempts::{MasterAttempts, MasterEntered, PinGuard},
     clipboard::{Backend, ClipboardGuard, SystemClipboard},
+    clipboard_process::ProcessClipboard,
     generator, settings,
     task::Task,
     updates,
@@ -295,7 +296,7 @@ impl Default for AegisApp {
             messages: Messages::default(),
             error_at: None,
             last_activity: Instant::now(),
-            clipboard: ClipboardGuard::new(Box::new(SystemClipboard)),
+            clipboard: ClipboardGuard::new(Box::new(ProcessClipboard::new(SystemClipboard))),
             gen_opts,
             gen_password,
             gen_count: 0,
