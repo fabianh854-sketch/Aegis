@@ -655,6 +655,8 @@ impl AegisApp {
     fn lock(&mut self, ctx: &egui::Context) {
         if self.settings.clear_clipboard {
             self.clipboard.clear_now();
+        } else {
+            self.clipboard.let_go();
         }
         self.session = None; // Schlüssel und Einträge werden beim Drop genullt
         self.gate = None;
