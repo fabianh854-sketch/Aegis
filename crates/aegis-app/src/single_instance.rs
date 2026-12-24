@@ -53,7 +53,7 @@ pub fn explain(text: &str) {
     rfd::MessageDialog::new().set_level(rfd::MessageLevel::Info).set_title("Aegis").set_description(text).show();
 }
 
-mod window {
+pub(crate) mod window {
     /// Holt das Fenster des Prozesses `pid` nach vorn, auch aus der Taskleiste. `false`: Es gibt (noch) keins.
     #[cfg(windows)]
     pub fn show(pid: u32) -> bool {
@@ -80,7 +80,7 @@ mod window {
     /// Programm nachahmen. Fenster mit WS_EX_TOOLWINDOW zählen nicht: So eines legt winit für sich selbst
     /// an, sichtbar, aber ohne Größe.
     #[cfg(windows)]
-    fn find(pid: u32) -> Option<windows_sys::Win32::Foundation::HWND> {
+    pub fn find(pid: u32) -> Option<windows_sys::Win32::Foundation::HWND> {
         use windows_sys::Win32::{
             Foundation::{BOOL, HWND, LPARAM},
             UI::WindowsAndMessaging::{

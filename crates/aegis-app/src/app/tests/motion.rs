@@ -55,6 +55,28 @@ fn locking_during_an_animation_hides_everything_at_once() {
     }
 }
 
+/// Minimiert entsteht nach dem Sperren nur ein Bild, und das behält Windows für die Taskleiste.
+#[test]
+fn skipped_page_entry_shows_the_lock_screen_complete_at_once() {
+    let first_frame = |skip: bool| {
+        let (mut app, ctx) = ready_to_animate(&format!("skip-entry-{skip}"));
+        play(&mut app, &ctx, 0.5);
+        app.lock(&ctx);
+        if skip {
+            app.skip_page_entry();
+        }
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+        let input = egui::RawInput { screen_rect, ..Default::default() };
+        let shapes = run_ui(&ctx, input, |ui| app.frame(ui, Instant::now())).shapes;
+        shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Tresor entsperren" => Some(t.opacity_factor),
+            _ => None,
+        })
+    };
+    assert_eq!(first_frame(false), None, "sonst blendet sich die Seite erst ein");
+    assert_eq!(first_frame(true), Some(1.0));
+}
+
 /// Nach jeder Bewegung ist Ruhe: kein ständiges Neuzeichnen, das Akku und Prozessor kostet.
 #[test]
 fn every_page_comes_to_rest() {
