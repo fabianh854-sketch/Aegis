@@ -30,6 +30,13 @@ pub enum AegisError {
     #[error("Ungültiges Dateiformat")]
     Format,
 
+    #[error("Die Datei ist größer als 64 MB und kann kein Tresor von Aegis sein")]
+    TooLarge,
+
+    /// Eine größere Datei ließe sich danach nicht mehr öffnen ([`AegisError::TooLarge`]).
+    #[error("Der Tresor wäre damit größer als 64 MB. Bitte kürze oder lösche etwas, zum Beispiel lange Notizen")]
+    VaultFull,
+
     #[error("Nicht unterstützte Format-Version: {0}")]
     UnsupportedVersion(u8),
 

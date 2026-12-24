@@ -136,6 +136,7 @@ Läuft Aegis schon, holt ein weiterer Start das offene Fenster nach vorn, auch a
 
 Der Vault liegt unter `%APPDATA%\Aegis\vault.aegis`.
 Vor jedem Speichern wird die bisherige Datei als `vault.aegis.bak` gesichert.
+Eine Tresordatei darf höchstens 64 MB groß sein. Größere Dateien öffnet Aegis nicht und speichert sie auch nicht.
 Nach einem Wechsel des Master-Passworts wird auch das Backup ersetzt, damit keine Kopie mit dem alten Passwort bleibt.
 Den letzten Stand des Tresors merkt sich `%LOCALAPPDATA%\Aegis\vault-state.dat`. Beim Deinstallieren bleibt die Datei, solange auch der Tresor bleibt.
 Falsche Master-Passwörter zählt `vault.aegis.tries`, falsche Eingaben beim Wiederherstellen `vault.aegis.restore.tries`; nach dem Entsperren bzw. Wiederherstellen wird die Datei gelöscht.

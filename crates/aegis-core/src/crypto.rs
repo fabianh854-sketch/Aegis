@@ -11,6 +11,8 @@ use crate::error::AegisError;
 pub const SALT_LEN: usize = 16;
 pub const NONCE_LEN: usize = 24;
 pub const KEY_LEN: usize = 32;
+/// So viel hängt [`seal`] an: der Prüfwert von Poly1305.
+pub const TAG_LEN: usize = 16;
 
 /// So viel Zufall holt [`fill_random`] jedes Mal von Windows, weit mehr, als dessen Generator auf Vorrat hält.
 const SEED_LEN: usize = 1024;

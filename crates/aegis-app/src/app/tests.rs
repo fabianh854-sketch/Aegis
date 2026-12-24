@@ -1405,6 +1405,25 @@ fn older_file_is_refused_with_master_and_with_pin() {
     assert_eq!(app.master_attempts.count(), 0, "das Passwort war richtig");
 }
 
+/// Sonst könnte eine vertauschte Datei Wartezeiten auslösen oder bis zum Löschen des Tresors führen.
+#[test]
+fn too_large_file_is_reported_and_costs_no_attempt() {
+    let (mut app, ctx, copy) = with_copy("too-large");
+    for path in [&copy, &vault_path(&app)] {
+        fs::OpenOptions::new().write(true).open(path).unwrap().set_len(64 * 1024 * 1024 + 1).unwrap();
+    }
+    pin(&mut app, &ctx, "482915");
+    assert!(app.session.is_none());
+    assert!(app.status.starts_with("Die Datei ist größer als 64 MB"), "{}", app.status);
+    assert_eq!(app.pin_guard.failures(), 0, "die PIN war richtig");
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_none());
+    assert!(app.status.starts_with("Die Datei ist größer als 64 MB"), "{}", app.status);
+    check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), Instant::now());
+    assert!(app.status.starts_with("Die Datei ist größer als 64 MB"), "{}", app.status);
+    assert_eq!((app.master_attempts.count(), app.restore_attempts.count()), (0, 0), "das Passwort war richtig");
+}
+
 #[test]
 fn restore_shows_the_stand_before_anything_is_replaced() {
     let (mut app, ctx, copy) = with_copy("restore");

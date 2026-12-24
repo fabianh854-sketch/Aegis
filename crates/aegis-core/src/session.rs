@@ -6,21 +6,23 @@
 
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
 use zeroize::Zeroizing;
 
 use crate::{
-    crypto::{self, KdfParams, KEY_LEN, NONCE_LEN, SALT_LEN},
+    crypto::{self, KdfParams, KEY_LEN, NONCE_LEN, SALT_LEN, TAG_LEN},
     error::AegisError,
     freshness::{self, Stamp, VaultFiles, Verdict},
     storage,
     vault::{Header, Vault, HEADER_LEN},
 };
 
-/// Größer ist kein Tresor. Schützt davor, eine falsch gewählte riesige Datei ganz einzulesen.
-const MAX_BACKUP_LEN: u64 = 64 * 1024 * 1024;
+/// Größer ist keine Tresordatei. Gilt beim Lesen, damit eine riesige Datei nicht ganz im Speicher landet, und
+/// ebenso beim Schreiben, damit Aegis nichts speichert, was es danach nicht mehr öffnet.
+const MAX_FILE_LEN: u64 = 64 * 1024 * 1024;
 
 /// Kein `Debug`, damit der Schlüssel nicht versehentlich in Logs landet.
 pub struct Session {
@@ -59,7 +61,7 @@ impl Loaded {
         path: &Path,
         key_for: impl FnOnce(&Header) -> Result<Zeroizing<[u8; KEY_LEN]>, AegisError>,
     ) -> Result<Loaded, AegisError> {
-        let data = fs::read(path)?;
+        let data = read_limited(path)?;
         let header = Header::parse(&data)?;
         let key = key_for(&header)?;
         let plaintext = Zeroizing::new(crypto::open(&key, &header.nonce, &data[..HEADER_LEN], &data[HEADER_LEN..])?);
@@ -74,6 +76,16 @@ impl Loaded {
     fn info(&self) -> VaultInfo {
         info(&self.vault)
     }
+}
+
+/// Liest höchstens ein Byte über die Grenze hinaus, auch wenn die Datei währenddessen wächst.
+fn read_limited(path: &Path) -> Result<Vec<u8>, AegisError> {
+    let mut data = Vec::new();
+    fs::File::open(path)?.take(MAX_FILE_LEN + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > MAX_FILE_LEN {
+        return Err(AegisError::TooLarge);
+    }
+    Ok(data)
 }
 
 fn info(vault: &Vault) -> VaultInfo {
@@ -289,9 +301,6 @@ impl Backup {
     /// Liest `source` und prüft Master-Passwort und PIN; geschrieben wird noch nichts. Es gilt die PIN
     /// aus dem Backup oder die aktuelle. Ein Backup aus der Zeit vor den PINs hat keine zum Prüfen.
     pub fn open(files: &VaultFiles, source: &Path, master: &[u8], pin: &[u8]) -> Result<Backup, AegisError> {
-        if fs::metadata(source)?.len() > MAX_BACKUP_LEN {
-            return Err(AegisError::Format);
-        }
         let content = Loaded::with_master(source, master)?;
         if content.vault.pin.is_some() {
             check_pin(pin, |pin| has_pin(&content.vault, pin) || has_pin_now(files, master, pin))?;
@@ -348,7 +357,7 @@ fn has_pin_now(files: &VaultFiles, master: &[u8], pin: &[u8]) -> bool {
 pub fn shares_password(files: &VaultFiles, source: &Path) -> bool {
     let salt = |path: &Path| {
         let mut head = [0u8; HEADER_LEN];
-        std::io::Read::read_exact(&mut fs::File::open(path).ok()?, &mut head).ok()?;
+        fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
         Header::parse(&head).ok().map(|h| h.salt)
     };
     let source = salt(source);
@@ -367,8 +376,13 @@ pub enum MasterChange {
 fn encrypt(key: &[u8; KEY_LEN], header: &Header, vault: &Vault) -> Result<Vec<u8>, AegisError> {
     let encoded = header.encode();
     let plaintext = Zeroizing::new(serde_json::to_vec(vault)?);
+    let len = encoded.len() + plaintext.len() + TAG_LEN;
+    if len as u64 > MAX_FILE_LEN {
+        return Err(AegisError::VaultFull);
+    }
     let mut file = encoded.to_vec();
     file.extend_from_slice(&crypto::seal(key, &header.nonce, &encoded, &plaintext)?);
+    debug_assert_eq!(file.len(), len);
     Ok(file)
 }
 
@@ -445,6 +459,66 @@ mod tests {
         fs::write(&path, b"x").unwrap();
         assert!(matches!(Session::create(&files, b"master", &fast()), Err(AegisError::AlreadyExists)));
         assert_eq!(fs::read(&path).unwrap(), b"x");
+    }
+
+    /// Tresor, dessen Datei nach dem nächsten Speichern genau `len` Bytes groß wäre.
+    fn vault_of_file_len(s: &Session, len: u64) -> Vault {
+        let mut vault = with_entry("Groß");
+        vault.stamp = Some(s.next_stamp().unwrap());
+        let rest = encrypt(&s.key, &s.header, &vault).unwrap().len() as u64;
+        vault.entries[0].notes = "n".repeat((len - rest) as usize);
+        vault
+    }
+
+    #[test]
+    fn vault_that_would_not_open_again_is_not_saved() {
+        let files = temp_files("s_full");
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
+        s.commit(with_entry("A")).unwrap();
+        let before = fs::read(&files.vault).unwrap();
+        assert!(matches!(s.commit(vault_of_file_len(&s, MAX_FILE_LEN + 1)), Err(AegisError::VaultFull)));
+        assert_eq!(s.vault().entries[0].title, "A");
+        assert_eq!(fs::read(&files.vault).unwrap(), before, "die Datei bleibt, wie sie ist");
+        s.commit(with_entry("B")).unwrap();
+        assert_eq!(open(&files, b"master").unwrap().vault().entries[0].title, "B");
+    }
+
+    #[test]
+    fn files_are_read_up_to_the_limit() {
+        let path = temp_files("s_limit").vault;
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(MAX_FILE_LEN).unwrap();
+        assert_eq!(read_limited(&path).unwrap().len() as u64, MAX_FILE_LEN);
+        file.set_len(MAX_FILE_LEN + 1).unwrap();
+        assert!(matches!(read_limited(&path), Err(AegisError::TooLarge)));
+    }
+
+    /// Verlängert die Datei auf ein Byte über der Grenze; der Anfang bleibt ein gültiger Tresor.
+    fn grow_past_limit(path: &Path) {
+        fs::OpenOptions::new().write(true).open(path).unwrap().set_len(MAX_FILE_LEN + 1).unwrap();
+    }
+
+    #[test]
+    fn too_large_file_is_refused_with_password_and_pin() {
+        let files = temp_files("s_large");
+        let mut s = Session::create(&files, b"master", &fast()).unwrap();
+        let lock = s.pin_key().wrap(b"482915", &fast()).unwrap();
+        s.commit(with_entry("A")).unwrap();
+        s.commit(with_entry("B")).unwrap(); // jetzt gibt es eine Sicherung, die das Passwort öffnet
+        drop(s);
+        grow_past_limit(&files.vault);
+        assert!(matches!(Session::open(&files, b"master"), Err(AegisError::TooLarge)));
+        assert!(matches!(Session::open(&files, b"falsch"), Err(AegisError::TooLarge)));
+        assert!(matches!(lock.unlock(b"482915"), Err(AegisError::TooLarge)));
+    }
+
+    #[test]
+    fn too_large_backup_is_refused() {
+        let (files, old) = two_saves("r_large");
+        let source = files.vault.with_file_name("kopie.aegis");
+        fs::write(&source, old).unwrap();
+        grow_past_limit(&source);
+        assert!(matches!(Backup::open(&files, &source, b"master", b"482915"), Err(AegisError::TooLarge)));
     }
 
     #[test]
