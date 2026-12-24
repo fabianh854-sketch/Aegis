@@ -10,6 +10,7 @@ use super::{
     extra_key::ExtraKeyForm, navigation::Nav, pin::PinForm, secret_fields::forget_all_text_edits,
     settings_view::MasterForm, unlock::UnlockForm, AegisApp,
 };
+use crate::hidden_redraw::HiddenRedraw;
 
 impl AegisApp {
     /// Sperrt nach der eingestellten Zeit ohne Eingaben (`idle`), auch bei minimiertem Fenster.
@@ -36,6 +37,8 @@ impl AegisApp {
             self.forget_frames -= 1;
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             ctx.request_repaint();
+        } else {
+            self.hidden_redraw = None; // minimiert das Fenster wieder, jetzt mit dem Sperrbildschirm als letztem Bild
         }
     }
 
@@ -67,6 +70,10 @@ impl AegisApp {
         self.messages.lock();
         self.updates.open = false;
         self.nav = Nav::Entries;
+        self.hidden_redraw = HiddenRedraw::start();
+        if self.hidden_redraw.is_some() {
+            self.skip_page_entry();
+        }
         // Zuletzt: Hält ein anderes Programm die Zwischenablage fest, dauert das. Der Tresor ist dann schon zu.
         if self.settings.clear_clipboard {
             self.clipboard.clear_now();

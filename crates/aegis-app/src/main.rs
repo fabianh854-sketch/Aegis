@@ -5,6 +5,7 @@ mod attempts;
 mod clipboard;
 mod clipboard_process;
 mod generator;
+mod hidden_redraw;
 mod local_time;
 mod master_rules;
 mod pin_rules;

@@ -94,6 +94,11 @@ impl AegisApp {
         motion::shifted(ui, t, self.shown.offset * (1.0 - t), |ui| draw(self, ui))
     }
 
+    /// Zeigt die aktuelle Seite gleich fertig statt eingeblendet, wenn nur wenige Bilder von ihr entstehen.
+    pub(super) fn skip_page_entry(&mut self) {
+        self.shown = Shown { page: Some(self.current_page()), since: f64::NEG_INFINITY, offset: Vec2::ZERO };
+    }
+
     /// Wird die aktuelle Seite in diesem Durchlauf zum ersten Mal gezeichnet?
     pub(super) fn page_is_new(&self, ctx: &egui::Context) -> bool {
         ctx.input(|i| i.time) == self.shown.since

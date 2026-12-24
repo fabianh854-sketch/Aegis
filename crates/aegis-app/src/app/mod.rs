@@ -49,6 +49,7 @@ use crate::{
     attempts::{MasterAttempts, MasterEntered, PinGuard},
     clipboard::{Backend, ClipboardGuard, SystemClipboard},
     clipboard_process::ProcessClipboard,
+    hidden_redraw::HiddenRedraw,
     settings,
     task::Task,
     updates,
@@ -109,6 +110,8 @@ pub struct AegisApp {
     last_activity: Instant,
     /// So viele Bilder zeichnet egui nach dem Sperren noch, auch wenn das Fenster nicht zu sehen ist.
     forget_frames: u8,
+    /// Solange diese Bilder entstehen, ist ein minimiertes Fenster unsichtbar zurückgeholt.
+    hidden_redraw: Option<HiddenRedraw>,
     clipboard: ClipboardGuard<Box<dyn Backend>>,
     generated: Generated,
     // Einstellungen
@@ -167,6 +170,7 @@ impl Default for AegisApp {
             messages: Messages::default(),
             last_activity: Instant::now(),
             forget_frames: 0,
+            hidden_redraw: None,
             clipboard: ClipboardGuard::new(Box::new(ProcessClipboard::new(SystemClipboard))),
             generated: Generated::default(),
             settings: Settings { auto_lock: true, clear_clipboard: true },
