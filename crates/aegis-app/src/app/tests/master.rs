@@ -26,6 +26,20 @@ fn wrong_masters_wait_even_after_a_restart() {
     assert_eq!(app.master_attempts.count(), 0);
 }
 
+/// Das Ergebnis kann kommen, während das Fenster minimiert ist und nichts gezeichnet wird. Ein Fokus auf ein
+/// Feld, das es in diesem Durchlauf nicht gibt, bringt die App mit einem Vorleseprogramm zum Absturz.
+#[test]
+fn wrong_master_focuses_the_field_only_when_it_is_drawn() {
+    let (mut app, ctx) = ready_to_draw("master-focus");
+    app.lock(&ctx);
+    app.pin_lock = None;
+    let focused = || ctx.memory(|m| m.focused());
+    master_at(&mut app, &ctx, "falsch", Instant::now());
+    assert_eq!(focused(), None);
+    frame(&mut app, &ctx, Instant::now(), vec![]);
+    assert_eq!(focused(), Some(egui::Id::unique("unlock_password")));
+}
+
 #[test]
 fn missing_vault_file_is_no_failed_attempt() {
     let (mut app, ctx) = ready("master-io");
