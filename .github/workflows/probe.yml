@@ -1,34 +1,43 @@
 name: Probe
 on:
   push:
-    branches: [claude/probe-releasetest]
+    branches: [claude/probe-fenstertest]
 permissions:
   contents: read
 jobs:
-  oft:
+  fenster:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 25
     strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022] } }
     env: { PYTHONUTF8: "1" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: Wie ein deutscher PC
-        run: |
-          Set-TimeZone -Id 'W. Europe Standard Time'
-          Set-Culture de-DE
-          Get-Date; Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors
-      - run: cargo test --workspace --locked --no-run
-      - name: Viele Durchläufe
+      - run: cargo test -p aegis-app --bin aegis-app --locked --no-run
+      - name: Fenstertests oft
         shell: pwsh
         run: |
           $x = (cargo test -p aegis-app --bin aegis-app --locked --no-run --message-format=json | ConvertFrom-Json | Where-Object { $_.executable } | Select-Object -Last 1).executable
           Set-Location crates/aegis-app
-          foreach ($n in 1, 4, 16, 32, 64) { foreach ($i in 1..12) {
-            $o = & $x --test-threads=$n 2>&1 | Out-String
-            $s = ($o -split "`n" | Select-String 'FAILED|panicked|assertion|left:|right:|test result') -join "`n"
-            "== $n Threads, Lauf $i`n$s"
-          } }
-          Set-Location ../..
-          '== wie release.ps1: Ausgabe direkt in die Konsole'
-          foreach ($i in 1..3) { cargo test --workspace --locked *> C:\o.txt; "Exit $LASTEXITCODE"; Select-String -Path C:\o.txt 'FAILED|panicked|left:|right:' }
+          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint a, uint b, System.IntPtr c, uint d); [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();'
+          function Runde($name, $filter, $count) {
+            $bad = 0; $texts = @{}
+            foreach ($i in 1..$count) {
+              $o = & $x @filter --test-threads=4 2>&1 | Out-String
+              if ($LASTEXITCODE) { $bad++; ($o -split "`n" | Select-String 'panicked|left:|right:|bleibt|nimmt') | ForEach-Object { $texts["$_".Trim() -replace '\(\d+\)', ''] += 1 } }
+            }
+            "== ${name}: $bad von $count fehlgeschlagen"
+            $texts.GetEnumerator() | ForEach-Object { "   $($_.Value)x $($_.Key)" }
+          }
+          $eins = @('minimized_window'); $beide = @('minimized_window', 'helper_and_hidden')
+          foreach ($lock in 200000, 0) {
+            "SPI $([W.U]::SystemParametersInfoW(0x2001, 0, [IntPtr]$lock, 0)) Sperre $lock, vorn $([W.U]::GetForegroundWindow())"
+            Runde "Sperre $lock, nur minimized" $eins 200
+            Runde "Sperre $lock, beide Fenstertests" $beide 400
+          }
+          # Andere Programme öffnen und schließen nebenbei Fenster
+          $job = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms; while ($true) { $f = New-Object Windows.Forms.Form; $f.Show(); $f.Activate(); [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 15; $f.Close(); $f.Dispose(); Start-Sleep -Milliseconds 5 }'
+          Start-Sleep 4
+          Runde 'fremde Fenster nebenbei, nur minimized' $eins 300
+          Runde 'fremde Fenster nebenbei, beide' $beide 300
+          Stop-Process -Id $job.Id
