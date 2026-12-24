@@ -104,7 +104,7 @@ mod tests {
     use windows_sys::{
         w,
         Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+            CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
         },
     };
 
@@ -112,11 +112,10 @@ mod tests {
     fn minimized_window_comes_back_and_is_minimized_again() {
         let (none, style) = (std::ptr::null_mut(), WS_OVERLAPPEDWINDOW | WS_VISIBLE);
         // SAFETY: Eingebaute Fensterklasse, keine Zeiger außer den festen Texten. Mit WS_EX_TOOLWINDOW hält es
-        // der Test in `single_instance` nicht für das Hauptfenster. Ohne WS_EX_NOACTIVATE holt Windows es nach
-        // vorn, wenn nebenher ein anderes Fenster schließt, und dann bleibt es zu Recht offen.
+        // der Test in `single_instance` nicht für das Hauptfenster.
         let window = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW,
                 w!("STATIC"),
                 w!(""),
                 style,
@@ -147,5 +146,36 @@ mod tests {
         unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
         assert!(preview.uncover_if_open());
         unsafe { DestroyWindow(window) };
+    }
+
+    /// Nur für den Probelauf: Wer ist bei jedem Schritt vorn?
+    #[test]
+    fn spur() {
+        let fg = || unsafe { GetForegroundWindow() } as usize;
+        for ex in [WS_EX_TOOLWINDOW, WS_EX_TOOLWINDOW | 0x0800_0000] {
+            for wait in [0u64, 300] {
+                let (none, style) = (std::ptr::null_mut(), WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+                let before = fg();
+                let w = unsafe {
+                    CreateWindowExW(ex, w!("STATIC"), w!(""), style, 0, 0, 200, 200, none, none, none, std::ptr::null())
+                };
+                let made = fg();
+                unsafe { ShowWindow(w, SW_SHOWMINNOACTIVE) };
+                let mini = fg();
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                let late = fg();
+                let redraw = HiddenRedraw::of(w).unwrap();
+                let back = fg();
+                let had = redraw.had_focus;
+                drop(redraw);
+                let me = w as usize;
+                let n = |x: usize| if x == me { "ICH".into() } else { x.to_string() };
+                println!(
+                    "SPUR ex={ex:x} warte={wait} vorher={} erzeugt={} minimiert={} spaeter={} had={had} zurueck={} ende={} minimiert_am_ende={}",
+                    n(before), n(made), n(mini), n(late), n(back), n(fg()), is_minimized(w)
+                );
+                unsafe { DestroyWindow(w) };
+            }
+        }
     }
 }

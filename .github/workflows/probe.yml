@@ -5,58 +5,19 @@ on:
 permissions:
   contents: read
 jobs:
-  fenster:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022] } }
-    env: { PYTHONUTF8: "1" }
+  spur:
+    runs-on: windows-2025
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: cargo test -p aegis-app --bin aegis-app --locked --no-run
-      - name: Fenstertests oft
-        shell: pwsh
+      - shell: pwsh
         run: |
-          $x = (cargo test -p aegis-app --bin aegis-app --locked --no-run --message-format=json | ConvertFrom-Json | Where-Object { $_.executable } | Select-Object -Last 1).executable
-          Set-Location crates/aegis-app
-          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint a, uint b, System.IntPtr c, uint d); [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();'
-          function Runde($name, $filter, $count) {
-            $bad = 0; $texts = @{}
-            foreach ($i in 1..$count) {
-              $o = & $x @filter --test-threads=4 2>&1 | Out-String
-              if ($LASTEXITCODE) { $bad++; ($o -split "`n" | Select-String 'panicked|left:|right:|bleibt|nimmt') | ForEach-Object { $texts["$_".Trim() -replace '\(\d+\)', ''] += 1 } }
-            }
-            "== ${name}: $bad von $count fehlgeschlagen"
-            $texts.GetEnumerator() | ForEach-Object { "   $($_.Value)x $($_.Key)" }
-          }
-          $eins = @('minimized_window'); $beide = @('minimized_window', 'helper_and_hidden')
-          foreach ($lock in 200000, 0) {
-            "SPI $([W.U]::SystemParametersInfoW(0x2001, 0, [IntPtr]$lock, 0)) Sperre $lock, vorn $([W.U]::GetForegroundWindow())"
-            Runde "Sperre $lock, nur minimized" $eins 200
-            Runde "Sperre $lock, beide Fenstertests" $beide 400
-          }
-          # Andere Programme öffnen und schließen nebenbei Fenster
-          $job = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms; while ($true) { $f = New-Object Windows.Forms.Form; $f.Show(); $f.Activate(); [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 15; $f.Close(); $f.Dispose(); Start-Sleep -Milliseconds 5 }'
-          Start-Sleep 4
-          Runde 'fremde Fenster nebenbei, nur minimized' $eins 300
-          Runde 'fremde Fenster nebenbei, beide' $beide 300
-          Stop-Process -Id $job.Id
-  einzeln:
-    runs-on: windows-2025
-    timeout-minutes: 25
-    env: { PYTHONUTF8: "1" }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, ref: v0.4.6 }
-      - run: cargo test --workspace --locked --no-run
-      - name: Unveraenderter Stand v0.4.6
-        shell: pwsh
-        run: |
-          function Lauf($name, $count) { foreach ($i in 1..$count) {
-            $t = Measure-Command { cargo test --workspace --locked *> C:\o.txt }
-            "== ${name} ${i}: Exit $LASTEXITCODE, $([int]$t.TotalSeconds) s"
-            Select-String -Path C:\o.txt 'FAILED|panicked' | ForEach-Object { "   $($_.Line)" }
-          } }
-          Lauf 'normal' 6
-          $env:RUST_TEST_THREADS = 1
-          Lauf 'nacheinander' 6
+          foreach ($i in 1..15) { cargo test -p aegis-app --bin aegis-app --locked spur -- --nocapture 2>&1 | Select-String 'SPUR' | ForEach-Object Line }
+          '== mit Vordergrundfenster in diesem Prozess'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr w); [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();'
+          $f = New-Object Windows.Forms.Form; $f.Show(); [Windows.Forms.Application]::DoEvents(); [W.U]::SetForegroundWindow($f.Handle); [Windows.Forms.Application]::DoEvents()
+          "Form $($f.Handle) vorn $([W.U]::GetForegroundWindow())"
+          foreach ($i in 1..15) { cargo test -p aegis-app --bin aegis-app --locked spur -- --nocapture 2>&1 | Select-String 'SPUR' | ForEach-Object Line; [Windows.Forms.Application]::DoEvents() }
