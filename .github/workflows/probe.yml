@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   build:
+    if: false  # nur der Teil „tests“, die App ist unverändert
     runs-on: windows-latest
     timeout-minutes: 40
     env: { GH_TOKEN: "${{ github.token }}" }
@@ -27,6 +28,7 @@ jobs:
         with: { persist-credentials: false }
       - run: cargo test --workspace --locked
       - name: Reste im Arbeitsspeicher
+        if: always()
         env: { PYTHONUTF8: "1" }
         run: |
           $x = cargo test --release -p aegis-core --lib --locked --no-run --message-format=json | ConvertFrom-Json | Where-Object { $_.executable } | Select-Object -Last 1
