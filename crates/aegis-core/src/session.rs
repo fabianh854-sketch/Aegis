@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -189,7 +190,12 @@ impl Session {
     /// Prüft, ob `master` das Master-Passwort dieses Tresors ist. Langsam (Argon2).
     pub fn check_master(&self, master: &[u8]) -> Result<(), AegisError> {
         let key = crypto::derive_key(master, &self.header.salt, &self.header.params)?;
-        constant_time_eq(&key[..], &self.key[..]).then_some(()).ok_or(AegisError::WrongPassword)
+        bool::from(key[..].ct_eq(&self.key[..])).then_some(()).ok_or(AegisError::WrongPassword)
+    }
+
+    /// Prüft, ob `pin` die PIN dieses Tresors ist.
+    pub fn check_pin(&self, pin: &[u8]) -> Result<(), AegisError> {
+        check_pin(pin, |pin| has_pin(&self.vault, pin))
     }
 
     /// Wechselt das Master-Passwort. `current` muss zum gehaltenen Schlüssel passen.
@@ -331,7 +337,7 @@ fn check_pin(pin: &[u8], matches: impl FnOnce(&[u8]) -> bool) -> Result<(), Aegi
 }
 
 fn has_pin(vault: &Vault, pin: &[u8]) -> bool {
-    vault.pin.as_ref().is_some_and(|p| constant_time_eq(p.as_bytes(), pin))
+    vault.pin.as_ref().is_some_and(|p| p.as_bytes().ct_eq(pin).into())
 }
 
 /// Ist `pin` die PIN des jetzigen Tresors? Er zählt nur, wenn er selbst nicht veraltet ist.
@@ -370,11 +376,6 @@ fn encrypt(key: &[u8; KEY_LEN], header: &Header, vault: &Vault) -> Result<Vec<u8
     let mut file = encoded.to_vec();
     file.extend_from_slice(&crypto::seal(key, &header.nonce, &encoded, &plaintext)?);
     Ok(file)
-}
-
-/// Vergleich ohne frühen Abbruch, damit die Laufzeit nichts über den Schlüssel verrät.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 #[cfg(test)]
@@ -797,7 +798,10 @@ mod tests {
         let open = |master: &[u8], pin: &[u8]| Backup::open(&files, &source, master, pin).map(|b| b.info().entries);
         assert!(matches!(open(b"falsch", b"482915"), Err(AegisError::Crypto)));
         assert!(matches!(open(b"master", b""), Err(AegisError::PinMissing)));
-        assert!(matches!(open(b"master", b"111111"), Err(AegisError::WrongPin)));
+        // Auch eine zu kurze oder zu lange PIN, die sonst passt, ist falsch.
+        for wrong in [&b"111111"[..], b"48291", b"4829150"] {
+            assert!(matches!(open(b"master", wrong), Err(AegisError::WrongPin)));
+        }
         assert_eq!(open(b"master", b"482915").unwrap(), 1);
         fs::remove_file(&files.state).unwrap(); // wie auf einem neuen PC
         assert!(matches!(open(b"master", b""), Err(AegisError::PinMissing)));

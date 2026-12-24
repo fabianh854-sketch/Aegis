@@ -186,7 +186,7 @@ impl AegisApp {
     /// Speichert eine neue PIN im Tresor, wenn `proof` stimmt.
     pub(super) fn save_pin(&mut self, ctx: &egui::Context, proof: PinProof, now: Instant) {
         let Some(session) = self.session.as_ref() else { return };
-        let current_ok = session.vault().pin.as_deref() == Some(self.current_pin.as_str());
+        let current_ok = session.check_pin(self.current_pin.as_bytes()).is_ok();
         self.current_pin.zeroize();
         forget_text_edits(ctx, &[CURRENT_PIN_ID]);
         if proof == PinProof::CurrentPin && !current_ok {
