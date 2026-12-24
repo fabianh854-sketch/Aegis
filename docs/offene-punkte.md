@@ -15,5 +15,4 @@ Stand: 2026-12-22, geprüft am Code von v0.3.4. Erledigtes hier löschen; der Ve
 - **Release:** `release.ps1` lässt `min_secure` bestätigen, bevor die Signatur des alten Manifests geprüft ist. Geprüft wird sie danach, vor dem Signieren.
 - **Signieren:** `aegis-sign` schreibt Manifest und Signatur nacheinander, nicht atomar.
 - **Master-Passwort ändern:** Falsche Eingaben des aktuellen Passworts bei offenem Tresor werden nicht gezählt und haben keine Wartezeit.
-- **Tresor:** Wird Aegis beim Anlegen des Tresors hart beendet, kann eine unvollständige Datei liegen bleiben.
 - **Tests:** Kein Test hält ausdrücklich fest, dass alte minisign-Signaturen (ohne Vorab-Hash) abgelehnt werden.
