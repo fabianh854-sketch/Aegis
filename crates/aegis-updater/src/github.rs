@@ -109,7 +109,17 @@ fn load_key_change(
     Ok(String::from_utf8(sig).ok().and_then(|sig| verify_key_change(&json, &sig, recovery)))
 }
 
-/// Prüfung samt der zugehörigen Releases (für die Installation).
+/// Ergebnis der Prüfung mit dem, was eine Installation dazu braucht.
+#[derive(Debug)]
+pub struct Checked {
+    pub decision: Decision,
+    /// Die betrachteten Releases, das höchste zuerst.
+    pub releases: Vec<ReleaseRef>,
+    /// Hauptschlüssel, die nach den gefundenen Schlüsselwechseln gelten.
+    pub keys: Vec<String>,
+}
+
+/// Holt Releases und Manifeste und entscheidet über ein Update-Angebot.
 ///
 /// Zuerst werden die Schlüsselwechsel aller betrachteten Releases gesammelt, dann gilt für alle
 /// Manifeste derselbe Hauptschlüssel. Ein gesperrter Schlüssel zählt also auch bei Releases nicht
@@ -118,12 +128,7 @@ fn load_key_change(
 /// Geprüft werden Releases über `installed`, absteigend nach Tag-Version, höchstens
 /// [`MAX_CANDIDATES`]. Gibt es keine, wird das höchste übrige Release geprüft: Sein Manifest muss
 /// bestätigen, dass es nichts Neueres gibt.
-pub fn check_releases(
-    fetch: &dyn Fetch,
-    installed: Version,
-    keys: &KeySet,
-    now: u64,
-) -> Result<(Decision, Vec<ReleaseRef>), UpdateError> {
+pub fn check_releases(fetch: &dyn Fetch, installed: Version, keys: &KeySet, now: u64) -> Result<Checked, UpdateError> {
     let json = fetch.get(RELEASES_URL)?;
     let mut releases = parse_releases(&json)?;
     releases.sort_by_key(|r| std::cmp::Reverse(r.tag));
@@ -134,19 +139,14 @@ pub fn check_releases(
     for release in &releases {
         changes.extend(load_key_change(fetch, release, keys.recovery)?);
     }
-    let main = keys.effective(changes);
-    let main: Vec<&str> = main.iter().map(String::as_str).collect();
+    let keys = keys.effective(changes);
+    let main: Vec<&str> = keys.iter().map(String::as_str).collect();
 
     let mut candidates = Vec::with_capacity(releases.len());
     for release in &releases {
         candidates.push((release.tag, load_manifest(fetch, release, &main, now)?));
     }
-    Ok((decide(installed, candidates, now), releases))
-}
-
-/// Holt Releases und Manifeste und entscheidet über ein Update-Angebot.
-pub fn check(fetch: &dyn Fetch, installed: Version, keys: &KeySet, now: u64) -> Result<Decision, UpdateError> {
-    check_releases(fetch, installed, keys, now).map(|(decision, _)| decision)
+    Ok(Checked { decision: decide(installed, candidates, now), releases, keys })
 }
 
 #[cfg(test)]
@@ -154,6 +154,11 @@ mod tests {
     use super::*;
     use crate::testutil::*;
     use serde_json::json;
+
+    /// Nur die Entscheidung.
+    fn check(fetch: &dyn Fetch, installed: Version, keys: &KeySet, now: u64) -> Result<Decision, UpdateError> {
+        check_releases(fetch, installed, keys, now).map(|checked| checked.decision)
+    }
 
     /// Nur Hauptschlüssel, kein Notfallschlüssel.
     fn main_only<'a>(main: &'a [&'a str]) -> KeySet<'a> {
@@ -216,7 +221,7 @@ mod tests {
             other => panic!("unerwartet: {other:?}"),
         }
 
-        let (_, releases) = check_releases(&fetch, v("0.1.0"), &main_only(&[&key.public()]), NOW).unwrap();
+        let Checked { releases, .. } = check_releases(&fetch, v("0.1.0"), &main_only(&[&key.public()]), NOW).unwrap();
         assert_eq!(releases[0].tag, v("0.3.0"), "absteigend sortiert");
     }
 

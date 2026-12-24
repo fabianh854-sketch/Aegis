@@ -6,7 +6,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use aegis_update::{UpdateStatus, UNINSTALL_KEY, UPDATER_EXE};
+use aegis_update::{is_outdated_uninstaller, UpdateStatus, UNINSTALLER, UNINSTALL_KEY, UPDATER_EXE};
 
 /// Update-Hinweis am Symbol in der Seitenleiste und auf dem Startbildschirm.
 #[derive(Debug, PartialEq)]
@@ -189,6 +189,16 @@ pub fn updater_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let path = exe.parent()?.join(UPDATER_EXE);
     path.is_file().then_some(path)
+}
+
+/// Startet Windows unter „Apps“ noch eine der alten Deinstallationen? Es zählt der dort eingetragene Ordner,
+/// auch wenn dieses Aegis aus einem anderen läuft: Beide benutzen denselben Tresor.
+pub fn uninstaller_is_old() -> bool {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let dir = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(UNINSTALL_KEY)
+        .and_then(|key| key.get_value::<String, _>("InstallLocation"));
+    dir.is_ok_and(|dir| is_outdated_uninstaller(&Path::new(&dir).join(UNINSTALLER)))
 }
 
 /// Hält die Version unter „Apps“ aktuell, nachdem der Updater `aegis.exe` ersetzt hat.

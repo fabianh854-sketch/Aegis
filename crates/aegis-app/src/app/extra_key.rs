@@ -73,6 +73,8 @@ pub(super) struct ExtraKeyForm {
     pub(super) pin: Zeroizing<String>,
     pub(super) typed: Zeroizing<String>,
     pub(super) task: Option<(Task<PreparedResult>, Plan)>,
+    /// Beim Aufklappen war die Deinstallation veraltet.
+    pub(super) old_uninstaller: bool,
     /// Das Feld zum Abtippen soll den Fokus bekommen, sobald es gezeichnet wird. Vorher darf ihn niemand
     /// setzen: Mit einem Vorleseprogramm stürzt die App sonst ab.
     focus_code: bool,
@@ -117,6 +119,7 @@ impl AegisApp {
             self.close_extra_key(ui.ctx());
             if !open {
                 self.extra_key.panel = if start.is_some() { Panel::Choice } else { Panel::Password(Plan::TurnOn) };
+                self.extra_key.old_uninstaller = start.is_none() && (self.uninstaller_is_old)();
             }
         }
 
@@ -175,6 +178,9 @@ impl AegisApp {
                 title(ui, heading, if plan == Plan::TurnOn { theme::DANGER } else { theme::TEXT });
                 for text in texts {
                     ui.label(RichText::new(*text).size(14.0));
+                }
+                if plan == Plan::TurnOn && form.old_uninstaller {
+                    ui.label(RichText::new(OLD_UNINSTALLER).size(14.0).color(theme::DANGER));
                 }
                 ui.add_space(4.0);
                 let hint = secret_hint("Master-Passwort");
@@ -413,6 +419,13 @@ impl AegisApp {
 
 const KEEP_IT_SAFE: &str =
     "Bewahre den Notfallcode auf Papier auf, nicht auf diesem PC und nicht neben einer Kopie des Tresors.";
+
+/// Hinweis bei [`AegisApp::uninstaller_is_old`].
+pub(super) const OLD_UNINSTALLER: &str =
+    "Die Deinstallation auf diesem PC ist veraltet: Sie löscht die Zusatznummer auch dann, wenn du deinen Tresor \
+     behältst. Danach öffnet ihn nur noch der Notfallcode. Aegis erneuert sie bei der Suche nach Updates von selbst. \
+     Kommt dieser Hinweis wieder, lade den aktuellen Installer von der Release-Seite, schließe Aegis und führe ihn \
+     einmal aus. Dein Tresor bleibt dabei, wie er ist.";
 
 /// Meldung für Einstellungen, die das Master-Passwort prüfen: Ohne die Nummer geht das nicht.
 pub(super) fn extra_key_problem(error: &AegisError) -> String {

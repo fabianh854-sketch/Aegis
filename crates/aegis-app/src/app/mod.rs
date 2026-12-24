@@ -124,6 +124,9 @@ pub struct AegisApp {
     master_form: MasterForm,
     pin_form: PinForm,
     extra_key: ExtraKeyForm,
+    /// Löscht die Deinstallation auf diesem PC die Zusatznummer auch dann, wenn der Tresor bleiben soll?
+    /// Jedes Mal neu nachsehen: Der Updater kann sie gerade erneuert haben.
+    uninstaller_is_old: fn() -> bool,
     updates: Updates,
 }
 
@@ -177,6 +180,7 @@ impl Default for AegisApp {
             master_form: MasterForm::default(),
             pin_form: PinForm::default(),
             extra_key: ExtraKeyForm::default(),
+            uninstaller_is_old: || false,
             updates: Updates::default(),
         }
     }
@@ -189,6 +193,7 @@ impl AegisApp {
         app.reload_persisted();
         app.load_master_attempts();
         app.check_extra_key();
+        app.uninstaller_is_old = updates::uninstaller_is_old;
         app.updates.updater = updates::updater_path();
         updates::sync_registered_version();
         // Genau einmal und vor der Startprüfung lesen: Diese überschreibt update.json gleich.
