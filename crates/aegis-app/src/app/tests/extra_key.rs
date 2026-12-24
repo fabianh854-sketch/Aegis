@@ -276,7 +276,9 @@ fn missing_number_asks_for_the_code_and_never_counts_as_a_failure() {
         let (_, _, other) = with_extra_key("extra-lost-other");
         other
     };
-    let swapped = format!("{}{}", &code[1..2], &code[..1]) + &code[2..];
+    // Zwei verschiedene Nachbarn vertauschen; zwei gleiche ergäben wieder den richtigen Code.
+    let at = code.as_bytes().windows(2).position(|pair| pair[0] != pair[1]).unwrap();
+    let swapped = format!("{}{}{}{}", &code[..at], &code[at + 1..at + 2], &code[at..at + 1], &code[at + 2..]);
     for _ in 0..3 {
         for typed in ["", "ABCD", swapped.as_str(), &other] {
             *app.code = typed.into();
