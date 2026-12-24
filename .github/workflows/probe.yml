@@ -1,0 +1,51 @@
+name: Probe
+on:
+  push:
+    branches: [claude/probe-v043]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@v4
+        id: c
+        with: { path: C:\out, key: "out-${{ hashFiles('crates/**','scripts/**','Cargo.*','e2e/build.ps1','e2e/sign.py') }}" }
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: ./e2e/build.ps1
+      - uses: actions/upload-artifact@v4
+        with: { name: out, path: C:\out, retention-days: 1 }
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: cargo test --workspace --locked
+      - name: Reste im Arbeitsspeicher
+        env: { PYTHONUTF8: "1" }
+        run: |
+          $x = cargo test --release -p aegis-core --lib --locked --no-run --message-format=json | ConvertFrom-Json | Where-Object { $_.executable } | Select-Object -Last 1
+          python e2e/ram.py $x.executable
+  e2e:
+    needs: build
+    strategy: { fail-fast: false, matrix: { part: [main, rest, von036, von041, lock, setup, upd, einzel, zusatz, zusatz2, zusatz3, oft, neupc] } }
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env: { GH_TOKEN: "${{ github.token }}", GALLIUM_DRIVER: llvmpipe, PYTHONUTF8: "1" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: out, path: C:\out }
+      - run: pip install pywinauto==0.6.9 pillow psutil pywin32 argon2-cffi pynacl
+      - run: ./e2e/mesa.ps1
+      - run: |
+          foreach ($v in '0.3.6','0.3.7','0.3.8','0.3.9','0.4.0','0.4.1','0.4.2') { gh release download "v$v" --repo fabianh854-sketch/Aegis --pattern 'aegis*setup.exe' --dir C:\old }
+          gh release download v0.4.2 --repo fabianh854-sketch/Aegis --pattern 'aegis*.exe' --dir C:\old42
+          mkdir C:\t -Force
+      - run: python e2e/${{ matrix.part == 'einzel' && 'einzel.py' || 'full.py' }} ${{ matrix.part }}
