@@ -180,9 +180,18 @@ pub(super) fn forget_text_edits(ctx: &egui::Context, ids: &[&str]) {
     });
 }
 
-/// Wie [`forget_text_edits`], für alle Textfelder.
+/// Wie [`forget_text_edits`], für alle Textfelder und auch für den Text, der darin zu sehen war.
 pub(super) fn forget_all_text_edits(ctx: &egui::Context) {
     ctx.data_mut(|data| data.remove_by_type::<egui::widgets::text_edit::TextEditState>());
+    forget_shown_text(ctx);
+}
+
+/// Löscht Reste von Texten, die im Klartext zu sehen waren. egui setzt alle Texte über denselben Puffer und
+/// überschreibt davon nur den Anfang; aus den Nummern der Zeichen darin ließe sich das Ende eines langen
+/// Texts zurückrechnen. Der Aufruf ändert an der Darstellung nichts, aber egui verwirft danach vor dem
+/// nächsten Bild alles, was es zum Setzen von Text angelegt hat.
+pub(super) fn forget_shown_text(ctx: &egui::Context) {
+    ctx.set_glyph_rasterizers(Vec::new());
 }
 
 impl AegisApp {
