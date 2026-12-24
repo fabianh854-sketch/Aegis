@@ -559,3 +559,39 @@ fn guesses_at_copies_with_the_number_count_for_the_vault() {
     fs::copy(&files.vault, &copy).unwrap();
     assert!(shares_password(&files, &copy));
 }
+
+/// Sonst bliebe nach einem Absturz eine Kopie liegen, die allein mit dem Master-Passwort aufgeht.
+#[test]
+fn copy_that_cannot_be_replaced_after_a_crash_is_removed() {
+    let mut files = temp_files("x_foreign");
+    // So lang, dass der Tresor sich noch schreiben lässt, der längere Name der Temp-Datei für `.bak` aber nicht.
+    files.vault = files.vault.with_file_name("v".repeat(231));
+    let mut s = Session::create(&files, MASTER, &fast()).unwrap();
+    s.commit(vault("A")).unwrap();
+    let plain = fs::read(&files.vault).unwrap();
+    let code = turn_on(&mut s);
+    drop(s);
+    let backup = backup_path(&files.vault);
+    fs::write(&backup, plain).unwrap();
+    key_store::save(&files.key, &[Stored::new(&key(&code), Switching)]).unwrap();
+    drop(ready(Session::open(&files, MASTER)));
+    assert!(!backup.exists(), "Sicherung ohne Zusatznummer liegt noch da");
+    assert_eq!(stored(&files), [(code[..4].to_string(), Active)]);
+}
+
+/// Ohne Notfallcode ist ein Backup ohne Nummer der einzige Weg zurück. Dass sie danach aus ist, muss der
+/// Nutzer aber vorher wissen.
+#[test]
+fn backup_says_when_the_number_is_lost_by_restoring() {
+    let (files, mut s) = plain("x_lose");
+    let copy = files.vault.with_file_name("kopie.aegis");
+    fs::copy(&files.vault, &copy).unwrap();
+    assert!(!Backup::open(&files, &copy, MASTER, PIN).unwrap().turns_extra_key_off(), "der Tresor hat keine");
+    turn_on(&mut s);
+    drop(s);
+    assert!(!Backup::open(&files, &copy, MASTER, PIN).unwrap().turns_extra_key_off(), "die Nummer bleibt");
+    fs::write(&files.key, "kaputt").unwrap();
+    let backup = Backup::open(&files, &copy, MASTER, PIN).unwrap();
+    assert!(backup.turns_extra_key_off());
+    assert_eq!(backup.restore().unwrap().extra_key_start(), None);
+}

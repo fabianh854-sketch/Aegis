@@ -243,7 +243,8 @@ impl Session {
     fn replace_foreign_copies(&self) {
         let foreign = |path: &Path| read_header(path).is_some_and(|header| header.tag != self.header.tag);
         let backup = storage::backup_path(&self.files.vault);
-        if foreign(&backup) && fs::read(&self.files.vault).map(|data| storage::replace(&backup, &data)).is_err() {
+        let replace = || storage::replace(&backup, &read_limited(&self.files.vault)?);
+        if foreign(&backup) && replace().is_err() {
             removed(&backup);
         }
         let replaced = storage::replaced_path(&self.files.vault);
@@ -583,6 +584,13 @@ impl Backup {
 
     pub fn info(&self) -> VaultInfo {
         self.content.info()
+    }
+
+    /// Ist die Zusatznummer nach dem Wiederherstellen aus? So ist es, wenn die des Tresors auf diesem PC fehlt
+    /// und das Backup keine hat.
+    pub fn turns_extra_key_off(&self) -> bool {
+        let current = read_header(&self.files.vault).and_then(|header| header.tag);
+        current.is_some() && self.own.is_none() && self.content.header.tag.is_none()
     }
 
     /// Ersetzt den Tresor durch das Backup. Die bisherige Datei bleibt als `vault.aegis.old` liegen. Hat der

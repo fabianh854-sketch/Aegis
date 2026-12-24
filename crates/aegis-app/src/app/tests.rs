@@ -3114,6 +3114,31 @@ fn backup_on_a_new_pc_needs_the_code() {
     assert_eq!(app.session.as_ref().unwrap().extra_key_start().as_deref(), Some(&code[..4]));
 }
 
+/// Ein Backup ohne Zusatznummer schaltet sie aus, wenn sie auf diesem PC fehlt. Das steht vor dem Bestätigen da.
+#[test]
+fn restoring_warns_before_the_number_is_lost() {
+    for lost in [false, true] {
+        let (mut app, ctx) = ready_to_draw("extra-restore-off");
+        let copy = vault_path(&app).with_file_name("kopie.aegis");
+        fs::copy(vault_path(&app), &copy).unwrap();
+        new_code(&mut app, &ctx, Plan::TurnOn);
+        app.lock(&ctx);
+        if lost {
+            fs::write(&app.files.as_ref().unwrap().key, "kaputt").unwrap();
+        }
+        let now = Instant::now();
+        check_backup_at(&mut app, &ctx, &copy, (MASTER, "482915"), now);
+        assert!(matches!(app.gate, Some(Gate::Backup { .. })), "{}", app.status);
+        let texts = drawn_texts(&mut app, &ctx).join(" ").replace('\n', " ");
+        assert_eq!(texts.contains("Die Zusatznummer ist danach aus"), lost, "{texts}");
+        let cancel = place(&drawn(&mut app, &ctx), "Abbrechen");
+        assert!(cancel.bottom() <= 552.0, "passt nicht ins Fenster: {cancel:?}");
+        app.restore_backup(&ctx, now);
+        settle(&mut app, &ctx);
+        assert_eq!(app.session.as_ref().unwrap().extra_key_start().is_none(), lost);
+    }
+}
+
 #[test]
 fn vault_without_its_number_is_refused_like_an_outdated_one() {
     let (mut app, ctx) = ready("extra-downgrade");

@@ -1,6 +1,6 @@
 # Freiwillige Zusatznummer – Design
 
-Stand: 2026-12-24 · Basis: v0.4.2 (`1b3c5cd`), geplant für v0.4.3
+Stand: 2026-12-24 · Basis: v0.4.2 (`1b3c5cd`), geplant für v0.4.4
 
 ## Absicht
 
@@ -47,6 +47,7 @@ Nummer auf „Wechsel läuft“, bis der Tresor ohne sie geschrieben ist.
 
 - **Datei ohne Zusatznummer** wird abgelehnt, wenn der PC eine aktive Nummer hat. Sonst ließe sich der Schutz
   mit einer Datei von vorher umgehen. Als Backup kann der Nutzer sie zurückholen; geschrieben wird dann mit Nummer.
+  Fehlt die Nummer des Tresors auf diesem PC, geht das nur ohne sie: Sie ist danach aus, und Aegis sagt das vorher.
 - **Fehlende Nummer, Vertipper, falscher Zettel** stehen fest, bevor das Passwort geprüft wird, und sind nie ein
   Fehlversuch. Sonst könnte „Tresor löschen nach 5“ zuschlagen, weil Windows die Nummer verloren hat.
 - **Einschalten, Wechseln, Ausschalten, Anzeigen** verlangen das Master-Passwort. Falsche zählen mit denen beim
