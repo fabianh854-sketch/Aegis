@@ -110,6 +110,19 @@ def b2_ohne_anzeige():
         time.sleep(2); ok(f"{art}: Aegis bleibt minimiert", bool(u32.IsIconic(h))); v=vorschau(h,g,art+"-nachher"); a=abstand(v,alt); ok(f"{art}: Vorschaubild zeigt nicht mehr den offenen Eintrag", a>=2, round(a,1))
         for n,im in shell.ansichten(A).items(): bild(im,f"{art}-{n}")
         vor=grab(box); F=film(box,lambda: u32.ShowWindowAsync(h,9)); werten(art,F,alt,vor); ok(f"{art}: danach gesperrt", has(A,"Gib deine PIN ein",5)); pin(PIN); has(A,"Testkonto",20)
+        time.sleep(1); clear_front(); auf=grab(box); u32.ShowWindow(h,6); time.sleep(1.5); a=abstand(vorschau(h,g,art+"-wieder-offen"),auf); ok(f"{art}: danach zeigt die Vorschau wieder das Fenster", a<2, round(a,1)); u32.ShowWindow(h,9); time.sleep(1)
+def p1_plus():
+    """Geht ein Klick auf „Neuer Eintrag“ manchmal verloren? Jedes Mal mit gemessener Druckdauer."""
+    import random
+    frisch(); weg=[]; N=70; r=win(A).rectangle()
+    for i in range(N):
+        nav("list"); e=find(A,"Neuer Eintrag",10,ctype="Button"); q=e.rectangle(); x,y=(q.left+q.right)//2,(q.top+q.bottom)//2; clear_front(); time.sleep(.3)
+        mouse.move(coords=(x,y)); time.sleep(.25); v=u32.GetForegroundWindow(); t0=time.perf_counter(); mouse.press(coords=(x,y)); time.sleep(.12); t1=time.perf_counter(); mouse.release(coords=(x,y)); t2=time.perf_counter()
+        if not wait(lambda: edits(A),4):
+            weg.append(i); print("VERLOREN",VERS,i,"Druck",round((t1-t0)*1000),"bis",round((t2-t0)*1000),"ms, Vordergrund war Aegis",v==win(A).handle,"jetzt",u32.GetForegroundWindow()==win(A).handle,(x,y),win32gui.GetCursorPos()); press(x,y); print("zweiter Klick",bool(wait(lambda: edits(A),4)))
+        click(A,"Zurück",ctype="Button"); wait(lambda: not edits(A),5)
+    print("PLUS",VERS,"verloren",len(weg),"von",N,weg)
+    if VERS=="neu": ok("kein Klick auf „Neuer Eintrag“ geht verloren", not weg, weg)
 def lege(t):
     c=win32clipboard; c.OpenClipboard(); c.EmptyClipboard(); c.SetClipboardText(t,13); c.CloseClipboard()
 def e1_einfuegen():
