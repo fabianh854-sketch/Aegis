@@ -149,6 +149,42 @@ fn temp_files(path: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(found)
 }
 
+/// Löscht Hilfsdateien, die ein Absturz beim Speichern von Tresor oder Backup hinterlassen hat. Sie enthalten
+/// den ganzen Tresor, womöglich mit einem früheren Master-Passwort. Erst aufrufen, wenn der Tresor selbst
+/// geöffnet oder geschrieben ist: Bis dahin können sie die letzte brauchbare Kopie sein.
+/// Der Fehler nennt die erste Datei, die liegen bleibt.
+pub(crate) fn remove_temp_files(path: &Path) -> Result<(), PathBuf> {
+    let Ok(files) = temp_files(path) else {
+        return Err(path.with_file_name(format!("{}.*.tmp", path.file_name().unwrap_or_default().to_string_lossy())));
+    };
+    let mut result = Ok(());
+    for file in files.into_iter().filter(|file| is_from_write_temp(path, file)) {
+        result = result.and(if removed(&file) { Ok(()) } else { Err(file) });
+    }
+    result
+}
+
+/// Trägt `file` einen Namen, den [`write_temp`] für Tresor oder Backup vergibt? Andere Dateien neben dem
+/// Tresor können dem Nutzer gehören oder gerade in Arbeit sein (Zähler für Fehlversuche).
+fn is_from_write_temp(vault: &Path, file: &Path) -> bool {
+    let tag_after = |path: &Path| {
+        let name = file.file_name()?.to_str()?;
+        name.strip_prefix(path.file_name()?.to_str()?)?.strip_prefix('.')?.strip_suffix(".tmp")
+    };
+    [vault, &backup_path(vault)]
+        .into_iter()
+        .filter_map(tag_after)
+        .any(|tag| tag.len() == 16 && tag.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Löscht die Datei; `true`, wenn sie danach weg ist.
+pub(crate) fn removed(path: &Path) -> bool {
+    match fs::remove_file(path) {
+        Ok(()) => true,
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    }
+}
+
 /// Überschreibt die Datei mit Zufallswerten und löscht sie. Fehlt sie, ist nichts zu tun.
 fn destroy_file(path: &Path) -> Result<(), AegisError> {
     let overwritten = overwrite(path);
@@ -194,6 +230,11 @@ pub(crate) mod tests {
             vault: temp_dir(name).join("vault.aegis"),
             state: temp_dir(&format!("{name}_state")).join("vault-state.dat"),
         }
+    }
+
+    /// Hinterlässt die Hilfsdatei, die nach einem Absturz mitten im Speichern liegen bleibt.
+    pub(crate) fn crash_while_saving(path: &Path, data: &[u8]) -> PathBuf {
+        write_temp(path, data).unwrap()
     }
 
     fn names_in(dir: &Path) -> Vec<String> {
@@ -288,6 +329,45 @@ pub(crate) mod tests {
         assert!(results.iter().all(|(_, r)| matches!(r, Ok(()) | Err(AegisError::AlreadyExists))), "{results:?}");
         assert_eq!(std::fs::read(&path).unwrap(), [winners[0]; 100]);
         assert_eq!(names_in(path.parent().unwrap()), ["vault.aegis"]);
+    }
+
+    /// Gelöscht wird nur, was `write_temp` selbst anlegt. Auch die Zähler für Fehlversuche haben
+    /// Hilfsdateien neben dem Tresor; sie gehören `aegis-update` und können gerade in Arbeit sein.
+    #[test]
+    fn remove_temp_files_touches_nothing_else() {
+        let dir = temp_dir("leftovers");
+        let path = dir.join("vault.aegis");
+        let keep = [
+            "andere.aegis.0011223344556677.tmp",
+            "settings.json",
+            "vault.aegis",
+            "vault.aegis.00112233445566.tmp",
+            "vault.aegis.0011223344556677",
+            "vault.aegis.0011223344556677.tmp.txt",
+            "vault.aegis.bak",
+            "vault.aegis.kopie-von-hand.tmp",
+            "vault.aegis.old",
+            "vault.aegis.tries",
+            "vault.aegis.tries.4711-0.tmp",
+        ];
+        for name in keep {
+            std::fs::write(dir.join(name), b"inhalt").unwrap();
+        }
+        crash_while_saving(&path, b"halb");
+        crash_while_saving(&path, b"");
+        crash_while_saving(&backup_path(&path), b"halb");
+        assert_eq!(remove_temp_files(&path), Ok(()));
+        assert_eq!(names_in(&dir), keep);
+    }
+
+    #[test]
+    fn remove_temp_files_names_what_is_left() {
+        let path = temp_dir("leftovers_fail").join("vault.aegis");
+        let stuck = path.with_file_name("vault.aegis.0011223344556677.tmp");
+        std::fs::create_dir(&stuck).unwrap(); // lässt sich nicht als Datei löschen
+        let other = crash_while_saving(&path, b"halb");
+        assert_eq!(remove_temp_files(&path), Err(stuck));
+        assert!(!other.exists(), "der Rest wird trotzdem gelöscht");
     }
 
     #[test]
