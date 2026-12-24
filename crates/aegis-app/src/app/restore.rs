@@ -15,8 +15,8 @@ use zeroize::Zeroize;
 use super::{
     pin::WRONG_PIN_LENGTH,
     secret_fields::{
-        forget_text_edits, keep_digits, password_input, pin_input, UNLOCK_CODE_ID, UNLOCK_CONFIRM_ID,
-        UNLOCK_PASSWORD_ID, UNLOCK_PIN_ID,
+        forget_shown_text, forget_text_edits, keep_digits, password_input, pin_input, UNLOCK_CODE_ID,
+        UNLOCK_CONFIRM_ID, UNLOCK_PASSWORD_ID, UNLOCK_PIN_ID,
     },
     unlock::{retry_text, wait_notice, wait_text, UnlockKind, Unlocked},
     widgets::{
@@ -88,12 +88,13 @@ impl AegisApp {
         self.unlock_form.focus_pin = true;
     }
 
-    fn clear_unlock_fields(&mut self, ctx: &egui::Context) {
+    pub(super) fn clear_unlock_fields(&mut self, ctx: &egui::Context) {
         self.unlock_form.password.zeroize();
         self.unlock_form.confirm.zeroize();
         self.unlock_form.pin.zeroize();
         self.unlock_form.code.zeroize();
         forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID, UNLOCK_CONFIRM_ID, UNLOCK_PIN_ID, UNLOCK_CODE_ID]);
+        forget_shown_text(ctx); // der Notfallcode war lesbar
     }
 
     /// Ein entschlüsselter, aber nicht bestätigter Tresor bleibt nicht länger im Speicher als ein offener

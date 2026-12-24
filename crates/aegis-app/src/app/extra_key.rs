@@ -18,8 +18,8 @@ use super::{
     pin::{PIN_BLOCKED, WRONG_PIN_LENGTH},
     restore::attempts_key,
     secret_fields::{
-        code_field, forget_text_edits, grouped_code, keep_digits, password_input, pin_input, secret_hint,
-        EXTRA_KEY_CODE_ID, EXTRA_KEY_MASTER_ID, EXTRA_KEY_PIN_ID,
+        code_field, forget_shown_text, forget_text_edits, grouped_code, keep_digits, password_input, pin_input,
+        secret_hint, EXTRA_KEY_CODE_ID, EXTRA_KEY_MASTER_ID, EXTRA_KEY_PIN_ID,
     },
     unlock::{wait_notice, wait_text},
     widgets::{setting_row, text_button, BUTTON_ROW_HEIGHT},
@@ -95,6 +95,7 @@ impl AegisApp {
     pub(super) fn close_extra_key(&mut self, ctx: &egui::Context) {
         self.extra_key = ExtraKeyForm::default();
         forget_text_edits(ctx, &[EXTRA_KEY_MASTER_ID, EXTRA_KEY_PIN_ID, EXTRA_KEY_CODE_ID]);
+        forget_shown_text(ctx);
     }
 
     pub(super) fn extra_key_row(&mut self, ui: &mut egui::Ui) {
