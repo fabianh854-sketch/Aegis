@@ -15,6 +15,9 @@ Aegis selbst arbeitet vollständig offline; nur der getrennte Updater (`aegis-up
 - `scripts/`: Skripte für Schlüssel, Release und Manifest-Erneuerung (PowerShell 7).
 - `docs/`: [Offene Punkte](docs/offene-punkte.md) und die Konzepte hinter größeren Änderungen (`docs/konzepte/`, Stand jeweils zum genannten Datum).
 - `deny.toml`: Prüft Lizenzen, Sicherheitslücken und verbotene Netzwerk-Crates.
+- `.github/`: Prüfungen bei Pull Requests, wöchentliche Suche nach bekannten Lücken in den Abhängigkeiten und Update-Vorschläge durch Dependabot.
+
+Sicherheitslücke gefunden? Bitte vertraulich melden, siehe [SECURITY.md](SECURITY.md).
 
 ## Installieren
 
