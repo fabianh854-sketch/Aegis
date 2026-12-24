@@ -120,7 +120,7 @@ fn icon_buttons_have_a_name_for_screen_readers() {
     save_entry(&mut app, "Bank");
     let names = |app: &mut AegisApp| -> Vec<String> {
         let update = frame(app, &ctx, Instant::now(), vec![]).accesskit_update.unwrap();
-        update.nodes.iter().filter_map(|(_, node)| node.name().map(str::to_owned)).collect()
+        update.nodes.iter().filter_map(|(_, node)| node.label().map(str::to_owned)).collect()
     };
     let list = names(&mut app);
     for name in ["Suchen", "Neuer Eintrag", "Zu Favoriten hinzufügen", "Details"] {

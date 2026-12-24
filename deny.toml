@@ -12,14 +12,10 @@ yanked = "deny"
 unmaintained = "all"
 unsound = "all"
 ignore = [
-    # `paste` ist ein Proc-Makro (läuft nur beim Kompilieren, kein Code in der .exe) und gilt als
-    # nicht mehr gepflegt – keine Sicherheitslücke. Kommt über eframe 0.29 → accesskit_windows.
-    # Erledigt sich mit einem egui/eframe-Upgrade.
-    { id = "RUSTSEC-2024-0436", reason = "Build-Zeit-Makro über eframe 0.29, nicht gepflegt, keine Lücke" },
-    # `ttf-parser` liest in egui die Schriften (eframe 0.29 → epaint → ab_glyph). Nicht mehr gepflegt,
+    # `ttf-parser` liest in egui die Schriften (eframe 0.33 → epaint → ab_glyph). Nicht mehr gepflegt,
     # aber keine bekannte Lücke. Aegis lädt nur die fest in der .exe eingebetteten Schriften, nie
     # Schriftdateien von außen. Erledigt sich mit einem egui/eframe-Upgrade.
-    { id = "RUSTSEC-2026-0192", reason = "Nur eingebettete Schriften, kein fremder Input; über eframe 0.29, keine Lücke" },
+    { id = "RUSTSEC-2026-0192", reason = "Nur eingebettete Schriften, kein fremder Input; über eframe 0.33, keine Lücke" },
 ]
 
 [licenses]
@@ -30,7 +26,7 @@ exceptions = [
     { allow = ["BSL-1.0"], crate = "clipboard-win" },
     { allow = ["BSL-1.0"], crate = "error-code" },
     # Eingebettete Standard-Schriften von egui.
-    { allow = ["OFL-1.1", "LicenseRef-UFL-1.0"], crate = "epaint_default_fonts" },
+    { allow = ["OFL-1.1", "Ubuntu-font-1.0"], crate = "epaint_default_fonts" },
 ]
 
 [bans]

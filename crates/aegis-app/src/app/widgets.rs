@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use aegis_ui::{motion, theme};
 use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Galley, Layout, Pos2, Rect, RichText, Sense, Stroke, UiBuilder,
+    self, Align, Align2, Color32, FontId, Galley, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder,
 };
 
 use crate::{generator, settings::LockAfter};
@@ -219,6 +219,13 @@ pub(super) fn draw_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: egu
     }
 }
 
+/// Abgerundeter Rahmen in einem Symbol. Anders als sonst schiebt egui ihn nicht auf ganze Pixel, damit er
+/// zu den übrigen Linien passt.
+pub(super) fn icon_frame(painter: &egui::Painter, rect: Rect, corner_radius: f32, stroke: Stroke) {
+    let frame = egui::epaint::RectShape::stroke(rect, corner_radius, stroke, StrokeKind::Middle);
+    painter.add(frame.with_round_to_pixels(false));
+}
+
 /// „Kopieren“ (0) wird zu einem grünen Haken (1): Die Blätter schrumpfen und verblassen, während der
 /// Haken in einem Zug gezeichnet wird.
 fn draw_copy(painter: &egui::Painter, c: Pos2, color: egui::Color32, done: f32) {
@@ -229,7 +236,7 @@ fn draw_copy(painter: &egui::Painter, c: Pos2, color: egui::Color32, done: f32) 
         let p = |dx: f32, dy: f32| egui::pos2(c.x + dx * scale, c.y + dy * scale);
         let stroke = Stroke::new(ICON_STROKE, color.gamma_multiply(sheets));
         // Vorne ein ganzes Blatt, dahinter schaut das andere oben links heraus.
-        painter.rect_stroke(Rect::from_min_max(p(-2.0, -2.0), p(6.0, 6.0)), 1.5 * scale, stroke);
+        icon_frame(painter, Rect::from_min_max(p(-2.5, -2.5), p(6.5, 6.5)), 2.0 * scale, stroke);
         let back = [(-4.0, 3.0), (-5.0, 3.0), (-6.0, 2.0), (-6.0, -5.0), (-5.0, -6.0), (2.0, -6.0), (3.0, -5.0)];
         let back = back.into_iter().chain([(3.0, -4.0)]).map(|(x, y)| p(x, y));
         painter.add(egui::Shape::line(back.collect(), stroke));
@@ -490,14 +497,14 @@ pub(super) fn encryption_card(ui: &mut egui::Ui, file: &str) {
 fn tag(ui: &mut egui::Ui, text: &str) {
     let width = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(13.0), theme::MUTED).size().x;
     let label = ui.add_sized(egui::vec2(width + 20.0, 26.0), egui::Label::new(theme::muted(text, 13.0)).extend());
-    ui.painter().rect_stroke(label.rect, 13.0, Stroke::new(1.0_f32, theme::BORDER));
+    ui.painter().rect_stroke(label.rect, 13.0, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
 }
 
 /// Geschlossenes Schloss, ca. 14 × 17 px.
 fn draw_lock(painter: &egui::Painter, c: Pos2, color: Color32) {
     let stroke = Stroke::new(1.5_f32, color);
     let p = |dx: f32, dy: f32| egui::pos2(c.x + dx, c.y + dy);
-    painter.rect_stroke(Rect::from_min_max(p(-7.0, -1.0), p(7.0, 9.0)), 2.0, stroke);
+    icon_frame(painter, Rect::from_min_max(p(-7.5, -1.5), p(7.5, 9.5)), 2.0, stroke);
     // Bügel: zwei gerade Stücke, dazwischen ein Halbkreis.
     let arc = (0..=12).map(|k| {
         let a = std::f32::consts::PI * (1.0 + k as f32 / 12.0);

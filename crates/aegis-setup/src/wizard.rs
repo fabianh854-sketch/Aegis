@@ -11,7 +11,7 @@ use std::{
 use aegis_ui::{icons, theme, window_buttons};
 use aegis_update::APP_EXE;
 use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Layout, Margin, Rect, RichText, Rounding, Sense, Stroke, UiBuilder,
+    self, Align, Align2, Color32, FontId, Layout, Margin, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder,
     ViewportCommand,
 };
 
@@ -241,11 +241,7 @@ impl eframe::App for Wizard {
             .mark
             .get_or_insert_with(|| ctx.load_texture("mark", icons::mark_image(), egui::TextureOptions::LINEAR))
             .id();
-        let window = egui::Frame::none()
-            .fill(theme::PANEL)
-            .stroke(Stroke::new(1.0_f32, theme::BORDER))
-            .rounding(Rounding::same(12.0));
-        egui::CentralPanel::default().frame(window).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(theme::window()).show(ctx, |ui| {
             let rect = ui.max_rect();
             let title = Rect::from_min_size(rect.min, egui::vec2(rect.width(), TITLE_BAR_HEIGHT));
             title_bar(ui, title, mark, &self.version(), !self.busy());
@@ -415,9 +411,9 @@ impl Wizard {
         // Platz unten für das Kontrollkästchen (24 px) und den Abstand davor.
         let card_height = (ui.available_height() - 48.0).max(80.0);
         // Rechts 28 px Innenabstand: die Scroll-Spur (16 px) liegt so innerhalb der Karte.
-        theme::card().inner_margin(Margin { right: 28.0, ..Margin::same(theme::CARD_PADDING) }).show(ui, |ui| {
+        theme::card_with(Margin { right: 28, ..Margin::same(theme::CARD_PADDING) }).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.set_height(card_height - 2.0 * theme::CARD_PADDING);
+            ui.set_height(card_height - 2.0 * f32::from(theme::CARD_PADDING));
             theme::scroll_area(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 for paragraph in reflow(LICENSE) {
@@ -525,17 +521,12 @@ impl Wizard {
         let text = format!("Entfernt {name} samt Verknüpfungen und Eintrag unter „Apps“.");
         page_header(ui, "Aegis deinstallieren", Some(&text));
         ui.label(theme::medium("Programmordner", 14.0));
-        egui::Frame::none()
-            .fill(theme::SURFACE)
-            .stroke(Stroke::new(1.0_f32, theme::BORDER))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(14.0, 12.0))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.set_min_size(egui::vec2(ui.available_width(), theme::FIELD_HEIGHT - 24.0));
-                    ui.label(RichText::new(&self.dir_text).font(FontId::monospace(13.0)));
-                });
+        theme::outlined(theme::SURFACE, theme::BORDER, 8, Margin::symmetric(14, 12)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_min_size(egui::vec2(ui.available_width(), theme::FIELD_HEIGHT - 24.0));
+                ui.label(RichText::new(&self.dir_text).font(FontId::monospace(13.0)));
             });
+        });
         ui.add_space(16.0);
         checkbox(
             ui,
@@ -803,6 +794,7 @@ fn checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str, hint: Option<&str>
                     box_rect,
                     4.0,
                     Stroke::new(1.0_f32, if hovered { theme::MUTED } else { theme::BORDER }),
+                    StrokeKind::Inside,
                 );
             }
             response

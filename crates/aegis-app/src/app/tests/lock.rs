@@ -164,7 +164,7 @@ fn ctrl_c_and_ctrl_x_on_a_shown_password_use_the_protected_clipboard() {
     for (name, event) in [("ctrl-c", egui::Event::Copy), ("ctrl-x", egui::Event::Cut)] {
         let (mut app, ctx, clipboard) = revealed_password(name);
         let out = frame(&mut app, &ctx, Instant::now(), vec![event]);
-        assert_eq!(out.copied_text, "", "{name}: nichts über die normale Zwischenablage");
+        assert_eq!(unprotected_copy(&out), None, "{name}: nichts über die normale Zwischenablage");
         assert_eq!(clipboard.content.borrow().as_deref(), Some("Sehr-Geheim-7"), "{name}");
         // Und wie beim Knopf „Kopieren“ nach 30 Sekunden wieder weg.
         frame(&mut app, &ctx, Instant::now() + CLIPBOARD_CLEAR_AFTER, vec![]);
@@ -244,7 +244,7 @@ fn generated_password_cannot_be_selected_and_copied() {
             frame(&mut app, &ctx, Instant::now(), vec![click]);
         }
         let out = frame(&mut app, &ctx, Instant::now(), vec![egui::Event::Copy]);
-        assert_ne!(out.copied_text, secret, "Passwort bei y = {y} kopiert");
+        assert_ne!(unprotected_copy(&out), Some(secret.as_str()), "Passwort bei y = {y} kopiert");
     }
     assert_eq!(*app.generated.password, secret, "kein Klick hat ein neues Passwort erzeugt");
 }

@@ -39,7 +39,7 @@ pub(super) fn password_input<'t>(text: &'t mut String, id: &str) -> egui::TextEd
         .id(egui::Id::new(id))
         .password(true)
         .font(FontId::monospace(15.0))
-        .margin(Margin::symmetric(14.0, 12.0))
+        .margin(Margin::symmetric(14, 12))
         .desired_width(f32::INFINITY)
 }
 
@@ -95,12 +95,12 @@ pub(super) fn code_field(
     let field = egui::TextEdit::multiline(&mut **text)
         .id(id)
         .font(FontId::monospace(15.0))
-        .margin(Margin::symmetric(14.0, 12.0))
+        .margin(Margin::symmetric(14, 12))
         .desired_rows(2)
         .desired_width(f32::INFINITY);
     let mut output = ui.add_enabled_ui(enabled, |ui| field.show(ui)).inner;
     if output.response.changed() {
-        let cursor = output.cursor_range.map_or(usize::MAX, |range| range.primary.ccursor.index);
+        let cursor = output.cursor_range.map_or(usize::MAX, |range| range.primary.index);
         let before = tidy_code(&Zeroizing::new(text.chars().take(cursor).collect::<String>())).len();
         *text = grouped_code(&tidy_code(text));
         // Der Cursor bleibt hinter demselben Zeichen, auch wenn davor eine Lücke dazugekommen ist.
@@ -168,8 +168,20 @@ impl AegisApp {
     /// Markierte Labels kopiert egui erst nach diesem Durchlauf, also an dieser Stelle vorbei:
     /// Labels mit Geheimnissen brauchen deshalb `selectable(false)`.
     pub(super) fn protect_copied_text(&mut self, ctx: &egui::Context) {
-        let copied = Zeroizing::new(ctx.output_mut(|o| std::mem::take(&mut o.copied_text)));
-        self.copy_secret(ctx, &copied);
+        let mut copied = Vec::new();
+        ctx.output_mut(|o| {
+            o.commands.retain_mut(|command| match command {
+                egui::OutputCommand::CopyText(text) => {
+                    copied.push(Zeroizing::new(std::mem::take(text)));
+                    false
+                }
+                _ => true,
+            });
+        });
+        // Wie bei der Zwischenablage selbst zählt nur der letzte Text.
+        if let Some(text) = copied.last() {
+            self.copy_secret(ctx, text);
+        }
     }
 }
 

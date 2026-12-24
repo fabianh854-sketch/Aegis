@@ -212,7 +212,8 @@ fn list_glides_softly_onto_whole_entries() {
         let end = *way.last().unwrap();
         assert!((start - moved - end).abs() < 0.1, "{steps} Schritte: {way:?}");
         let jump = way.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
-        assert!(jump > 0.1 && jump < 2.0, "weich statt gesprungen: {jump}");
+        // egui rückt den Inhalt beim Rollen auf ganze Pixel.
+        assert!(jump > 0.1 && jump <= 2.0, "weich statt gesprungen: {jump}");
         assert_eq!(way[0], way[3], "erst nach einer kurzen Pause");
     }
     // Danach ist Ruhe: kein ständiges Neuzeichnen.

@@ -142,11 +142,11 @@ fn off_center(app: &mut AegisApp, ctx: &egui::Context) -> Vec<String> {
         let text = t.galley.text().to_owned();
         let rect = t.visual_bounding_rect();
         assert!(rect.bottom() <= 552.0 && shape.clip_rect.contains_rect(rect), "„{text}“ ist abgeschnitten");
-        if t.galley.rows.iter().any(|row| (t.pos.x + row.rect.center().x - 440.0).abs() > 3.0) {
+        if t.galley.rows.iter().any(|row| (t.pos.x + row.rect().center().x - 440.0).abs() > 3.0) {
             off.push(text);
             continue;
         }
-        let widths: Vec<f32> = t.galley.rows.iter().map(|row| row.rect.width()).collect();
+        let widths: Vec<f32> = t.galley.rows.iter().map(|row| row.rect().width()).collect();
         assert!(widths.len() <= 2 && widths[widths.len() - 1] > widths[0] / 2.0, "„{text}“: {widths:?}");
     }
     off

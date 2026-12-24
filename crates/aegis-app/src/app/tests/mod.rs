@@ -211,6 +211,14 @@ fn visible_text(shapes: &[egui::epaint::ClippedShape], text: &str) -> Vec<(Rect,
     found
 }
 
+/// Text, den egui selbst in die Zwischenablage legen würde, also ungeschützt.
+fn unprotected_copy(out: &egui::PlatformOutput) -> Option<&str> {
+    out.commands.iter().find_map(|command| match command {
+        egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+        _ => None,
+    })
+}
+
 /// Klickt wie mit der Maus: hinfahren, drücken, loslassen.
 fn click(app: &mut AegisApp, ctx: &egui::Context, pos: Pos2) {
     let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);

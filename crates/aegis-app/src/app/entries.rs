@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use aegis_core::{Entry, Session};
 use aegis_ui::{motion, theme};
-use eframe::egui::{self, lerp, Align, FontId, Id, Layout, Margin, Rect, Rounding, Stroke, UiBuilder};
+use eframe::egui::{self, lerp, Align, FontId, Id, Layout, Margin, Rect, Stroke, StrokeKind, UiBuilder};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
@@ -197,7 +197,7 @@ impl AegisApp {
         let focused = self.search.open && ui.memory(|m| m.has_focus(id));
         let (rect, _) = ui.allocate_exact_size(egui::vec2(lerp(36.0..=SEARCH_WIDTH, open), 36.0), egui::Sense::hover());
         let border = Stroke::new(1.0_f32, if focused { theme::ACCENT } else { theme::BORDER });
-        ui.painter().rect(rect, 8.0, theme::SURFACE.gamma_multiply(open), border);
+        ui.painter().rect(rect, 8.0, theme::SURFACE.gamma_multiply(open), border, StrokeKind::Inside);
         let color = motion::mix(theme::TEXT, theme::MUTED, open);
         draw_icon(ui.painter(), Icon::Search, egui::pos2(rect.left() + 18.0, rect.center().y), color);
         if !self.search.open {
@@ -337,31 +337,27 @@ impl AegisApp {
         let empty = editor.entry.password.is_empty();
         let done = done(ui.ctx(), Field::Password);
         if field_with_copy(ui, "Passwort kopieren", empty, done, |ui| {
-            egui::Frame::none()
-                .fill(theme::SURFACE)
-                .stroke(Stroke::new(1.0_f32, if focused { theme::ACCENT } else { theme::BORDER }))
-                .rounding(Rounding::same(8.0))
-                .inner_margin(Margin::symmetric(14.0, 12.0))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        let width = ui.available_width() - 40.0;
-                        ui.add(
-                            egui::TextEdit::singleline(&mut editor.entry.password)
-                                .id(password_id)
-                                .frame(false)
-                                .margin(Margin::ZERO)
-                                .password(!editor.reveal)
-                                .font(FontId::monospace(15.0))
-                                .desired_width(width),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if eye_button(ui, editor.reveal) {
-                                editor.reveal = !editor.reveal;
-                            }
-                        });
+            let border = if focused { theme::ACCENT } else { theme::BORDER };
+            theme::outlined(theme::SURFACE, border, 8, Margin::symmetric(14, 12)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let width = ui.available_width() - 40.0;
+                    ui.add(
+                        egui::TextEdit::singleline(&mut editor.entry.password)
+                            .id(password_id)
+                            .frame(false)
+                            .margin(Margin::ZERO)
+                            .password(!editor.reveal)
+                            .font(FontId::monospace(15.0))
+                            .desired_width(width),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if eye_button(ui, editor.reveal) {
+                            editor.reveal = !editor.reveal;
+                        }
                     });
                 });
+            });
         }) {
             copy = Some(Field::Password);
         }
@@ -374,7 +370,7 @@ impl AegisApp {
         ui.add(
             egui::TextEdit::multiline(&mut editor.entry.notes)
                 .font(FontId::proportional(15.0))
-                .margin(Margin::symmetric(14.0, 12.0))
+                .margin(Margin::symmetric(14, 12))
                 .desired_width(f32::INFINITY)
                 .min_size(egui::vec2(0.0, notes_height)),
         );
@@ -489,9 +485,8 @@ fn entry_row(ui: &mut egui::Ui, row: &Row, arrived: f32, area: Rect) -> Option<R
         let over = motion::hover(ui.ctx(), Id::new(("row_hover", row.index)), pointed);
         let fill = motion::mix(theme::SURFACE, theme::SURFACE_HI, over);
         let border = motion::mix(theme::BORDER, theme::MUTED, 0.45 * over);
-        // Der Rahmen liegt ganz innen und auf ganzen Pixeln, damit er scharf ist und der Abstand stimmt.
-        let field = ui.painter().round_rect_to_pixels(rect).shrink(0.5);
-        ui.painter().rect(field, 10.0, fill, Stroke::new(1.0_f32, border));
+        // Der Rahmen liegt ganz innen, damit der Abstand stimmt.
+        ui.painter().rect(rect, 10.0, fill, Stroke::new(1.0_f32, border), StrokeKind::Inside);
 
         let mut click = None;
         ui.spacing_mut().item_spacing.x = 14.0;
@@ -501,7 +496,7 @@ fn entry_row(ui: &mut egui::Ui, row: &Row, arrived: f32, area: Rect) -> Option<R
             // Langer Text endet vor den Knöpfen, statt sie hinauszuschieben.
             ui.set_max_width(ui.available_width() - ROW_BUTTONS_WIDTH);
             // Ohne Benutzername rückt der Titel in die Mitte: die halbe zweite Zeile darüber und darunter.
-            let line = ui.fonts(|f| f.row_height(&FontId::proportional(13.0))) + ui.spacing().item_spacing.y;
+            let line = ui.fonts_mut(|f| f.row_height(&FontId::proportional(13.0))) + ui.spacing().item_spacing.y;
             let space = if row.username.is_empty() { line / 2.0 } else { 0.0 };
             ui.add_space(space);
             ui.add(egui::Label::new(theme::medium(row.title.as_str(), 15.0)).truncate());

@@ -212,8 +212,8 @@ fn code_field_gets_the_focus_once_it_is_shown() {
     let press = |app: &mut AegisApp, name: &str| {
         frame(app, &ctx, Instant::now(), vec![]);
         let update = frame(app, &ctx, Instant::now(), vec![]).accesskit_update.unwrap();
-        let target = update.nodes.iter().find(|(_, node)| node.name() == Some(name)).unwrap().0;
-        let action = egui::accesskit::Action::Default;
+        let target = update.nodes.iter().find(|(_, node)| node.label() == Some(name)).unwrap().0;
+        let action = egui::accesskit::Action::Click;
         let request = egui::accesskit::ActionRequest { action, target, data: None };
         frame(app, &ctx, Instant::now(), vec![egui::Event::AccessKitActionRequest(request)]);
         frame(app, &ctx, Instant::now(), vec![]);
@@ -234,7 +234,7 @@ fn code_is_never_handed_to_other_programs() {
     let (mut app, ctx) = ready_to_draw("extra-screen-reader");
     let texts = |app: &mut AegisApp| -> String {
         let update = frame(app, &ctx, Instant::now(), vec![]).accesskit_update.unwrap();
-        let nodes = update.nodes.iter().map(|(_, node)| format!("{:?} {:?}\n", node.name(), node.value()));
+        let nodes = update.nodes.iter().map(|(_, node)| format!("{:?} {:?}\n", node.label(), node.value()));
         nodes.collect()
     };
     let check = |texts: &str, code: &str, hint: &str| {
@@ -416,7 +416,7 @@ fn code_field_groups_the_input_and_keeps_it_out_of_the_clipboard() {
             egui::CentralPanel::default()
                 .show(ctx, |ui| enter = super::secret_fields::code_field(ui, true, &mut text, id, paste));
         });
-        assert_eq!(out.platform_output.copied_text, "");
+        assert_eq!(unprotected_copy(&out.platform_output), None);
         (text.to_string(), enter)
     };
     let press = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
