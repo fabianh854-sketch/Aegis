@@ -463,6 +463,51 @@ pub(super) fn setting_row<R>(
     .inner
 }
 
+/// Hinweis auf die Verschlüsselung: Schloss, darunter Datei und Format (`file`), rechts die Verfahren.
+pub(super) fn encryption_card(ui: &mut egui::Ui, file: &str) {
+    theme::plain_card(theme::SURFACE).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.set_min_height(40.0);
+            ui.spacing_mut().item_spacing.x = 14.0;
+            let (badge, _) = ui.allocate_exact_size(egui::Vec2::splat(40.0), Sense::hover());
+            ui.painter().rect_filled(badge, 10.0, theme::ACCENT.gamma_multiply(0.14));
+            draw_lock(ui.painter(), badge.center(), theme::ACCENT);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.label(theme::medium("Dein Tresor ist verschlüsselt", 15.0));
+                ui.label(theme::muted(file, 13.0).monospace());
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                tag(ui, "XChaCha20-Poly1305");
+                tag(ui, "Argon2id");
+            });
+        });
+    });
+}
+
+/// Kleines Schild mit Rahmen, 26 px hoch, nicht anklickbar.
+fn tag(ui: &mut egui::Ui, text: &str) {
+    let width = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(13.0), theme::MUTED).size().x;
+    let label = ui.add_sized(egui::vec2(width + 20.0, 26.0), egui::Label::new(theme::muted(text, 13.0)).extend());
+    ui.painter().rect_stroke(label.rect, 13.0, Stroke::new(1.0_f32, theme::BORDER));
+}
+
+/// Geschlossenes Schloss, ca. 14 × 17 px.
+fn draw_lock(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let stroke = Stroke::new(1.5_f32, color);
+    let p = |dx: f32, dy: f32| egui::pos2(c.x + dx, c.y + dy);
+    painter.rect_stroke(Rect::from_min_max(p(-7.0, -1.0), p(7.0, 9.0)), 2.0, stroke);
+    // Bügel: zwei gerade Stücke, dazwischen ein Halbkreis.
+    let arc = (0..=12).map(|k| {
+        let a = std::f32::consts::PI * (1.0 + k as f32 / 12.0);
+        p(4.25 * a.cos(), -4.5 + 4.25 * a.sin())
+    });
+    let shackle = std::iter::once(p(-4.25, -1.0)).chain(arc).chain([p(4.25, -1.0)]);
+    painter.add(egui::Shape::line(shackle.collect(), stroke));
+    painter.line_segment([p(0.0, 3.0), p(0.0, 5.0)], stroke);
+}
+
 /// Zeile mit Schalter rechts. Gibt `true` zurück, wenn er umgelegt wurde.
 pub(super) fn toggle_row(ui: &mut egui::Ui, label: &str, hint: Option<&str>, value: &mut bool, height: f32) -> bool {
     setting_row(ui, label, hint, height, |ui| toggle(ui, value).changed())
