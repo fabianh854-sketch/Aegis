@@ -979,6 +979,32 @@ fn lock_clears_a_copy_whose_time_is_still_running() {
     assert_eq!(*clipboard.content.borrow(), None);
 }
 
+/// Das Leeren kann auf andere Programme warten. Bis dahin müssen Tresor und Felder schon gelöscht sein.
+#[test]
+fn lock_forgets_the_vault_before_it_clears_the_clipboard() {
+    /// Bricht beim Leeren ab, damit sichtbar wird, was davor geschehen ist.
+    struct Stuck;
+    impl Backend for Stuck {
+        fn set_secret(&mut self, _text: &str) -> Result<(), ()> {
+            Ok(())
+        }
+        fn read(&mut self) -> Option<String> {
+            panic!("hängt")
+        }
+        fn clear(&mut self) -> bool {
+            panic!("hängt")
+        }
+    }
+    let (mut app, ctx) = ready_to_draw("copy-lock-order");
+    app.clipboard = ClipboardGuard::new(Box::new(Stuck));
+    app.copy_secret(&ctx, "Sehr-Geheim-7");
+    app.current_master = Zeroizing::new("Pruef-Tresor-2026!".into());
+    app.open_editor(None);
+    let locked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.lock(&ctx)));
+    assert!(locked.is_err(), "das Leeren wurde versucht");
+    assert!(app.session.is_none() && app.editor.is_none() && app.current_master.is_empty());
+}
+
 #[test]
 fn generated_password_cannot_be_selected_and_copied() {
     let (mut app, ctx) = ready_to_draw("generator-copy");
