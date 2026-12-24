@@ -848,6 +848,29 @@ fn lock_time_cannot_be_chosen_while_auto_lock_is_off() {
     assert!(!drawn_texts(&mut app, &ctx).iter().any(|t| t == "Übernehmen"));
 }
 
+/// Beide Schalter sind nach jedem Start wieder an. Das steht dort, wo man sie ausschaltet.
+#[test]
+fn settings_say_that_switching_off_ends_with_the_next_start() {
+    let (mut app, ctx) = ready_to_draw("switch-hints");
+    assert!(app.settings.auto_lock && app.settings.clear_clipboard, "nach dem Start sind beide an");
+    app.nav = Nav::Settings;
+    let hint = "Ausschalten gilt nur bis zum nächsten Start";
+    let hints = |app: &mut AegisApp| drawn_texts(app, &ctx).iter().filter(|t| *t == hint).count();
+    assert_eq!(hints(&mut app), 1, "Zwischenablage; beim Sperren steht die Zeit");
+
+    app.settings.auto_lock = false;
+    assert_eq!(hints(&mut app), 2);
+    assert!(!has(&drawn_texts(&mut app, &ctx), "Nach 5 Minuten Inaktivität"), "ausgeschaltet gilt keine Zeit");
+
+    // Auch mit offener Seitenleiste ist neben der Zeitauswahl Platz.
+    app.sidebar_open = true;
+    let shapes = drawn(&mut app, &ctx);
+    let (full, visible) = visible_text(&shapes, hint)[0];
+    assert_eq!(full, visible);
+    assert!(full.height() < 20.0, "der Hinweis bleibt einzeilig");
+    assert!(full.right() + 40.0 < place(&shapes, "1").left(), "{full:?}");
+}
+
 fn text_edit_states(ctx: &egui::Context) -> usize {
     ctx.data(|d| d.count::<egui::widgets::text_edit::TextEditState>())
 }
