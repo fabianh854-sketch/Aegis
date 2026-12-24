@@ -34,7 +34,7 @@ jobs:
           python e2e/ram.py $x.executable
   e2e:
     needs: build
-    strategy: { fail-fast: false, matrix: { part: [main, rest, von036, von037, von038, von039, von040, von041, von042, von043, von044, von045, zusatzalt, luecken, kopie, frist, helfer, helferupd, lock, rand, altdein, offen, offen043, ohne, ohne043, blitz, blitz043, schirm, einfuegen, einfuegen043, setup, upd, einzel, zusatz, zusatz2, zusatz3, oft, neupc] } }
+    strategy: { fail-fast: false, matrix: { part: [fokus, main, rest, von036, von037, von038, von039, von040, von041, von042, von043, von044, von045, zusatzalt, luecken, kopie, frist, helfer, helferupd, lock, rand, altdein, offen, offen043, ohne, ohne043, blitz, blitz043, schirm, einfuegen, einfuegen043, setup, upd, einzel, zusatz, zusatz2, zusatz3, oft, neupc] } }
     runs-on: windows-latest
     timeout-minutes: 45
     env: { GH_TOKEN: "${{ github.token }}", GALLIUM_DRIVER: llvmpipe, PYTHONUTF8: "1" }
@@ -70,7 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, path: e }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, ref: "claude/version-0.4.6", path: src, fetch-depth: 0 }
+        with: { persist-credentials: false, ref: "claude/minimiert-bleiben", path: src, fetch-depth: 0 }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: src, cache-on-failure: true }
       - run: pip install pywinpty cryptography

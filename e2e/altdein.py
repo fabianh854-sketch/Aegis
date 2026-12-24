@@ -19,14 +19,18 @@ def a3_deinstallieren(): n3_deinstallieren_behaelt()
 def a4_deinstallieren_waehrend_des_ladens():
     """curl.exe wird beim Laden des Installers angehalten. So lange ist aegis-updater.exe in Benutzung."""
     schliessen(); wait(lambda: not procs("aegis-updater.exe"),30); shutil.copy(REL+r"\aegis.exe",DIR/"aegis.exe"); shutil.copy(WEG,UP); shutil.copy(OLDSETUP,UN); start_app(); c=[]
-    def laedt():
-        for p in procs("curl.exe"):
+    # Nur neue Prozesse ansehen: Alle durchzugehen dauert so lange, dass ein schnelles Laden dazwischen schon fertig ist.
+    alt=set(); t=time.time()
+    while not c and time.time()-t<60:
+        jetzt=set(psutil.pids())
+        for i in jetzt-alt:
             try:
-                if p.cmdline()[-1].endswith("-setup.exe"): p.suspend(); c.append(p); return True
+                p=psutil.Process(i); n=p.name().lower()
+                if n in("curl.exe","aegis-updater.exe"): print("NEU",round(time.time()-t,2),n,[x[-60:] for x in p.cmdline()[-2:]])
+                if p.name().lower()=="curl.exe" and p.cmdline()[-1].endswith("-setup.exe"): p.suspend(); c.append(p)
             except Exception: pass
-        return False
-    t=time.time()
-    while not c and time.time()-t<60: laedt(); time.sleep(.01)
+        alt=jetzt
+    print("LADEN nach",round(time.time()-t,1),"s angehalten",bool(c),"uninstall.exe noch alt",sha(UN)==sha(OLDSETUP),"Status",(DATA/"update.json").read_text("utf-8"))
     ok("Laden des Installers angehalten", bool(c)); schliessen(); tresor=sha(DATA/"vault.aegis"); subprocess.Popen(reg()["UninstallString"]); win(U,40); time.sleep(1); click(U,"Deinstallieren",ctype="Button")
     ok("Deinstallation meldet die Datei in Benutzung", has(U,"konnte nicht gelöscht werden",30), texts(U)[-6:]); shot("in-benutzung"); ok("Tresor unverändert", sha(DATA/"vault.aegis")==tresor)
     [p.resume() for p in c]; ok("Updater endet von selbst", wait(lambda: not procs("aegis-updater.exe"),90)); print("Programmordner danach:",[p.name for p in DIR.iterdir()] if DIR.exists() else "weg")

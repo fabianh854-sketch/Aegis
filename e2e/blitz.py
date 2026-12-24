@@ -1,7 +1,7 @@
 # Zwei Teile, je mit 0.4.6 und mit dem letzten Release (Name endet auf 043) als Vergleich:
 # blitz: Ist nach dem automatischen Sperren beim Wiederherstellen, Aufdecken oder in der Taskleistenvorschau kurz das alte Bild zu sehen?
 # einfuegen: Bleibt nach dem Einfügen eines Passworts aus einem anderen Programm eine Kopie im Speicher von Aegis?
-import base64, ctypes, io, json, subprocess, sys, threading, time
+import os, base64, ctypes, io, json, subprocess, sys, threading, time
 from ctypes import wintypes
 import psutil, win32clipboard, win32con, win32gui, win32ui
 from PIL import Image, ImageChops, ImageStat
@@ -175,3 +175,25 @@ def e3_nur_im_feld():
         for _ in range(10): keyboard.send_keys("^v"); time.sleep(.2)
     click_el(edits(A)[0]); a=lauschen(zehnmal); schliessen(); start_app(); master_unlock(MASTER); has(A,"Testkonto",20); nav("list"); time.sleep(1); b=lauschen(zehnmal); print("PROZESSE",VERS,"im Feld",a,"ohne Feld",b)
     if VERS=="neu": ok("Gegenprobe: im Feld liest der Hilfsprozess", "--clipboard-get" in a, a); ok("ohne Feld wird die Zwischenablage nicht gelesen", not b, b)
+
+HELFER="import tkinter as t,ctypes,sys; r=t.Tk(); r.title('Helfer'); r.geometry('300x200+50+50'); r.update(); u=ctypes.windll.user32; h=int(r.wm_frame(),16); r.after(1500,lambda: u.SetForegroundWindow(h)); r.after(2500,lambda: u.ShowWindow(h,7)); r.mainloop()"
+def f1_ohne_fokus():
+    """Hat beim automatischen Sperren kein anderes Programm den Fokus: Bleibt Aegis minimiert?"""
+    eine_minute(); u32.GetForegroundWindow.restype=ctypes.c_void_p; eig=os.getpid()
+    def alle_weg(ausser):
+        L=[]; win32gui.EnumWindows(lambda w,_: L.append(w) if w!=ausser and win32gui.IsWindowVisible(w) and not win32gui.IsIconic(w) and win32gui.GetWindowText(w) and win32gui.GetClassName(w) not in("Progman","WorkerW","Shell_TrayWnd") else None,None)
+        print("minimiere",[(w,win32gui.GetClassName(w),win32gui.GetWindowText(w)) for w in L]); [u32.ShowWindow(ctypes.c_void_p(w),6) for w in L]
+    name=lambda x,h: "AEGIS" if x==h else ("keins" if not x else f"{win32gui.GetClassName(x)}:{win32gui.GetWindowText(x)}" if win32gui.IsWindow(x) else str(x))
+    for art in("knopf","helfer","knopf","helfer"):
+        h=win(A).handle; nav("list"); alle_weg(h); time.sleep(1); nav("list"); print("OHNE",art,"vor dem Minimieren vorn:",name(u32.GetForegroundWindow(),h)); q=None
+        u32.PostMessageW(ctypes.c_void_p(h),0x112,0xF020,0); time.sleep(1.5); print("OHNE",art,"nach dem Minimieren vorn:",name(u32.GetForegroundWindow(),h))
+        if art=="helfer": q=subprocess.Popen([sys.executable,"-c",HELFER],creationflags=0x08000000); time.sleep(6)
+        wer=[(0,name(u32.GetForegroundWindow(),h),bool(u32.IsIconic(h)))]; print("OHNE",art,"wartet, vorn:",wer[0]); t=time.time(); zu=None
+        while time.time()-t<100 and (zu is None or time.time()-zu<4):
+            x=(name(u32.GetForegroundWindow(),h),bool(u32.IsIconic(h)))
+            if x!=wer[-1][1:]: wer.append((round(time.time()-t,2),)+x)
+            if zu is None and int((time.time()-t)*2)%4==0 and time.time()-t>45 and not offen(): zu=time.time()
+            time.sleep(.004)
+        print("OHNE",art,"Verlauf (Sekunde, vorn, minimiert):",wer); ok(f"{art}: gesperrt", not offen()); ok(f"{art}: Aegis bleibt nach dem Sperren minimiert", bool(u32.IsIconic(h)), wer); shot("ohne-fokus-"+art,True)
+        if q: q.kill()
+        u32.ShowWindow(h,9); time.sleep(1); u32.SetForegroundWindow(h); ok(f"{art}: danach gesperrt", has(A,"Gib deine PIN ein",5)); pin(PIN); has(A,"Testkonto",20)
