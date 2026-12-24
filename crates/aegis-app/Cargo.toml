@@ -18,8 +18,8 @@ winreg = "0.56"
 # „Datei wählen…“ beim Wiederherstellen: der Dateidialog von Windows (wie im Installer).
 rfd = { version = "0.18", default-features = false }
 # Stand eines Tresors in der Zeitzone des PCs anzeigen; das offene Fenster nach vorn holen; nachsehen, ob
-# Text in der Zwischenablage liegt.
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Ole", "Win32_System_Time", "Win32_UI_WindowsAndMessaging"] }
+# Text in der Zwischenablage liegt; nach dem Sperren das letzte Bild des minimierten Fensters ersetzen.
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_DataExchange", "Win32_System_Ole", "Win32_System_Time", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 embed-resource = "3.0"
