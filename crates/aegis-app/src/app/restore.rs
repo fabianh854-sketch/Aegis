@@ -405,6 +405,9 @@ impl AegisApp {
     fn master_field(&mut self, ui: &mut egui::Ui, enabled: bool) -> bool {
         field_label(ui, "Master-Passwort");
         let field = ui.add_enabled(enabled, password_input(&mut self.unlock_form.password, UNLOCK_PASSWORD_ID));
+        if enabled && std::mem::take(&mut self.unlock_form.focus_password) {
+            field.request_focus();
+        }
         field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
     }
 
