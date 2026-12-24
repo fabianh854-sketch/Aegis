@@ -360,11 +360,7 @@ impl AegisApp {
         let extra_key_stored = session.is_extra_key_stored();
         self.session = Some(session);
         self.gate = None;
-        self.unlock_form.password.zeroize();
-        self.unlock_form.confirm.zeroize();
-        self.unlock_form.pin.zeroize();
-        self.unlock_form.code.zeroize();
-        forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID, UNLOCK_CONFIRM_ID, UNLOCK_PIN_ID, UNLOCK_CODE_ID]);
+        self.clear_unlock_fields(ctx);
         self.nav = Nav::Entries;
         self.last_activity = now;
         self.status.text.clear();

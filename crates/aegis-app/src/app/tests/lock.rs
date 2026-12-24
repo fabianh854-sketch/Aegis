@@ -146,6 +146,34 @@ fn lock_forgets_typed_text_and_generated_password() {
     assert!(!app.generated.password.is_empty(), "der Generator zeigt danach ein neues Passwort");
 }
 
+/// egui benutzt zum Setzen aller Texte denselben Puffer und überschreibt nur dessen Anfang. An ihn kommt man
+/// von außen nicht heran; dass er weg ist, zeigt der Zwischenspeicher der Zeichen, der mit ihm neu entsteht.
+#[test]
+fn shown_secrets_do_not_stay_in_the_buffer_for_text() {
+    let glyphs = |ctx: &egui::Context| ctx.fonts(|f| f.image().pixels().iter().filter(|p| p.a() > 0).count());
+    type Hide = fn(&mut AegisApp, &egui::Context);
+    let everywhere: [(&str, Hide); 4] = [
+        ("Sperren", |app, ctx| app.lock(ctx)),
+        ("Eintrag schließen", |app, _| app.editor = None),
+        ("Notfallcode schließen", |app, ctx| app.close_extra_key(ctx)),
+        ("Notfallcode im Sperrbildschirm", |app, ctx| app.close_gate(ctx)),
+    ];
+    for (name, hide) in everywhere {
+        let (mut app, ctx) = ready_to_draw("lock-text-buffer");
+        if name == "Eintrag schließen" {
+            app.open_editor(None);
+        }
+        drawn(&mut app, &ctx);
+        run_ui(&ctx, egui::RawInput::default(), |ui| {
+            ui.label(egui::RichText::new(('!'..='~').collect::<String>()).size(40.0));
+        });
+        let before = glyphs(&ctx);
+        hide(&mut app, &ctx);
+        drawn(&mut app, &ctx);
+        assert!(glyphs(&ctx) < before, "{name}");
+    }
+}
+
 /// Sonst holt Strg+Z im nächsten Eintrag das Passwort des vorigen zurück.
 #[test]
 fn closing_an_entry_forgets_its_typed_text() {
