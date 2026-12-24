@@ -118,6 +118,7 @@ Die Ausgabe muss „Signature and comment signature verified“ enthalten und un
 - Auch bei offenem Tresor gelten diese Wartezeiten, wenn du das Master-Passwort änderst oder damit eine neue PIN setzt. Beide Stellen zählen zusammen und löschen nie den Tresor. Falsche Eingaben der aktuellen PIN beim Ändern zählen mit denen im Sperrbildschirm zusammen.
 - Nach dem Entsperren zeigt Aegis, wie viele falsche Eingaben es vorher gab.
 - **PIN vergessen?** Entsperre mit dem Master-Passwort und setze unter Einstellungen → „PIN ändern“ mit dem Master-Passwort eine neue. Lege danach eine neue Kopie des Tresors an: Ältere Backups verlangen auf einem neuen PC weiter die alte PIN.
+- Ein neues Master-Passwort braucht mindestens 12 Zeichen. Leicht erratbare (häufige Wörter und Namen, Zahlenreihen, Tastaturmuster, auch mit Anhängseln wie „2026!“) lehnt Aegis beim Anlegen und Ändern ab. Gut sind vier zufällige Wörter. Bestehende Master-Passwörter gelten weiter.
 - Leicht erratbare PINs (Datumsangaben, Zahlenfolgen, Wiederholungen, Tastenmuster) sind verboten.
 - **Tresor löschen (standardmäßig aus):** In den Einstellungen kannst du festlegen, dass Aegis Tresor und Backup nach 5 falschen Master-Passwörtern unwiderruflich löscht. Bewahre dann eine Kopie an einem anderen Ort auf.
 
