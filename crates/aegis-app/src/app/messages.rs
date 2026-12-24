@@ -194,14 +194,7 @@ impl AegisApp {
     }
 
     fn messages_card(&mut self, ui: &mut egui::Ui, max_height: f32) -> egui::InnerResponse<()> {
-        let shadow = egui::epaint::Shadow {
-            offset: egui::vec2(0.0, 6.0),
-            blur: 24.0,
-            spread: 0.0,
-            color: Color32::from_black_alpha(140),
-        };
-        let card =
-            theme::card().shadow(shadow).inner_margin(Margin { bottom: 4.0, ..Margin::same(theme::CARD_PADDING) });
+        let card = theme::floating_card().inner_margin(Margin { bottom: 4.0, ..Margin::same(theme::CARD_PADDING) });
         card.show(ui, |ui| {
             let width = LIST_WIDTH - 2.0 * theme::CARD_PADDING;
             ui.set_width(width);

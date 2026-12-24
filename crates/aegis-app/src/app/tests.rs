@@ -9,6 +9,7 @@ use super::{entries::COPIED_FOR, pin::PinProof, update_check::UpdatePoll, *};
 /// Standard, solange nichts anderes gewählt ist.
 const AUTO_LOCK_AFTER: Duration = Duration::from_secs(5 * 60);
 const MASTER: &str = "Test-Master-2026!";
+const NEW_MASTER: &str = "Neues-Master-2026!";
 
 fn app(name: &str) -> (AegisApp, egui::Context) {
     let dir = std::env::temp_dir().join(format!("aegis-app-flow-{name}-{}", std::process::id()));
@@ -506,11 +507,7 @@ fn restart_always_asks_for_master_and_keeps_pin() {
 #[test]
 fn changed_master_password_rebuilds_pin_lock() {
     let (mut app, ctx) = ready("master");
-    *app.current_master = MASTER.into();
-    *app.new_master = "Neues-Master-2026!".into();
-    *app.new_master_confirm = "Neues-Master-2026!".into();
-    app.change_master(&ctx);
-    settle(&mut app, &ctx);
+    change_master(&mut app, &ctx, MASTER, NEW_MASTER, Instant::now());
     assert!(app.pin_lock.is_some());
     app.lock(&ctx);
     pin(&mut app, &ctx, "482915");
@@ -1186,7 +1183,12 @@ fn copy_buttons_beside_the_fields_use_the_protected_clipboard() {
 
 /// Alle Texte im Fenster.
 fn drawn_texts(app: &mut AegisApp, ctx: &egui::Context) -> Vec<String> {
-    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+    texts_at(app, ctx, 560.0)
+}
+
+/// Wie [`drawn_texts`] in einem Fenster dieser Höhe, damit auch der untere Teil langer Seiten zu sehen ist.
+fn texts_at(app: &mut AegisApp, ctx: &egui::Context, height: f32) -> Vec<String> {
+    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, height)));
     let input = egui::RawInput { screen_rect, ..Default::default() };
     all_texts(&ctx.run(input, |ctx| app.frame(ctx, Instant::now())).shapes)
 }
@@ -1781,6 +1783,100 @@ fn forgotten_pin_needs_the_right_master_and_waits_after_five_failures() {
     assert!(vault_path(&app).exists(), "hier wird nie der Tresor gelöscht");
     forgotten_pin(&mut app, &ctx, MASTER, "739164", now + Duration::from_secs(61));
     assert_eq!(app.status, "PIN geändert");
+}
+
+fn change_master(app: &mut AegisApp, ctx: &egui::Context, current: &str, new: &str, now: Instant) {
+    *app.current_master = current.into();
+    *app.new_master = new.into();
+    *app.new_master_confirm = new.into();
+    app.change_master(ctx, now);
+    settle(app, ctx);
+}
+
+#[test]
+fn changing_the_master_waits_after_five_wrong_passwords() {
+    let (mut app, ctx) = ready("change-master-wrong");
+    app.persisted.delete_vault_after_failures = true;
+    let now = Instant::now();
+    change_master(&mut app, &ctx, "", NEW_MASTER, now);
+    change_master(&mut app, &ctx, "falsch", "zu kurz", now);
+    assert_eq!((app.status.as_str(), app.restore_attempts.count()), ("Mindestens 12 Zeichen", 0));
+
+    for left in ["4 Versuche", "3 Versuche", "2 Versuche", "1 Versuch"] {
+        change_master(&mut app, &ctx, "falsch", NEW_MASTER, now);
+        assert_eq!(app.status, format!("Falsches Master-Passwort – noch {left}, dann 60 Sekunden Wartezeit"));
+        assert!(app.current_master.is_empty(), "ein zweiter Klick darf keinen Versuch verbrauchen");
+    }
+    change_master(&mut app, &ctx, "falsch", NEW_MASTER, now);
+    change_master(&mut app, &ctx, MASTER, NEW_MASTER, now);
+    assert_eq!(app.status, "Nächster Versuch in 1:00", "auch das richtige Passwort muss warten");
+    assert_eq!(app.restore_attempts.count(), 5, "während der Wartezeit zählt nichts");
+    assert!(app.session.as_ref().unwrap().check_master(MASTER.as_bytes()).is_ok());
+    assert_eq!(app.master_attempts.count(), 0);
+    assert!(vault_path(&app).exists(), "hier wird nie der Tresor gelöscht");
+
+    change_master(&mut app, &ctx, MASTER, NEW_MASTER, now + Duration::from_secs(61));
+    assert_eq!(app.status, "Master-Passwort geändert");
+    assert!(app.session.as_ref().unwrap().check_master(NEW_MASTER.as_bytes()).is_ok());
+    assert_eq!(app.restore_attempts.count(), 0);
+}
+
+/// Sonst gäbe es an jeder Stelle eigene Versuche, oder Sperren und Neustart sparten das Warten.
+#[test]
+fn wrong_masters_in_an_open_vault_count_together_and_stay() {
+    let (mut app, ctx) = ready("change-master-shared");
+    let now = Instant::now();
+    for _ in 0..3 {
+        change_master(&mut app, &ctx, "falsch", NEW_MASTER, now);
+    }
+    app.lock(&ctx);
+    pin(&mut app, &ctx, "482915");
+    for _ in 0..2 {
+        forgotten_pin(&mut app, &ctx, "falsch", "739164", now);
+    }
+    change_master(&mut app, &ctx, MASTER, NEW_MASTER, now);
+    assert_eq!(app.status, "Nächster Versuch in 1:00");
+
+    let mut app = app_at(app.files.clone());
+    master(&mut app, &ctx, MASTER);
+    assert!(app.session.is_some(), "Entsperren bleibt möglich");
+    change_master(&mut app, &ctx, MASTER, NEW_MASTER, Instant::now());
+    assert!(app.status.starts_with("Nächster Versuch in "), "{}", app.status);
+}
+
+/// Liegt es nicht am Passwort, kostet es keinen Versuch.
+#[test]
+fn failed_save_while_changing_the_master_is_no_attempt() {
+    let (mut app, ctx) = ready("change-master-io");
+    let vault = vault_path(&app);
+    fs::remove_file(&vault).unwrap();
+    fs::create_dir(&vault).unwrap(); // Ordner statt Datei: Schreiben scheitert
+    change_master(&mut app, &ctx, MASTER, NEW_MASTER, Instant::now());
+    assert!(app.status.starts_with("Speichern fehlgeschlagen"), "{}", app.status);
+    assert_eq!(app.restore_attempts.count(), 0);
+}
+
+#[test]
+fn settings_show_the_wait_instead_of_the_save_button() {
+    let (mut app, ctx) = ready_to_draw("change-master-notice");
+    app.nav = Nav::Settings;
+    let waits = |texts: &[String]| texts.iter().any(|t| t.starts_with("Nächster Versuch in "));
+    app.show_master_form = true;
+    let texts = texts_at(&mut app, &ctx, 1200.0);
+    assert!(has(&texts, "Speichern") && !waits(&texts), "{texts:?}");
+    for _ in 0..5 {
+        change_master(&mut app, &ctx, "falsch", NEW_MASTER, Instant::now());
+    }
+    let texts = texts_at(&mut app, &ctx, 1200.0);
+    assert!(!has(&texts, "Speichern") && waits(&texts), "{texts:?}");
+
+    // „PIN vergessen?“ zählt mit, die aktuelle PIN ist davon nicht betroffen.
+    (app.show_master_form, app.show_pin_form) = (false, true);
+    let texts = texts_at(&mut app, &ctx, 1200.0);
+    assert!(has(&texts, "Speichern") && !waits(&texts), "{texts:?}");
+    app.pin_forgotten = true;
+    let texts = texts_at(&mut app, &ctx, 1200.0);
+    assert!(!has(&texts, "Speichern") && waits(&texts), "{texts:?}");
 }
 
 #[test]

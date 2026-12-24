@@ -22,7 +22,7 @@ use std::{
 };
 
 use aegis_core::{KdfParams, PinLock, Session, Vault, VaultFiles};
-use aegis_ui::{motion, theme, window_buttons};
+use aegis_ui::{icons, motion, theme, window_buttons};
 use aegis_update::UpdateStatus;
 use eframe::egui::{self, lerp, Align, Id, Layout, Rect, Rounding, Stroke, UiBuilder, Vec2};
 use zeroize::{Zeroize, Zeroizing};
@@ -32,7 +32,7 @@ use self::{
     messages::{mark_center, Level, Messages, MARK_WIDTH},
     restore::Gate,
     secret_fields::forget_all_text_edits,
-    title_bar::{status_line, title_bar, title_mark_image, StatusLine, TITLE_BAR_HEIGHT},
+    title_bar::{status_line, title_bar, StatusLine, TITLE_BAR_HEIGHT},
     unlock::{UnlockKind, UnlockResult},
     update_check::{BannerAction, Splash, UpdatePoll},
     update_symbol::{UpdateBadge, UpdateNotice, SYMBOL_SIZE},
@@ -127,7 +127,8 @@ pub struct AegisApp {
     pin_guard: PinGuard,
     /// Falsche Master-Passwörter seit dem letzten Entsperren; bleiben über einen Neustart erhalten.
     master_attempts: MasterAttempts,
-    /// Falsche Eingaben beim Wiederherstellen von Backups mit eigenem Passwort und bei „PIN vergessen?“.
+    /// Falsche Eingaben beim Wiederherstellen von Backups mit eigenem Passwort und falsche Master-Passwörter
+    /// bei offenem Tresor („PIN vergessen?“, Master-Passwort ändern).
     /// Eigener Zähler: Sie dürfen nie dazu führen, dass der Tresor gelöscht wird.
     restore_attempts: MasterAttempts,
     /// Wiederherstellen oder Bestätigen statt des Sperrbildschirms.
@@ -220,13 +221,11 @@ pub struct AegisApp {
 /// Tresor unter `%APPDATA%`, gemerkter Stand getrennt davon unter `%LOCALAPPDATA%`.
 /// Kein Rückfall auf das aktuelle Verzeichnis: der Tresor soll nie an einem zufälligen Ort landen.
 fn default_files() -> Result<VaultFiles, String> {
-    let dir = |name: &str| {
-        std::env::var_os(name)
-            .filter(|v| !v.is_empty())
-            .map(|base| PathBuf::from(base).join("Aegis"))
-            .ok_or_else(|| format!("{name} nicht gesetzt – Speicherort unbekannt"))
-    };
-    Ok(VaultFiles { vault: dir("APPDATA")?.join("vault.aegis"), state: dir("LOCALAPPDATA")?.join("vault-state.dat") })
+    let missing = |name: &str| format!("{name} nicht gesetzt – Speicherort unbekannt");
+    Ok(VaultFiles {
+        vault: aegis_update::roaming_dir().ok_or_else(|| missing("APPDATA"))?.join("vault.aegis"),
+        state: aegis_update::local_dir().ok_or_else(|| missing("LOCALAPPDATA"))?.join("vault-state.dat"),
+    })
 }
 
 /// Deckkraft einer Meldung, die seit `since` da ist.
@@ -419,7 +418,7 @@ impl AegisApp {
             .rounding(Rounding::same(12.0));
         let mark = self
             .mark
-            .get_or_insert_with(|| ctx.load_texture("aegis-mark", title_mark_image(), egui::TextureOptions::LINEAR))
+            .get_or_insert_with(|| ctx.load_texture("aegis-mark", icons::mark_image(), egui::TextureOptions::LINEAR))
             .id();
         egui::CentralPanel::default().frame(window).show(ctx, |ui| {
             let app_rect = ui.max_rect();
@@ -433,7 +432,7 @@ impl AegisApp {
                 self.sidebar_open = !self.sidebar_open;
             }
 
-            let banner = updates::select_banner(self.install_failure.as_deref(), self.update_status.as_ref(), false);
+            let banner = updates::select_banner(self.install_failure.as_deref(), self.update_status.as_ref());
             let status = self.update_status.as_ref();
             let badge = UpdateBadge::new(&banner, self.update_poll.is_some(), status, self.update_dismissed);
             // Beim Formular des Sperrbildschirms muss nicht stehen, was das Symbol schon zeigt.

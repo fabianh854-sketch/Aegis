@@ -97,14 +97,6 @@ pub(super) fn status_line(ui: &mut egui::Ui, area: Rect, layout: Layout, status:
     });
 }
 
-/// Mini-Schild aus `assets/icon/aegis-mark-32.png` (erzeugt aus `aegis-mark.svg`).
-pub(super) fn title_mark_image() -> egui::ColorImage {
-    // Fest eingebettet: Ein Dekodierfehler wäre ein kaputter Build, kein Laufzeitfall.
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon/aegis-mark-32.png"))
-        .expect("eingebettetes Mini-Schild ist ein gültiges PNG");
-    egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba)
-}
-
 /// Seitenleisten-Symbol: Fensterrahmen mit linker Spalte, die sich füllt, wenn die Leiste aufgeht.
 fn draw_sidebar_icon(painter: &egui::Painter, c: Pos2, open: f32, color: egui::Color32) {
     let frame = Rect::from_center_size(c, egui::vec2(14.0, 11.0));
@@ -121,11 +113,6 @@ fn draw_sidebar_icon(painter: &egui::Painter, c: Pos2, open: f32, color: egui::C
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn title_mark_is_32_square() {
-        assert_eq!(title_mark_image().size, [32, 32]);
-    }
 
     #[test]
     fn version_label_matches_cargo() {

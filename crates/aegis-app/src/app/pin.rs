@@ -2,13 +2,12 @@
 
 use std::time::{Instant, SystemTime};
 
-use aegis_core::{AegisError, Opened};
+use aegis_core::Opened;
 use aegis_ui::{motion, theme};
 use eframe::egui;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
-    restore::attempts_key,
     secret_fields::{
         forget_text_edits, keep_digits, pin_input, CURRENT_PIN_ID, NEW_PIN_CONFIRM_ID, NEW_PIN_ID, PIN_MASTER_ID,
         UNLOCK_PIN_ID,
@@ -20,7 +19,7 @@ use super::{
     },
     AegisApp,
 };
-use crate::{attempts::countdown, pin_rules, task::Task};
+use crate::{pin_rules, task::Task};
 
 /// Meldung für eine Eingabe, die gar keine PIN sein kann. Sie kostet keinen Versuch.
 pub(super) const WRONG_PIN_LENGTH: &str = "Eine PIN hat 6 bis 12 Ziffern";
@@ -216,36 +215,22 @@ impl AegisApp {
         }
     }
 
-    /// „PIN vergessen?“: Prüft das Master-Passwort und zählt Fehlversuche mit denselben Wartezeiten wie
-    /// beim Wiederherstellen, damit sich das Master-Passwort hier nicht schneller raten lässt.
+    /// „PIN vergessen?“: Prüft das Master-Passwort und zählt Fehlversuche.
     fn pin_master_ok(&mut self, ctx: &egui::Context, now: Instant) -> bool {
-        let (Ok(files), Some(session)) = (&self.files, &self.session) else { return false };
-        let (key, clock) = (attempts_key(files), SystemTime::now());
-        self.restore_attempts.refresh(&key, now, clock);
-        if let Some(left) = self.restore_attempts.waiting(now) {
-            self.set_status(format!("Nächster Versuch in {}", countdown(left)), true);
-            return false;
-        }
         if self.pin_master.is_empty() {
             self.set_status("Bitte das Master-Passwort eingeben", true);
             return false;
         }
-        self.restore_attempts.begin(&key, now, clock);
-        let result = session.check_master(self.pin_master.as_bytes());
-        self.pin_master.zeroize();
+        let master = std::mem::take(&mut self.pin_master);
         forget_text_edits(ctx, &[PIN_MASTER_ID]);
-        match result {
-            Ok(()) => {
-                self.restore_attempts.clear(&key);
-                return true;
-            }
-            Err(AegisError::WrongPassword) => self.set_restore_failure("Falsches Master-Passwort"),
-            Err(e) => {
-                self.restore_attempts.cancel(&key);
+        match self.try_open_master(now, |session| session.check_master(master.as_bytes())) {
+            Some(Ok(())) => true,
+            Some(Err(e)) => {
                 self.set_status(e.to_string(), true);
+                false
             }
+            None => false,
         }
-        false
     }
 }
 

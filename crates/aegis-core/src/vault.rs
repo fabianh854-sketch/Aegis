@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -19,7 +21,7 @@ const MAX_M_COST: u32 = 1024 * 1024; // 1 GiB in KiB
 const MAX_T_COST: u32 = 16;
 const MAX_P_COST: u32 = 16;
 
-#[derive(Debug, Default, Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Default, Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct Vault {
     pub entries: Vec<Entry>,
     /// PIN (6 bis 12 Ziffern) zum Entsperren nach dem Sperren. Liegt nur verschlüsselt im Tresor.
@@ -32,7 +34,7 @@ pub struct Vault {
     pub(crate) stamp: Option<Stamp>,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct Entry {
     pub title: String,
     pub username: String,
@@ -41,6 +43,21 @@ pub struct Entry {
     /// Als Favorit markiert. Fehlt in Dateien bis v0.3.7; ältere Versionen überlesen das Feld.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub favorite: bool,
+}
+
+/// Von Hand statt abgeleitet: `{:?}` landet in Fehlermeldungen und Panik-Texten und darf dort nichts aus
+/// dem Tresor zeigen.
+impl fmt::Debug for Vault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Vault").finish_non_exhaustive()
+    }
+}
+
+/// Zeigt keinen Inhalt, siehe [`Vault`].
+impl fmt::Debug for Entry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Entry").finish_non_exhaustive()
+    }
 }
 
 /// Unverschlüsselter Dateikopf. Sein serialisierter Inhalt ist die Associated Data.
@@ -111,6 +128,21 @@ mod tests {
         entry.favorite = true;
         let json = serde_json::to_string(&entry).unwrap();
         assert_eq!(serde_json::from_str::<Entry>(&json).unwrap(), entry);
+    }
+
+    /// `{:?}` darf nichts aus dem Tresor zeigen, auch nicht verschachtelt in anderen Typen.
+    #[test]
+    fn debug_output_shows_no_content() {
+        let entry = Entry {
+            title: "Bank".into(),
+            username: "fabian".into(),
+            password: "geheim".into(),
+            notes: "Notiz".into(),
+            favorite: true,
+        };
+        assert_eq!(format!("{entry:?}"), "Entry { .. }");
+        let vault = Vault { entries: vec![entry], pin: Some("482915".into()), stamp: None };
+        assert_eq!(format!("{:?}", Some(&vault)), "Some(Vault { .. })");
     }
 
     #[test]

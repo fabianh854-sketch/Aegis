@@ -76,17 +76,23 @@ pub fn read_status(path: &Path) -> Option<UpdateStatus> {
     serde_json::from_slice(&data).ok()
 }
 
-fn env_dir(var: &str) -> Option<PathBuf> {
+/// Ordner aus einer Umgebungsvariablen; `None`, wenn sie fehlt oder leer ist.
+pub fn env_dir(var: &str) -> Option<PathBuf> {
     std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// `%APPDATA%\Aegis`: Tresor, Einstellungen, Update-Status.
+pub fn roaming_dir() -> Option<PathBuf> {
+    env_dir("APPDATA").map(|d| d.join("Aegis"))
 }
 
 /// `%APPDATA%\Aegis\update.json`
 pub fn status_path() -> Option<PathBuf> {
-    env_dir("APPDATA").map(|d| d.join("Aegis").join("update.json"))
+    roaming_dir().map(|d| d.join("update.json"))
 }
 
-/// `%LOCALAPPDATA%\Aegis`
-pub(crate) fn local_dir() -> Option<PathBuf> {
+/// `%LOCALAPPDATA%\Aegis`: Zwischenablage des Updaters und gemerkter Stand des Tresors.
+pub fn local_dir() -> Option<PathBuf> {
     env_dir("LOCALAPPDATA").map(|d| d.join("Aegis"))
 }
 
