@@ -133,7 +133,7 @@ impl AegisApp {
                         }
                     }
                     let fields = [
-                        (&mut self.new_pin, NEW_PIN_ID, "Neue PIN (6 Ziffern)"),
+                        (&mut self.new_pin, NEW_PIN_ID, "Neue PIN (6 bis 12 Ziffern)"),
                         (&mut self.new_pin_confirm, NEW_PIN_CONFIRM_ID, "Wiederholen"),
                     ];
                     for (text, id, hint) in fields {
