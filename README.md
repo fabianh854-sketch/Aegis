@@ -143,7 +143,7 @@ Standardmäßig aus. Eingeschaltet geht zusätzlich zum Master-Passwort eine zuf
 - **Kopien von vorher** öffnen sich weiter allein mit dem Master-Passwort. Lösche sie und lege neue an.
 - Den Code kannst du mit Master-Passwort und PIN noch einmal anzeigen, mit dem Master-Passwort wechseln oder die Zusatznummer ausschalten. Nach einem Wechsel brauchen ältere Kopien weiter den alten Code.
 - Fehlt die Nummer oder ist der Code vertippt, zählt das nicht als falsches Master-Passwort.
-- Versionen vor v0.4.4 können einen Tresor mit Zusatznummer nicht öffnen und ändern ihn nicht.
+- Versionen vor v0.4.5 können einen Tresor mit Zusatznummer nicht öffnen und ändern ihn nicht.
 
 **Grenzen:** Gegen Schadsoftware, die in deinem Windows-Konto läuft, hilft die Zusatznummer nicht. Dasselbe gilt für jemanden, der die ganze Festplatte und dein Windows-Passwort hat.
 

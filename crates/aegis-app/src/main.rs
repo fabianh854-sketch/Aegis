@@ -3,6 +3,7 @@
 mod app;
 mod attempts;
 mod clipboard;
+mod clipboard_process;
 mod generator;
 mod local_time;
 mod master_rules;
@@ -14,6 +15,7 @@ mod updates;
 
 use aegis_ui::{icons, theme};
 use app::AegisApp;
+use clipboard::SystemClipboard;
 use eframe::egui;
 use single_instance::Start;
 
@@ -22,6 +24,11 @@ use single_instance::Start;
 static ALLOC: aegis_core::ZeroizingAlloc = aegis_core::ZeroizingAlloc(std::alloc::System);
 
 fn main() -> eframe::Result {
+    // Von Aegis selbst gestartet, nur für die Zwischenablage: ohne Fenster, Sperre und Dateien.
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(code) = clipboard_process::serve(&args, std::io::stdin(), &mut SystemClipboard) {
+        std::process::exit(code);
+    }
     // Die Sperre gilt bis zum Ende von `main`, also auch noch beim Aufräumen nach dem Schließen.
     let _lock = match single_instance::start() {
         Start::Run(lock) => lock,

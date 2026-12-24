@@ -1,6 +1,6 @@
 # Freiwillige Zusatznummer – Design
 
-Stand: 2026-12-24 · Basis: v0.4.2 (`1b3c5cd`), geplant für v0.4.4
+Stand: 2026-12-24 · Basis: v0.4.4 (`6399412`), geplant für v0.4.5
 
 ## Absicht
 
