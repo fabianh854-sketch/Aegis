@@ -1,7 +1,7 @@
 name: Probe
 on:
   push:
-    branches: [claude/probe-046-schritte]
+    branches: [claude/probe-ohne-uia]
 permissions:
   contents: read
 jobs:
@@ -19,22 +19,9 @@ jobs:
         run: ./e2e/build.ps1
       - uses: actions/upload-artifact@v4
         with: { name: out, path: C:\out, retention-days: 1 }
-  tests:
-    runs-on: windows-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - run: cargo test --workspace --locked
-      - name: Reste im Arbeitsspeicher
-        if: always()
-        env: { PYTHONUTF8: "1" }
-        run: |
-          $x = cargo test --release -p aegis-core --lib --locked --no-run --message-format=json | ConvertFrom-Json | Where-Object { $_.executable } | Select-Object -Last 1
-          python e2e/ram.py $x.executable
   e2e:
     needs: build
-    strategy: { fail-fast: false, matrix: { part: [main, rest, von036, von037, von038, von039, von040, von041, von042, von043, von044, zusatzalt, luecken, kopie, frist, helfer, helferupd, lock, rand, offen, offen043, blitz, blitz043, einfuegen, einfuegen043, setup, upd, einzel, zusatz, zusatz2, zusatz3, oft, neupc] } }
+    strategy: { fail-fast: false, matrix: { part: [ohne, ohne043] } }
     runs-on: windows-latest
     timeout-minutes: 45
     env: { GH_TOKEN: "${{ github.token }}", GALLIUM_DRIVER: llvmpipe, PYTHONUTF8: "1" }
@@ -55,3 +42,5 @@ jobs:
           foreach ($f in 'e2e/full.py','e2e/zusatz.py') { (Get-Content $f -Raw).Replace('@REL@', $rel.TrimStart('v')) | Set-Content $f -NoNewline -Encoding utf8NoBOM }
           mkdir C:\t -Force
       - run: python e2e/${{ matrix.part == 'einzel' && 'einzel.py' || 'full.py' }} ${{ matrix.part }}
+      - if: startsWith(matrix.part, 'ohne')
+        run: python e2e/ohneuia.py ${{ matrix.part }}

@@ -232,6 +232,9 @@ def l11_offener_eintrag(arten=("minimiert","verdeckt")):
     except Exception as e: print("SetValue abgelehnt:",type(e).__name__)
     ok("SetValue trägt nichts in die Suche ein", not (edits(A)[0].iface_value.CurrentValue or "") and has(A,"Testkonto",3), edits(A)[0].iface_value.CurrentValue)
     click_el(edits(A)[0]); keyboard.send_keys("Testk"); time.sleep(.7); ok("Gegenprobe: Tippen kommt an", edits(A)[0].iface_value.CurrentValue=="Testk", edits(A)[0].iface_value.CurrentValue); keyboard.send_keys("{ESC}"); time.sleep(.7)
+def o0_vorbereiten():
+    """Danach misst ohneuia.py in einem eigenen Prozess weiter."""
+    eine_minute(); schliessen()
 def l11_oft():
     eine_minute(); l11_offener_eintrag(("minimiert","minimiert","minimiert","verdeckt"))
 def rand(titel,name):
@@ -650,6 +653,7 @@ PARTS={"frist":[m1_einrichten,m1b_weitere_eintraege,m3_frist],"frist043":[m1_ein
  "von038":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
  "von036":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
  "rand":[l1_einrichten,r1_rand],
+ "ohne":[m1_einrichten,o0_vorbereiten],"ohne043":[m1_einrichten,o0_vorbereiten],
  "offen":[m1_einrichten,l11_oft],"offen043":[m1_einrichten,l11_oft],
  "blitz":[m1_einrichten,b1_blitz],"blitz043":[m1_einrichten,b1_blitz],"einfuegen":[m1_einrichten,e1_einfuegen,e2_tasten,e3_nur_im_feld],"einfuegen043":[m1_einrichten,e1_einfuegen],
  "bremse":[l1_einrichten,l8_pin_aendern_bremst,l7_master_aendern_bremst],
