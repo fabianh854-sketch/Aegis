@@ -8,11 +8,12 @@ use eframe::egui::{self, lerp, Align, FontId, Id, Layout, Margin, Rect, Rounding
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
+    navigation::Nav,
     widgets::{
         avatar, copy_button, draw_icon, eye_button, icon_button, star_button, strength_bars, text_button, Icon,
         HEADER_GAP, HEADER_HEIGHT,
     },
-    AegisApp, Nav,
+    AegisApp,
 };
 
 /// Platz für Stern und „Details“ rechts in einer Zeile, samt Abständen.
@@ -29,6 +30,15 @@ const ROW_DELAY: f32 = 0.035;
 const LAST_DELAYED_ROW: usize = 8;
 /// Breite des aufgeklappten Suchfelds; zugeklappt ist es so groß wie die Lupe.
 const SEARCH_WIDTH: f32 = 220.0;
+
+/// Suche in der Liste.
+#[derive(Default)]
+pub(super) struct Search {
+    pub(super) text: String,
+    /// Das Suchfeld ist aufgeklappt; sonst steht dort nur die Lupe.
+    pub(super) open: bool,
+    focus: bool,
+}
 
 /// Zeile der Liste. `shown` ist 1, solange der Eintrag passt, und geht sonst gegen 0.
 struct Row {
@@ -76,7 +86,7 @@ pub(super) const COPIED_FOR: f64 = 2.0;
 impl AegisApp {
     pub(super) fn entries_view(&mut self, ui: &mut egui::Ui) {
         let only_favorites = self.nav == Nav::Favorites;
-        let query = self.search.to_lowercase();
+        let query = self.search.text.to_lowercase();
         let Some(vault) = self.session.as_ref().map(Session::vault) else { return };
         // Beim Suchen klappen unpassende Zeilen zu und passende wieder auf. Auf einer neuen Seite steht
         // die Liste dagegen sofort richtig da.
@@ -110,7 +120,7 @@ impl AegisApp {
 
         let opacity = motion::appear(ui.ctx(), Id::new("list_empty"), rows.is_empty());
         if rows.is_empty() {
-            let text = match (self.search.is_empty(), only_favorites) {
+            let text = match (self.search.text.is_empty(), only_favorites) {
                 (false, _) => "Keine Treffer",
                 (true, true) => "Noch keine Favoriten. Klicke bei einem Eintrag auf den Stern.",
                 (true, false) => "Noch keine Einträge",
@@ -131,7 +141,7 @@ impl AegisApp {
                     ui.add_space(ROW_GAP * above * row.shown);
                     above = above.max(row.shown);
                     let delay = motion::duration(ui.ctx(), ROW_DELAY * n.min(LAST_DELAYED_ROW) as f32);
-                    let since = self.page_since + f64::from(delay);
+                    let since = self.shown.since + f64::from(delay);
                     let arrived = motion::progress(ui.ctx(), since, motion::APPEAR);
                     match entry_row(ui, row, arrived, area) {
                         Some(RowClick::Details) => open_index = Some(row.index),
@@ -165,15 +175,15 @@ impl AegisApp {
     }
 
     pub(super) fn open_search(&mut self) {
-        self.search_open = true;
-        self.focus_search = true;
+        self.search.open = true;
+        self.search.focus = true;
     }
 
     /// Lupe, die sich beim Klick nach links zum Suchfeld mit Kreuz aufzieht. Klappt ohne Suchtext von
     /// selbst wieder zu; mit Suchtext bleibt es offen, damit immer zu sehen ist, warum Einträge fehlen.
     fn search_field(&mut self, ui: &mut egui::Ui) {
         let id = Id::new("entry_search");
-        let open = motion::switch(ui.ctx(), id, self.search_open);
+        let open = motion::switch(ui.ctx(), id, self.search.open);
         if open == 0.0 {
             if icon_button(ui, Icon::Search, "Suchen", 36.0, false) {
                 self.open_search();
@@ -181,16 +191,16 @@ impl AegisApp {
             return;
         }
 
-        if std::mem::take(&mut self.focus_search) {
+        if std::mem::take(&mut self.search.focus) {
             ui.memory_mut(|m| m.request_focus(id));
         }
-        let focused = self.search_open && ui.memory(|m| m.has_focus(id));
+        let focused = self.search.open && ui.memory(|m| m.has_focus(id));
         let (rect, _) = ui.allocate_exact_size(egui::vec2(lerp(36.0..=SEARCH_WIDTH, open), 36.0), egui::Sense::hover());
         let border = Stroke::new(1.0_f32, if focused { theme::ACCENT } else { theme::BORDER });
         ui.painter().rect(rect, 8.0, theme::SURFACE.gamma_multiply(open), border);
         let color = motion::mix(theme::TEXT, theme::MUTED, open);
         draw_icon(ui.painter(), Icon::Search, egui::pos2(rect.left() + 18.0, rect.center().y), color);
-        if !self.search_open {
+        if !self.search.open {
             return; // klappt gerade zu: nur noch Rahmen und Lupe
         }
 
@@ -208,7 +218,7 @@ impl AegisApp {
             close |= cross.on_hover_text("Suche schließen").clicked();
 
             let text = full.with_min_x(full.left() + 34.0).with_max_x(full.right() - 34.0);
-            let field = egui::TextEdit::singleline(&mut self.search)
+            let field = egui::TextEdit::singleline(&mut self.search.text)
                 .id(id)
                 .frame(false)
                 .margin(Margin::ZERO)
@@ -217,11 +227,11 @@ impl AegisApp {
                 .vertical_align(Align::Center);
             let field = ui.put(text, field);
             close |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
-            close || (self.search.is_empty() && !field.has_focus())
+            close || (self.search.text.is_empty() && !field.has_focus())
         });
         if field.inner {
-            self.search.zeroize();
-            self.search_open = false;
+            self.search.text.zeroize();
+            self.search.open = false;
             ui.ctx().request_repaint();
         }
     }
@@ -387,7 +397,7 @@ impl AegisApp {
         editor.confirm_discard = changed && (editor.confirm_discard || back);
         if discard || (back && !changed) {
             self.editor = None;
-            self.status.clear();
+            self.status.text.clear();
         }
         if let (Some(field), Some(editor)) = (copy, self.editor.as_mut()) {
             editor.copied = Some(Copied { field, at: now });

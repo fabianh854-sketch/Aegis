@@ -27,6 +27,19 @@ pub(super) const WRONG_PIN_LENGTH: &str = "Eine PIN hat 6 bis 12 Ziffern";
 /// Meldung bei offenem Tresor, wenn keine PIN mehr angenommen wird.
 pub(super) const PIN_BLOCKED: &str = "Zu viele falsche PINs – bitte „PIN vergessen?“ wählen";
 
+/// Neue PIN: bei der Ersteinrichtung und unter „PIN ändern“ in den Einstellungen.
+#[derive(Default)]
+pub(super) struct PinForm {
+    /// In den Einstellungen aufgeklappt.
+    pub(super) open: bool,
+    /// „PIN vergessen?“ gewählt: Das Master-Passwort ersetzt die aktuelle PIN.
+    pub(super) forgotten: bool,
+    pub(super) current: Zeroizing<String>,
+    pub(super) master: Zeroizing<String>,
+    pub(super) new: Zeroizing<String>,
+    pub(super) confirm: Zeroizing<String>,
+}
+
 impl AegisApp {
     pub(super) fn pin_unlock_view(&mut self, ui: &mut egui::Ui, now: Instant) {
         let busy = self.pending.is_some();
@@ -38,14 +51,15 @@ impl AegisApp {
 
         field_label(&mut ui, "PIN");
         let shake = self.error_shake(ui.ctx());
-        let field =
-            motion::shifted(&mut ui, 1.0, shake, |ui| ui.add_enabled(enabled, pin_input(&mut self.pin, UNLOCK_PIN_ID)));
-        if self.focus_pin && enabled {
+        let field = motion::shifted(&mut ui, 1.0, shake, |ui| {
+            ui.add_enabled(enabled, pin_input(&mut self.unlock_form.pin, UNLOCK_PIN_ID))
+        });
+        if self.unlock_form.focus_pin && enabled {
             field.request_focus();
-            self.focus_pin = false;
+            self.unlock_form.focus_pin = false;
         }
         if field.changed() {
-            keep_digits(&mut self.pin);
+            keep_digits(&mut self.unlock_form.pin);
         }
         // Erst mit Enter oder Klick: Die Länge der PIN kennt die App nicht, und von selbst zu entsperren
         // würde sie jedem verraten, der am gesperrten Aegis ein paar Ziffern tippt.
@@ -67,10 +81,10 @@ impl AegisApp {
         if !busy {
             let forgot = theme::link_button("PIN vergessen?", theme::ACCENT, 13.0);
             if ui.add(forgot).clicked() {
-                self.use_master = true;
-                self.pin.zeroize();
+                self.unlock_form.use_master = true;
+                self.unlock_form.pin.zeroize();
                 forget_text_edits(ui.ctx(), &[UNLOCK_PIN_ID]);
-                self.status.clear();
+                self.status.text.clear();
             }
             let restore = theme::link_button("Backup wiederherstellen", theme::MUTED, 13.0);
             if ui.add(restore).clicked() {
@@ -78,9 +92,9 @@ impl AegisApp {
             }
         }
 
-        if !self.status.is_empty() {
+        if !self.status.text.is_empty() {
             ui.add_space(LOCK_MESSAGE_GAP);
-            self.lock_message(&mut ui, &self.status, self.status_error);
+            self.lock_message(&mut ui, &self.status.text, self.status.error);
         }
     }
 
@@ -91,13 +105,13 @@ impl AegisApp {
         }
         self.expire_pin(&ctx, now);
         let Some(lock) = self.pin_lock.clone() else { return };
-        if !pin_rules::is_well_formed(&self.pin) {
+        if !pin_rules::is_well_formed(&self.unlock_form.pin) {
             self.set_status(WRONG_PIN_LENGTH, true);
-            self.focus_pin = true;
+            self.unlock_form.focus_pin = true;
             return;
         }
-        let pin = self.pin.clone();
-        self.status.clear();
+        let pin = self.unlock_form.pin.clone();
+        self.status.text.clear();
         let task = Task::spawn(
             move || Ok(lock.unlock(pin.as_bytes()).map(|s| Unlocked::Vault(Opened::Ready(s)))),
             move || ctx.request_repaint(),
@@ -115,7 +129,7 @@ impl AegisApp {
             Some(left) => ctx.request_repaint_after(left),
             None => {
                 self.pin_lock = None;
-                self.pin.zeroize();
+                self.unlock_form.pin.zeroize();
                 forget_text_edits(ctx, &[UNLOCK_PIN_ID]);
                 self.set_status("Nach 8 Stunden ist wieder das Master-Passwort nötig", false);
             }
@@ -166,15 +180,15 @@ impl AegisApp {
         ui.add_space(LOCK_FORM_GAP);
 
         field_label(&mut ui, "PIN (6 bis 12 Ziffern)");
-        let first = ui.add(pin_input(&mut self.new_pin, NEW_PIN_ID));
+        let first = ui.add(pin_input(&mut self.pin_form.new, NEW_PIN_ID));
         if first.changed() {
-            keep_digits(&mut self.new_pin);
+            keep_digits(&mut self.pin_form.new);
         }
         ui.add_space(LOCK_FIELD_GAP);
         field_label(&mut ui, "PIN bestätigen");
-        let second = ui.add(pin_input(&mut self.new_pin_confirm, NEW_PIN_CONFIRM_ID));
+        let second = ui.add(pin_input(&mut self.pin_form.confirm, NEW_PIN_CONFIRM_ID));
         if second.changed() {
-            keep_digits(&mut self.new_pin_confirm);
+            keep_digits(&mut self.pin_form.confirm);
         }
         let enter = second.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.add_space(LOCK_BUTTON_GAP);
@@ -189,7 +203,7 @@ impl AegisApp {
     /// Speichert eine neue PIN im Tresor, wenn `proof` stimmt.
     pub(super) fn save_pin(&mut self, ctx: &egui::Context, proof: PinProof, now: Instant) {
         // Zuerst die neue PIN: Ein Tippfehler darin soll keinen Versuch kosten.
-        if let Err(msg) = validate_new_pin(&self.new_pin, &self.new_pin_confirm) {
+        if let Err(msg) = validate_new_pin(&self.pin_form.new, &self.pin_form.confirm) {
             self.set_status(msg, true);
             return;
         }
@@ -204,13 +218,13 @@ impl AegisApp {
         self.pin_guard.reset();
         let Some(session) = self.session.as_ref() else { return };
         let mut candidate = session.vault().clone();
-        candidate.pin = Some(self.new_pin.to_string());
-        self.new_pin.zeroize();
-        self.new_pin_confirm.zeroize();
+        candidate.pin = Some(self.pin_form.new.to_string());
+        self.pin_form.new.zeroize();
+        self.pin_form.confirm.zeroize();
         forget_text_edits(ctx, &[NEW_PIN_ID, NEW_PIN_CONFIRM_ID]);
         if self.commit(candidate) {
-            self.show_pin_form = false;
-            self.pin_forgotten = false;
+            self.pin_form.open = false;
+            self.pin_form.forgotten = false;
             self.start_pin_wrap(ctx);
             self.set_saved_status(if proof == PinProof::FirstSetup { "PIN festgelegt" } else { "PIN geändert" });
         }
@@ -228,11 +242,11 @@ impl AegisApp {
             self.set_status(wait_text(left), true);
             return false;
         }
-        if !pin_rules::is_well_formed(&self.current_pin) {
+        if !pin_rules::is_well_formed(&self.pin_form.current) {
             self.set_status(WRONG_PIN_LENGTH, true);
             return false;
         }
-        let pin = std::mem::take(&mut self.current_pin);
+        let pin = std::mem::take(&mut self.pin_form.current);
         forget_text_edits(ctx, &[CURRENT_PIN_ID]);
         let right = session.check_pin(pin.as_bytes()).is_ok();
         if !right {
@@ -258,11 +272,11 @@ impl AegisApp {
 
     /// „PIN vergessen?“: Prüft das Master-Passwort und zählt Fehlversuche.
     fn pin_master_ok(&mut self, ctx: &egui::Context, now: Instant) -> bool {
-        if self.pin_master.is_empty() {
+        if self.pin_form.master.is_empty() {
             self.set_status("Bitte das Master-Passwort eingeben", true);
             return false;
         }
-        let master = std::mem::take(&mut self.pin_master);
+        let master = std::mem::take(&mut self.pin_form.master);
         forget_text_edits(ctx, &[PIN_MASTER_ID]);
         match self.try_open_master(now, |session| session.check_master(master.as_bytes())) {
             Some(Ok(())) => true,
