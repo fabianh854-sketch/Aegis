@@ -87,6 +87,9 @@ pub fn apply(ctx: &egui::Context) {
 
     // Das Mausrad wertet `scroll_area_with` selbst aus, sonst würde egui zusätzlich rollen.
     ctx.options_mut(|o| o.input_options.line_scroll_speed = 0.0);
+    // Ein Feld verliert den Fokus schon beim Drücken daneben. Beim Loslassen (Vorgabe) nähme egui ihn auch dem
+    // Suchfeld wieder weg, das derselbe Klick auf die Lupe in der Seitenleiste gerade öffnet.
+    ctx.options_mut(|o| o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Presses);
     // Die Symbole sind auf halbe Pixel genau gezeichnet. egui würde nur ihre waagerechten und senkrechten
     // Linien verschieben und sie damit verziehen.
     ctx.tessellation_options_mut(|o| o.round_line_segments_to_pixels = false);
