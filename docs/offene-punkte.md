@@ -5,7 +5,6 @@ Stand: 2026-12-24, geprüft am Code von v0.4.5. Erledigtes hier löschen; der Ve
 ## Größere Vorhaben
 
 - **Code-Signing-Zertifikat:** Ohne Zertifikat warnt Windows SmartScreen beim ersten Start des Installers.
-- **Kryptografie-Crates aktualisieren:** Von `argon2` (0.5) und `chacha20poly1305` (0.10) gibt es neuere Versionen (0.6 und 0.11). Vor dem Umstieg prüfen, dass bestehende Tresore unverändert aufgehen.
 
 ## Kleinigkeiten
 
