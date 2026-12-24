@@ -358,8 +358,10 @@ fn forgot_pin_unlocks_with_master() {
 #[test]
 fn change_pin_in_settings() {
     let (mut app, ctx) = ready("change");
-    set_pin(&mut app, &ctx, Some("111222"), "739164");
-    assert_eq!(app.status, "Aktuelle PIN ist falsch");
+    for wrong in ["111222", "", "48291", "4829150"] {
+        set_pin(&mut app, &ctx, Some(wrong), "739164");
+        assert_eq!(app.status, "Aktuelle PIN ist falsch", "{wrong:?}");
+    }
     assert!(app.current_pin.is_empty());
 
     set_pin(&mut app, &ctx, Some("482915"), "739164");

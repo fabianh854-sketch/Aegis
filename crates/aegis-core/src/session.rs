@@ -193,6 +193,11 @@ impl Session {
         bool::from(key[..].ct_eq(&self.key[..])).then_some(()).ok_or(AegisError::WrongPassword)
     }
 
+    /// Prüft, ob `pin` die PIN dieses Tresors ist.
+    pub fn check_pin(&self, pin: &[u8]) -> Result<(), AegisError> {
+        check_pin(pin, |pin| has_pin(&self.vault, pin))
+    }
+
     /// Wechselt das Master-Passwort. `current` muss zum gehaltenen Schlüssel passen.
     /// Danach wird auch das Backup ersetzt, damit keine Kopie mit dem alten Passwort bleibt.
     /// Ist die Tresordatei geschrieben, gilt der Wechsel als erfolgt; ein Problem mit dem Backup
