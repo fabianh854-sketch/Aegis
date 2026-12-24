@@ -275,8 +275,9 @@ impl AegisApp {
                 self.new_master_confirm.zeroize();
                 forget_text_edits(ctx, &[NEW_MASTER_ID, NEW_MASTER_CONFIRM_ID]);
                 self.show_master_form = false;
-                self.pin_guard.reset(); // wie nach dem Entsperren mit dem Master-Passwort
-                                        // Neuer Schlüssel: die PIN-Sperre enthielte sonst noch den alten.
+                // Wie nach dem Entsperren mit dem Master-Passwort.
+                self.pin_guard.reset();
+                // Neuer Schlüssel: die PIN-Sperre enthielte sonst noch den alten.
                 self.start_pin_wrap(ctx);
                 match outcome {
                     MasterChange::Complete => self.set_saved_status("Master-Passwort geändert"),

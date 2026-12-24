@@ -1,6 +1,6 @@
 # Offene Punkte
 
-Stand: 2026-12-24, geprüft am Code von v0.4.1 samt den danach übernommenen Änderungen. Erledigtes hier löschen; der Verlauf steht in Git.
+Stand: 2026-12-24, geprüft am Code von v0.4.2. Erledigtes hier löschen; der Verlauf steht in Git.
 
 ## Größere Vorhaben
 
