@@ -455,7 +455,7 @@ def g3_kopiertes_passwort():
     nav("set"); time.sleep(1); toggle(Z); kopieren(); sperren(); ok("Leeren an: beim Sperren leer", wait(lambda: not clip(),5)); sauber("gesperrt, Leeren an"); auf()
 def m1_einrichten():
     """Wie l1, aber wahlweise mit dem echten v0.4.2 als Vergleich."""
-    if PART!="kopie042": return l1_einrichten()
+    if not PART.endswith("042"): return l1_einrichten()
     wizard(OLDSETUP); ok("echtes 0.4.2 installiert", has(S,"ist installiert",30)); wizard_end(); win(A,30); find(A,"bestätigen",45)
     put(A,0,MASTER); put(A,1,MASTER); keyboard.send_keys("{ENTER}"); find(A,"PIN festlegen",60); put(A,0,PIN); put(A,1,PIN); keyboard.send_keys("{ENTER}")
     click(A,"Neuer Eintrag",30,ctype="Button"); put(A,0,"Testkonto"); put(A,2,SECRET); click(A,"Speichern",ctype="Button"); has(A,"Testkonto")
@@ -468,7 +468,15 @@ def m2_messen():
             click(A,"Details",ctype="Button"); click(A,"Passwort kopieren",ctype="Button"); assert wait(lambda: clip()==SECRET,5); click(A,"Zurück",ctype="Button"); time.sleep(.4)
             nav("lock"); has(A,"Gib deine PIN ein",5); time.sleep(1.5); h,j=scan(B); print("MESSUNG", "0.4.2" if PART=="kopie042" else "0.4.3", "Leeren an" if an else "Leeren aus", i+1, {k:[x[:4] for x in v] for k,v in h.items()}, j); pin(PIN); has(A,"Testkonto",20)
     ok("Messung fertig", True)
-PARTS={"kopie":[m1_einrichten,m2_messen],"kopie042":[m1_einrichten,m2_messen],"main":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,s5_grundfunktionen,s5a_favoriten,s5b_alte_datei,s5c_backup_wiederherstellen,s5d_stand_fehlt,s5e_pin_vergessen,s6_pin_sperre],
+def m3_frist():
+    """Leeren an: 30 Sekunden warten, dann offen, gesperrt und nach dem Entsperren suchen."""
+    B={"utf8":SECRET.encode(),"utf16":SECRET.encode("utf-16le")}; V="0.4.2" if PART.endswith("042") else "0.4.3"
+    schliessen(); start_app(); master_unlock(MASTER); has(A,"Testkonto",20)
+    def messen(n,i): h,j=scan(B); print("MESSUNG", V, n, i, {k:[x[:4] for x in v] for k,v in h.items()}, j)
+    for i in range(1,4):
+        click(A,"Details",ctype="Button"); click(A,"Passwort kopieren",ctype="Button"); assert wait(lambda: clip()==SECRET,5); click(A,"Zurück",ctype="Button"); messen("kopiert",i)
+        ok("nach 30 s geleert", wait(lambda: not clip(),45)); time.sleep(1); messen("nach 30 s, offen",i); nav("lock"); has(A,"Gib deine PIN ein",5); time.sleep(1.5); messen("nach 30 s, gesperrt",i); pin(PIN); has(A,"Testkonto",20)
+PARTS={"frist":[m1_einrichten,m3_frist],"frist042":[m1_einrichten,m3_frist],"kopie":[m1_einrichten,m2_messen],"kopie042":[m1_einrichten,m2_messen],"main":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,s5_grundfunktionen,s5a_favoriten,s5b_alte_datei,s5c_backup_wiederherstellen,s5d_stand_fehlt,s5e_pin_vergessen,s6_pin_sperre],
  "rest":[l1_einrichten,s8_neustart_und_einstellungen,s9_tresor_loeschen,s10_deinstallieren_mit_tresor_behalten,s11_neu_installieren_und_alter_tresor,s12_alles_loeschen],
  "von037":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
  "von039":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start],
