@@ -63,7 +63,7 @@ def b1_blitz():
         nav("list"); click(A,"Details",ctype="Button"); click(A,"Anzeigen",exact=True,ctype="Button"); mouse.move(coords=(5,5)); time.sleep(1.5); clear_front(); time.sleep(.5)
         h=win(A).handle; box=win32gui.GetWindowRect(h); alt=grab(box); bild(alt,art+"-eintrag-offen"); g=alt.size; t0=time.time()
         if art=="minimiert":
-            u32.ShowWindow(h,6); time.sleep(1.5); v=vorschau(h,g,"vor-dem-sperren"); print("Vorschau vor dem Sperren, Abstand zum offenen Eintrag",round(abstand(v,alt),1))
+            u32.ShowWindow(h,6); time.sleep(1.5); v=vorschau(h,g,"vor-dem-sperren"); a=abstand(v,alt); print("Vorschau vor dem Sperren, Abstand zum offenen Eintrag",round(a,1)); ok("Vorschau zeigt den offenen Eintrag schon vor dem Sperren nicht" if VERS=="neu" else "Gegenprobe: Vorschau zeigt den offenen Eintrag", (a>=2)==(VERS=="neu"), round(a,1))
         else: deckel=subprocess.Popen([sys.executable,"-c",DECKEL]); time.sleep(4)
         B=beobachten(box) if art=="minimiert" else None
         ok(f"{art}: sperrt nach 1 Minute", wait(lambda: not offen(),90), f"{time.time()-t0:.0f} s"); time.sleep(2)
@@ -100,7 +100,7 @@ def b2_ohne_anzeige():
     eine_minute(); V=anzeige()
     for art in("bildschirm-aus","windows-gesperrt"):
         nav("list"); click(A,"Details",ctype="Button"); click(A,"Anzeigen",exact=True,ctype="Button"); mouse.move(coords=(5,5)); time.sleep(1.5); clear_front(); time.sleep(.5)
-        h=win(A).handle; box=win32gui.GetWindowRect(h); alt=grab(box); bild(alt,art+"-eintrag-offen"); g=alt.size; t0=time.time(); u32.ShowWindow(h,6); time.sleep(1.5); v=vorschau(h,g,art+"-vorher"); a=abstand(v,alt); gv=shell.ansichten(A).get("grosse-vorschau") if art=="bildschirm-aus" else None; gv and (bild(gv,"grosse-vorschau-vorher"), print("Große Vorschau vor dem Sperren, Abstand",round(abstand(gv.crop(box),alt),1))); gross=bool(gv) and abstand(gv.crop(box),alt)<20 if art=="bildschirm-aus" else gross; t0=time.time(); ok(f"{art}: Gegenprobe, vorher zeigt die Vorschau den offenen Eintrag", a<2, round(a,1))
+        h=win(A).handle; box=win32gui.GetWindowRect(h); alt=grab(box); bild(alt,art+"-eintrag-offen"); g=alt.size; a=abstand(vorschau(h,g,art+"-offen"),alt); ok(f"{art}: Gegenprobe, die Vorschau des offenen Fensters zeigt den Eintrag", a<2, round(a,1)); clear_front(); u32.ShowWindow(h,6); time.sleep(1.5); v=vorschau(h,g,art+"-vorher"); a=abstand(v,alt); gross=True; t0=time.time(); ok(f"{art}: minimiert und noch entsperrt zeigt die Vorschau den Eintrag nicht", a>=2, round(a,1))
         if art=="bildschirm-aus": u32.PostMessageW(0xFFFF,0x112,0xF170,2); aus=lambda: V[-1]==0
         else: print("LockWorkStation",u32.LockWorkStation()); aus=lambda: gesperrt_windows()
         ok(f"{art}: Zustand ist erreicht", wait(aus,15), (V,gesperrt_windows())); ok(f"{art}: Aegis ist da noch offen", offen()); print("ZUSTAND",art,"nach",round(time.time()-t0),"s",V,gesperrt_windows())
@@ -113,7 +113,7 @@ def b2_ohne_anzeige():
             if n=="grosse-vorschau" and not gross: print("Große Vorschau ist hier nicht messbar: Windows zeigt sie schon vor dem Sperren nicht")
             elif n=="grosse-vorschau": ok(f"{art}: auch die große Vorschau zeigt nicht den offenen Eintrag", abstand(im.crop(box),alt)>=2, round(abstand(im.crop(box),alt),1))
         vor=grab(box); F=film(box,lambda: u32.ShowWindowAsync(h,9)); werten(art,F,alt,vor); ok(f"{art}: danach gesperrt", has(A,"Gib deine PIN ein",5)); pin(PIN); has(A,"Testkonto",20)
-        time.sleep(1); clear_front(); auf=grab(box); u32.ShowWindow(h,6); time.sleep(1.5); a=abstand(vorschau(h,g,art+"-wieder-offen"),auf); ok(f"{art}: danach zeigt die Vorschau wieder das Fenster", a<2, round(a,1)); u32.ShowWindow(h,9); time.sleep(1)
+        time.sleep(1); clear_front(); auf=grab(box); a=abstand(vorschau(h,g,art+"-wieder-offen"),auf); ok(f"{art}: danach zeigt die Vorschau wieder das Fenster", a<2, round(a,1)); time.sleep(.5)
 def p1_plus():
     """Geht ein Klick auf „Neuer Eintrag“ manchmal verloren? Jedes Mal mit gemessener Druckdauer."""
     import random
@@ -197,3 +197,45 @@ def f1_ohne_fokus():
         print("OHNE",art,"Verlauf (Sekunde, vorn, minimiert):",wer); ok(f"{art}: gesperrt", not offen()); ok(f"{art}: Aegis bleibt nach dem Sperren minimiert", bool(u32.IsIconic(h)), wer); shot("ohne-fokus-"+art,True)
         if q: q.kill()
         u32.ShowWindow(h,9); time.sleep(1); u32.SetForegroundWindow(h); ok(f"{art}: danach gesperrt", has(A,"Gib deine PIN ein",5)); pin(PIN); has(A,"Testkonto",20)
+
+def vorschau_film(h,groesse,los,sek=2.5):
+    """Vorschau schon vor `los` anmelden und dann filmen: Wie lange ist das alte Bild dort noch zu sehen?"""
+    import tkinter as tk
+    class P(ctypes.Structure): _fields_=[("f",wintypes.DWORD),("dst",wintypes.RECT),("src",wintypes.RECT),("op",ctypes.c_ubyte),("vis",wintypes.BOOL),("client",wintypes.BOOL)]
+    w,hh=groesse; r=tk.Tk(); r.overrideredirect(True); r.configure(bg="white"); r.geometry(f"{w}x{hh}+20+20"); r.attributes("-topmost",True); r.update(); time.sleep(.3); r.update()
+    th=ctypes.c_void_p(); dwm=ctypes.windll.dwmapi; dwm.DwmRegisterThumbnail(wintypes.HWND(int(r.wm_frame(),16)),wintypes.HWND(h),ctypes.byref(th)); p=P(0x1|0x4|0x8,wintypes.RECT(0,0,w,hh),wintypes.RECT(),255,True,False); dwm.DwmUpdateThumbnailProperties(th,ctypes.byref(p)); r.update(); time.sleep(.3)
+    F=film((20,20,20+w,20+hh),los,sek); dwm.DwmUnregisterThumbnail(th); r.destroy(); return F
+def v1_minimiert_offen():
+    """Minimiert, aber noch entsperrt: Steht der offene Eintrag mit Passwort in Taskleiste, Alt+Tab, Win+Tab? Mit letztem Release als Gegenprobe (minim043)."""
+    neu=VERS=="neu"; soll=lambda a: (a>=2)==neu; wort="zeigt den Eintrag nicht" if neu else "Gegenprobe, zeigt den Eintrag"
+    def win_d(): [u32.keybd_event(v,0,f,0) for v,f in((0x5B,0),(0x44,0),(0x44,2),(0x5B,2))]
+    wege={"knopf":(lambda h: click(A,"Minimieren",ctype="Button"),lambda h: u32.ShowWindowAsync(h,9)),"windows":(lambda h: u32.PostMessageW(ctypes.c_void_p(h),0x112,0xF020,0),lambda h: u32.ShowWindowAsync(h,9)),"win-d":(lambda h: win_d(),lambda h: win_d())}
+    nav("list"); click(A,"Details",ctype="Button"); click(A,"Anzeigen",exact=True,ctype="Button"); mouse.move(coords=(5,5)); time.sleep(1.5)
+    for weg,(zu,auf) in wege.items():
+        clear_front(); time.sleep(.5); h=win(A).handle; u32.SetForegroundWindow(ctypes.c_void_p(h)); mouse.move(coords=(5,5)); time.sleep(.8); box=win32gui.GetWindowRect(h); alt=grab(box); bild(alt,weg+"-offen"); g=alt.size
+        a=abstand(vorschau(h,g,weg+"-offen"),alt); ok(f"{weg}: offen zeigt die Vorschau das Fenster", a<2, round(a,1)); u32.SetForegroundWindow(ctypes.c_void_p(h)); time.sleep(.3)
+        zu(h); ok(f"{weg}: minimiert", wait(lambda: bool(u32.IsIconic(h)),5)); time.sleep(1.5); a=abstand(vorschau(h,g,weg+"-minimiert"),alt); ok(f"{weg}: Vorschau {wort}", soll(a), round(a,1)); ok(f"{weg}: Aegis ist noch entsperrt", offen())
+        if weg=="windows":
+            for n,im in shell.ansichten(A).items():
+                bild(im,weg+"-"+n)
+                if n=="grosse-vorschau": a=abstand(im.crop(box),alt); ok(f"{weg}: große Vorschau {wort}", (a>=20)==neu, round(a,1))
+        F=film(box,lambda: auf(h),2); D=[(ms,round(abstand(im,alt),1)) for ms,im in F]; print("WIEDER AUF",VERS,weg,"Eintrag wieder da ab ms",next((ms for ms,d in D if d<2),None),"Ende",D[-1]); bild(F[-1][1],weg+"-wieder-offen")
+        ok(f"{weg}: danach wieder offen und entsperrt", not u32.IsIconic(h) and offen()); time.sleep(.5)
+    clear_front(); h=win(A).handle; box=win32gui.GetWindowRect(h); u32.SetForegroundWindow(ctypes.c_void_p(h)); time.sleep(.8); alt=grab(box)
+    F=vorschau_film(h,alt.size,lambda: u32.ShowWindowAsync(h,6)); D=[(ms,round(abstand(im,alt),1)) for ms,im in F]; print("ÜBERGANG",VERS,"Bilder",len(D),"Eintrag in der Vorschau zuletzt bei ms",max([ms for ms,d in D if d<2],default=None),"Ende",D[-1]); ok(f"laufende Vorschau beim Minimieren {wort}", soll(D[-1][1]), D[-1]); bild(F[-1][1],"uebergang-ende"); u32.ShowWindowAsync(h,9); time.sleep(1)
+    ok("Gegenprobe: am Ende ist der Eintrag noch offen", has(A,"Verbergen",5))
+
+def v2_ohne_fokus():
+    """Minimieren, während ein anderes Programm vorn ist, und mit Win+M: Auch dann zeigt die Vorschau den Eintrag nicht."""
+    def win_m(): [u32.keybd_event(v,0,f,0) for v,f in((0x5B,0),(0x4D,0),(0x4D,2),(0x5B,2))]
+    u32.GetForegroundWindow.restype=ctypes.c_void_p; neu=VERS=="neu"; wort="zeigt den Eintrag nicht" if neu else "Gegenprobe, zeigt den Eintrag"
+    nav("list"); click(A,"Details",ctype="Button"); click(A,"Anzeigen",exact=True,ctype="Button"); mouse.move(coords=(5,5)); time.sleep(1.5)
+    for weg in("ohne-fokus","ohne-fokus-2","win-m","win-m-ohne-fokus"):
+        clear_front(); h=win(A).handle; u32.SetForegroundWindow(ctypes.c_void_p(h)); time.sleep(.8); box=win32gui.GetWindowRect(h); alt=grab(box); q=None; a=abstand(vorschau(h,alt.size,weg+"-offen"),alt); ok(f"{weg}: offen zeigt die Vorschau das Fenster", a<2, round(a,1))
+        if "ohne" in weg: q=subprocess.Popen([sys.executable,"-c",HELFER.replace("r.after(2500,lambda: u.ShowWindow(h,7)); ","")],creationflags=0x08000000); wait(lambda: win32gui.GetWindowText(u32.GetForegroundWindow() or 0)=="Helfer",10); time.sleep(1); ok(f"{weg}: Gegenprobe, anderes Programm ist vorn", win32gui.GetWindowText(u32.GetForegroundWindow() or 0)=="Helfer")
+        if weg.startswith("win-m"): win_m()
+        else: u32.ShowWindow(ctypes.c_void_p(h),7)
+        ok(f"{weg}: minimiert", wait(lambda: bool(u32.IsIconic(h)),5)); time.sleep(1.5); im=vorschau(h,alt.size,weg+"-minimiert"); a=abstand(im,alt); ok(f"{weg}: Vorschau {wort}", (a>=2)==neu, round(a,1)); ok(f"{weg}: Aegis ist noch entsperrt", offen())
+        q and q.kill(); u32.ShowWindowAsync(ctypes.c_void_p(h),9); time.sleep(1.2); u32.SetForegroundWindow(ctypes.c_void_p(h)); time.sleep(.8)
+        a=abstand(vorschau(h,alt.size,weg+"-wieder-offen"),grab(box)); ok(f"{weg}: danach zeigt die Vorschau wieder das Fenster", a<2, round(a,1))
+    ok("Gegenprobe: am Ende ist der Eintrag noch offen", has(A,"Verbergen",5))

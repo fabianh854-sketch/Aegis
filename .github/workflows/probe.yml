@@ -1,13 +1,13 @@
 name: Probe
 on:
   push:
-    branches: [claude/probe-ohnefokus]
+    branches: [claude/probe-minim2]
 permissions:
   contents: read
   actions: read
 jobs:
   e2e:
-    strategy: { fail-fast: false, matrix: { n: [1, 2], part: [ohnefokus] } }
+    strategy: { fail-fast: false, matrix: { n: [1], part: [mfokus, mfokus043] } }
     runs-on: windows-latest
     timeout-minutes: 45
     env: { GH_TOKEN: "${{ github.token }}", GALLIUM_DRIVER: llvmpipe, PYTHONUTF8: "1" }
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
-        with: { name: out, path: C:\out, run-id: 51659029478, github-token: "${{ github.token }}" }
+        with: { name: out, path: C:\out, run-id: 51695765365, github-token: "${{ github.token }}" }
       - run: pip install pywinauto==0.6.9 pillow psutil pywin32 argon2-cffi pynacl
       - run: ./e2e/mesa.ps1
       - run: |
