@@ -16,3 +16,13 @@ def k1_doppelklick():
 def k2_symbol_text():
     click(A,"Seitenleiste ausklappen",ctype="Button"); time.sleep(1); e=find(A,"Updates: ",10,ctype="Button"); r=e.rectangle(); w=win(A).rectangle(); shot("leiste-offen"); ok("ganze Zeile ist ein Knopf", r.right-r.left>150, (r.left-w.left,r.right-w.left)); press(r.right-25,(r.top+r.bottom)//2); time.sleep(.8); ok("Klick auf den Text öffnet die Karte", "Installiert ist" in alltext(), alltext()[-300:]); shot("karte"); keyboard.send_keys("{ESC}"); time.sleep(.5)
     click(A,"Seitenleiste einklappen",ctype="Button"); time.sleep(1); r=find(A,"Updates: ",10,ctype="Button").rectangle(); ok("eingeklappt nur das Symbol", r.right-r.left<60, r.right-r.left); shot("leiste-zu")
+def k3_sperrzeit_abstand():
+    nav("set"); time.sleep(1); f=[]
+    for k in(1,3,5,7,10):
+        r=find(A,f"Nach {k} Minute{'' if k==1 else 'n'} sperren",10,exact=True).rectangle(); f.append(r)
+    ab=[b.left-a.right for a,b in zip(f,f[1:])]; ok("Zeitfelder: 3 px Platz dazwischen", all(1<=x<=4 for x in ab), ab)
+    for i,k in enumerate((1,3,5,7,10)):
+        r=f[i]; press((r.left+r.right)//2,(r.top+r.bottom)//2); time.sleep(.6)
+        ok(f"Klick auf {k} wählt {k}", bool(find(A,"Übernehmen",2))==(k!=5))
+        n=f[i+1] if i<4 else f[i-1]; mouse.move(coords=((n.left+n.right)//2,(n.top+n.bottom)//2)); time.sleep(.5); shot(f"zeit-{k}-maus-daneben",sofort=True)
+    nav("list")
