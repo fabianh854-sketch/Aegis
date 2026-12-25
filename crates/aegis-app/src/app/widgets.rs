@@ -578,15 +578,17 @@ pub(super) fn length_slider(ui: &mut egui::Ui, value: &mut usize, min: usize, ma
 pub(super) fn lock_time_choice(ui: &mut egui::Ui, chosen: &mut LockAfter, enabled: bool) {
     const CELL: egui::Vec2 = egui::vec2(36.0, 28.0);
     const EDGE: f32 = 4.0;
+    // Damit sich die Flächen unter der Maus und hinter der gewählten Zeit nie berühren.
+    const GAP: f32 = 2.0;
     let id = egui::Id::unique("lock_time");
     let on = motion::switch(ui.ctx(), id.with("enabled"), enabled);
     ui.scope(|ui| {
         ui.multiply_opacity(egui::lerp(0.4..=1.0, on));
         ui.label(theme::muted("Min.", 13.0));
         let count = LockAfter::CHOICES.len() as f32;
-        let size = egui::vec2(CELL.x * count, CELL.y) + egui::Vec2::splat(2.0 * EDGE);
+        let size = egui::vec2(CELL.x * count + GAP * (count - 1.0), CELL.y) + egui::Vec2::splat(2.0 * EDGE);
         let (track, _) = ui.allocate_exact_size(size, Sense::hover());
-        let cell = |k: f32| Rect::from_min_size(track.min + egui::vec2(EDGE + CELL.x * k, EDGE), CELL);
+        let cell = |k: f32| Rect::from_min_size(track.min + egui::vec2(EDGE + (CELL.x + GAP) * k, EDGE), CELL);
         let current = LockAfter::CHOICES.iter().position(|c| c == chosen).unwrap_or_default();
         let selected = motion::glide(ui.ctx(), id.with("selected"), current as f32);
         ui.painter().rect_filled(track, 8.0, theme::SURFACE);
