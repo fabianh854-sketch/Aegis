@@ -3,7 +3,7 @@
 use egui::{Key, Modifiers};
 
 use super::*;
-use crate::app::{restore::Gate, unlock::NO_PASTE};
+use crate::app::restore::Gate;
 
 const CTRL: Modifiers = Modifiers { ctrl: true, ..Modifiers::COMMAND };
 /// Alle Tasten zum Einfügen. Auch der Verlauf von Windows (Win+V) schickt nur Strg+V.
@@ -29,13 +29,10 @@ impl Backend for Sealed {
 fn assert_typing_only(app: &mut AegisApp, ctx: &egui::Context, id: &str) {
     app.clipboard = ClipboardGuard::new(Box::new(Sealed));
     for (key, modifiers) in PASTE_KEYS {
-        app.unlock_form.paste_refused = false;
         paste_key(app, ctx, id, key, modifiers);
         assert!(app.unlock_form.pin.is_empty() && app.unlock_form.password.is_empty(), "{id}: {key:?}");
-        place(&drawn(app, ctx), NO_PASTE);
     }
     type_into(app, ctx, id, "4");
-    assert!(!drawn_texts(app, ctx).iter().any(|t| t == NO_PASTE), "{id}: Hinweis verschwindet beim Tippen");
 }
 
 #[test]
@@ -65,35 +62,6 @@ fn pin_that_confirms_an_unknown_vault_can_only_be_typed() {
     master(&mut app, &ctx, MASTER);
     assert!(matches!(app.gate, Some(Gate::Unconfirmed { .. })));
     assert_typing_only(&mut app, &ctx, "unlock_pin");
-}
-
-/// Der Hinweis verdeckt nicht, wie viele Versuche noch bleiben.
-#[test]
-fn the_hint_keeps_the_message_about_wrong_inputs() {
-    let (mut app, ctx) = ready_to_draw("no-paste-message");
-    app.lock(&ctx);
-    pin(&mut app, &ctx, "000000");
-    let wrong = app.status.text.clone();
-    paste(&mut app, &ctx, "unlock_pin", "482915");
-    let shapes = drawn(&mut app, &ctx);
-    let (label, hint) = (place(&shapes, "PIN"), place(&shapes, NO_PASTE));
-    assert_eq!(hint.center().y, label.center().y);
-    assert!((hint.right() - 600.0).abs() < 1.0, "endet nicht am rechten Rand des Felds: {hint:?}");
-    place(&shapes, &wrong);
-}
-
-/// Wer von der PIN zum Master-Passwort wechselt, hat dort noch nichts eingefügt.
-#[test]
-fn the_hint_is_gone_after_switching_to_the_master_password() {
-    let (mut app, ctx) = ready_to_draw("no-paste-switch");
-    app.lock(&ctx);
-    paste(&mut app, &ctx, "unlock_pin", "482915");
-    for link in ["PIN vergessen?", "Zurück zur PIN-Eingabe"] {
-        app.unlock_form.paste_refused = true;
-        let link = place(&drawn(&mut app, &ctx), link).center();
-        click(&mut app, &ctx, link);
-        assert!(!drawn_texts(&mut app, &ctx).iter().any(|t| t == NO_PASTE));
-    }
 }
 
 /// Beim Anlegen des Tresors und beim Wiederherstellen eines Backups bleibt Einfügen möglich.

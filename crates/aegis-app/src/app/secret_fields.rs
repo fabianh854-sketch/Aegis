@@ -220,11 +220,7 @@ impl AegisApp {
             let egui::Event::Key { key, modifiers, pressed: true, .. } = *event else { return true };
             let Some(mut command) = clipboard_command(key, modifiers) else { return true };
             if let egui::Event::Paste(text) = &mut command {
-                if !in_text_field(ctx) {
-                    return false;
-                }
-                if self.must_be_typed(ctx) {
-                    self.refuse_paste();
+                if !in_text_field(ctx) || self.must_be_typed(ctx) {
                     return false;
                 }
                 *text = pasted.get_or_insert_with(|| self.clipboard.read()).replace("\r\n", "\n");

@@ -15,8 +15,8 @@ use super::{
     },
     unlock::{retry_text, wait_notice, wait_text, UnlockKind, Unlocked},
     widgets::{
-        field_label, field_label_with_hint, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP,
-        LOCK_FORM_GAP, LOCK_MESSAGE_GAP, LOCK_TOP,
+        field_label, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
+        LOCK_MESSAGE_GAP, LOCK_TOP,
     },
     AegisApp,
 };
@@ -49,7 +49,7 @@ impl AegisApp {
         lock_text(&mut ui, "Gib deine PIN ein und drücke Enter.", 14.0, theme::MUTED);
         ui.add_space(LOCK_FORM_GAP);
 
-        field_label_with_hint(&mut ui, "PIN", self.paste_hint());
+        field_label(&mut ui, "PIN");
         let shake = self.error_shake(ui.ctx());
         let field = motion::shifted(&mut ui, 1.0, shake, |ui| {
             ui.add_enabled(enabled, pin_input(&mut self.unlock_form.pin, UNLOCK_PIN_ID))
@@ -60,7 +60,6 @@ impl AegisApp {
         }
         if field.changed() {
             keep_digits(&mut self.unlock_form.pin);
-            self.unlock_form.paste_refused = false;
         }
         // Erst mit Enter oder Klick: Die Länge der PIN kennt die App nicht, und von selbst zu entsperren
         // würde sie jedem verraten, der am gesperrten Aegis ein paar Ziffern tippt.
@@ -83,7 +82,6 @@ impl AegisApp {
             let forgot = theme::link_button("PIN vergessen?", theme::ACCENT, 13.0);
             if ui.add(forgot).clicked() {
                 self.unlock_form.use_master = true;
-                self.unlock_form.paste_refused = false;
                 self.unlock_form.pin.zeroize();
                 forget_text_edits(ui.ctx(), &[UNLOCK_PIN_ID]);
                 self.status.text.clear();
