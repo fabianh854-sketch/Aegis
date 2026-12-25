@@ -7,7 +7,7 @@ use eframe::egui::{self, lerp, Align, Id, Layout, Rect, UiBuilder, Vec2};
 
 use super::{
     restore::Gate,
-    update_symbol::{UpdateBadge, SYMBOL_SIZE},
+    update_symbol::UpdateBadge,
     widgets::{nav_button, Icon, HEADER_HEIGHT},
     AegisApp, PAGE_MARGIN,
 };
@@ -188,9 +188,7 @@ impl AegisApp {
         }
 
         let lock_row = row(outer.bottom() - PAGE_MARGIN - 36.0);
-        // Auch in der aufgeklappten Leiste nur das Symbol, ohne Text.
-        let above = lock_row.min - egui::vec2(0.0, pitch);
-        self.update_symbol(ui, Rect::from_min_size(above, Vec2::splat(SYMBOL_SIZE)), badge, now);
+        self.update_symbol(ui, lock_row.translate(egui::vec2(0.0, -pitch)), open, badge, now);
         if nav_button(ui, lock_row, false, Icon::Exit, "Sperren", open) {
             self.lock(ui.ctx());
         }

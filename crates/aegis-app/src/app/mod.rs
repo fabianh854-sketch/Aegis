@@ -334,7 +334,7 @@ impl AegisApp {
                 // Ohne Seitenleiste steht das Update-Symbol dort, wo sonst „Sperren“ ist.
                 let left_bottom = content.left_bottom() + egui::vec2(10.0, -PAGE_MARGIN);
                 let spot = Rect::from_min_size(left_bottom - egui::vec2(0.0, SYMBOL_SIZE), Vec2::splat(SYMBOL_SIZE));
-                self.update_symbol(ui, spot, &badge, now);
+                self.update_symbol(ui, spot, 0.0, &badge, now);
             }
             let mut banner_action = None;
             match page {
