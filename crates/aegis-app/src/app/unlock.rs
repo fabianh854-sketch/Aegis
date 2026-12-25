@@ -13,6 +13,7 @@ use zeroize::{Zeroize, Zeroizing};
 use super::{
     extra_key::OLD_UNINSTALLER,
     navigation::Nav,
+    restore::Gate,
     secret_fields::{
         code_field, forget_text_edits, password_input, UNLOCK_CODE_ID, UNLOCK_CONFIRM_ID, UNLOCK_PASSWORD_ID,
         UNLOCK_PIN_ID,
@@ -167,6 +168,16 @@ impl AegisApp {
             ui.add_space(LOCK_MESSAGE_GAP);
             lock_text(&mut ui, &text, 13.0, theme::DANGER);
         }
+    }
+
+    /// Steht der Cursor in einem Feld, in dem man sich mit PIN oder Master-Passwort anmeldet? Dort wird nur
+    /// getippt. Beim Anlegen des Tresors und beim Wiederherstellen eines Backups gilt das nicht, obwohl die
+    /// Felder dieselben Ids haben.
+    pub(super) fn must_be_typed(&self, ctx: &egui::Context) -> bool {
+        let focused = ctx.memory(|m| m.focused());
+        [UNLOCK_PIN_ID, UNLOCK_PASSWORD_ID].iter().any(|&id| focused == Some(egui::Id::unique(id)))
+            && !matches!(self.gate, Some(Gate::Form(_)))
+            && self.files.as_ref().is_ok_and(|f| f.vault.exists())
     }
 
     /// Feld für den Notfallcode, hier und beim Wiederherstellen. `true` nach Enter.

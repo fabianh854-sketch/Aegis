@@ -292,7 +292,7 @@ fn pasted_pin_is_saved_completely_or_not_at_all() {
     assert_eq!(app.session.as_ref().unwrap().vault().pin.as_deref(), Some("739164208517"));
 
     app.lock(&ctx);
-    paste(&mut app, &ctx, "unlock_pin", "7391 6420 8517");
+    type_into(&mut app, &ctx, "unlock_pin", "7391 6420 8517");
     press(&mut app, &ctx, egui::Key::Enter);
     settle(&mut app, &ctx);
     assert!(app.session.is_some(), "{}", app.status.text);
@@ -304,7 +304,7 @@ fn too_long_pin_is_refused_without_an_attempt() {
     let long = "4829 1573 9164 5";
     let (mut app, ctx, copy) = with_copy("long-paste");
     theme::install_fonts(&ctx);
-    paste(&mut app, &ctx, "unlock_pin", long);
+    type_into(&mut app, &ctx, "unlock_pin", long);
     press(&mut app, &ctx, egui::Key::Enter);
     assert_eq!(app.status.text, "Eine PIN hat 6 bis 12 Ziffern");
     assert!(app.pending.is_none());
@@ -319,12 +319,12 @@ fn too_long_pin_is_refused_without_an_attempt() {
     app.pin_lock = None;
     master(&mut app, &ctx, MASTER);
     assert!(matches!(app.gate, Some(Gate::Unconfirmed { .. })));
-    paste(&mut app, &ctx, "unlock_pin", long);
+    type_into(&mut app, &ctx, "unlock_pin", long);
     app.confirm_vault(&ctx, Instant::now());
     assert_eq!(app.status.text, "Eine PIN hat 6 bis 12 Ziffern");
     assert_eq!(app.restore_attempts.count(), 0);
     app.unlock_form.pin.clear();
-    paste(&mut app, &ctx, "unlock_pin", "4829 15");
+    type_into(&mut app, &ctx, "unlock_pin", "4829 15");
     app.confirm_vault(&ctx, Instant::now());
     assert!(app.session.is_some(), "{}", app.status.text);
 }
