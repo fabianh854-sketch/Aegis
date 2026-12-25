@@ -257,10 +257,10 @@ pub fn link_button(text: impl Into<String>, color: Color32, size: f32) -> Button
 /// Innenabstand aller Karten.
 pub const CARD_PADDING: i8 = 16;
 
-/// Fläche des ganzen Fensters mit Radius 12. Der Rahmen liegt knapp außerhalb, zu sehen ist er nur an den
-/// runden Ecken.
+/// Fläche des ganzen Fensters mit Radius 12, bewusst ohne Rahmen: Er wäre am Fensterrand abgeschnitten und
+/// nur an den runden Ecken als grauer Bogen zu sehen.
 pub fn window() -> egui::Frame {
-    egui::Frame::new().fill(PANEL).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(12).outer_margin(-1)
+    egui::Frame::new().fill(PANEL).corner_radius(12)
 }
 
 /// Fläche ohne Rahmen mit Radius 12 (Generator-Karte, Verschlüsselungs-Hinweis).
@@ -450,6 +450,30 @@ mod tests {
             fill(vec![], 0.016);
         }
         assert_eq!(fill(vec![], 0.016), SURFACE_HI);
+    }
+
+    /// Ein Rahmen wäre am Fensterrand abgeschnitten und nur an den runden Ecken als grauer Bogen zu sehen.
+    #[test]
+    fn the_window_has_no_line_at_its_corners() {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(880.0, 560.0));
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let mut content = egui::Rect::NOTHING;
+        let shapes = run_ui(&ctx, input, |ui| {
+            egui::CentralPanel::default().frame(window()).show(ui, |ui| content = ui.max_rect());
+        })
+        .shapes;
+        let rects: Vec<_> = shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) => Some(r),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rects.len(), 1, "nur die Fläche des Fensters");
+        assert_eq!((rects[0].fill, rects[0].corner_radius), (PANEL, CornerRadius::same(12)));
+        assert!(rects[0].stroke.is_empty(), "kein Rahmen");
+        assert_eq!((rects[0].rect, content), (screen, screen), "Fläche und Inhalt füllen das Fenster");
     }
 
     #[test]

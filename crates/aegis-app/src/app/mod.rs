@@ -282,7 +282,7 @@ impl AegisApp {
         if ctx.input(|i| !i.events.is_empty()) {
             self.last_activity = now;
         }
-        // Ein Fenster ohne Windows-Rahmen: eigener Rand mit Radius 12 und eigene Titelleiste.
+        // Ein Fenster ohne Windows-Rahmen: eigene Ecken mit Radius 12 und eigene Titelleiste.
         let mark = self
             .mark
             .get_or_insert_with(|| ctx.load_texture("aegis-mark", icons::mark_image(), egui::TextureOptions::LINEAR))
