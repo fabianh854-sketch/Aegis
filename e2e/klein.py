@@ -20,7 +20,7 @@ def k3_sperrzeit_abstand():
     nav("set"); time.sleep(1); f=[]
     for k in(1,3,5,7,10):
         r=find(A,f"Nach {k} Minute{'' if k==1 else 'n'} sperren",10,exact=True).rectangle(); f.append(r)
-    ab=[b.left-a.right for a,b in zip(f,f[1:])]; ok("Zeitfelder: 3 px Platz dazwischen", all(1<=x<=4 for x in ab), ab)
+    ab=[b.left-a.right for a,b in zip(f,f[1:])]; ok("Zeitfelder: 2 px Platz dazwischen", all(1<=x<=3 for x in ab), ab)
     for i,k in enumerate((1,3,5,7,10)):
         r=f[i]; press((r.left+r.right)//2,(r.top+r.bottom)//2); time.sleep(.6)
         ok(f"Klick auf {k} wählt {k}", bool(find(A,"Übernehmen",2))==(k!=5))
