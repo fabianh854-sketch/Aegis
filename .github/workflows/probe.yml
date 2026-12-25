@@ -1,0 +1,90 @@
+name: Probe
+on:
+  push:
+    branches: [claude/probe-047-voll]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@v4
+        id: c
+        with: { path: C:\out, key: "out-${{ hashFiles('crates/**','scripts/**','Cargo.*','e2e/build.ps1','e2e/sign.py') }}" }
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: ./e2e/build.ps1
+      - uses: actions/upload-artifact@v4
+        with: { name: out, path: C:\out, retention-days: 1 }
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: cargo test --workspace --locked
+      - name: Reste im Arbeitsspeicher
+        if: always()
+        env: { PYTHONUTF8: "1" }
+        run: |
+          $x = cargo test --release -p aegis-core --lib --locked --no-run --message-format=json | ConvertFrom-Json | Where-Object { $_.executable } | Select-Object -Last 1
+          python e2e/ram.py $x.executable
+  e2e:
+    needs: build
+    strategy: { fail-fast: false, matrix: { part: [fokus, main, rest, von036, von037, von038, von039, von040, von041, von042, von043, von044, von045, von046, zusatzalt, luecken, kopie, frist, helfer, helferupd, lock, rand, altdein, offen, ohne, blitz, schirm, minim, mfokus, einfuegen, anmelden, klein, groesse, ecken, netz, netz2, netz3, netz4, setup, upd, einzel, zusatz, zusatz2, zusatz3, oft, neupc] } }
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env: { GH_TOKEN: "${{ github.token }}", GALLIUM_DRIVER: llvmpipe, PYTHONUTF8: "1" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: out, path: C:\out }
+      - run: pip install pywinauto==0.6.9 pillow psutil pywin32 argon2-cffi pynacl
+      - run: ./e2e/mesa.ps1
+      - run: |
+          foreach ($v in '0.3.6','0.3.7','0.3.8','0.3.9','0.4.0','0.4.1','0.4.2','0.4.3','0.4.4','0.4.5') { gh release download "v$v" --repo fabianh854-sketch/Aegis --pattern 'aegis*setup.exe' --dir C:\old }
+          gh release download v0.4.4 --repo fabianh854-sketch/Aegis --pattern 'aegis.exe' --dir C:\v044
+          $rel = gh api repos/fabianh854-sketch/Aegis/releases/latest --jq .tag_name
+          "letztes Release: $rel"
+          gh release download $rel --repo fabianh854-sketch/Aegis --pattern 'aegis*.exe' --dir C:\oldrel
+          Copy-Item C:\oldrel\aegis*setup.exe C:\old -Force
+          foreach ($f in 'e2e/full.py','e2e/zusatz.py','e2e/altdein.py','e2e/netz.py') { (Get-Content $f -Raw).Replace('@REL@', $rel.TrimStart('v')) | Set-Content $f -NoNewline -Encoding utf8NoBOM }
+          mkdir C:\t -Force
+      - if: contains(fromJSON('["schirm","minim","mfokus"]'), matrix.part)  # große Vorschau der Taskleiste, auf dem Testrechner sonst aus
+        run: |
+          reg add HKCU\Software\Microsoft\Windows\DWM /v EnableAeroPeek /t REG_DWORD /d 1 /f
+          reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced /v DisablePreviewDesktop /t REG_DWORD /d 0 /f
+          Stop-Process -Name explorer -Force; Start-Sleep 5; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }; Start-Sleep 5
+      - run: python e2e/${{ matrix.part == 'einzel' && 'einzel.py' || 'full.py' }} ${{ matrix.part }}
+      - if: startsWith(matrix.part, 'ohne')
+        run: python e2e/ohneuia.py ${{ matrix.part }}
+  release-skript:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env: { PYTHONUTF8: "1" }  # ohne GIT_PAGER: release.ps1 darf auch so nicht stehen bleiben
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: e }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "claude/version-0.4.7", path: src, fetch-depth: 0 }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { workspaces: src, cache-on-failure: true }
+      - run: pip install pywinpty cryptography
+      - name: cargo-deny
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download --repo EmbarkStudios/cargo-deny --pattern '*x86_64-pc-windows-msvc.tar.gz' --dir C:\cd
+          tar xzf (Get-ChildItem C:\cd\*.tar.gz).FullName -C C:\cd --strip-components=1
+          Copy-Item C:\cd\cargo-deny.exe $env:USERPROFILE\.cargo\bin
+      - name: minisign
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download --repo jedisct1/minisign --pattern '*win64.zip' --dir C:\ms
+          Expand-Archive (Get-ChildItem C:\ms\*.zip).FullName C:\ms\x
+          Copy-Item (Get-ChildItem C:\ms\x -Recurse -Filter minisign.exe | Where-Object FullName -NotMatch 'aarch64|arm64' | Select-Object -First 1).FullName $env:USERPROFILE\.cargo\bin
+          minisign -v
+      - run: python e/e2e/release_probe.py
