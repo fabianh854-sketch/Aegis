@@ -10,8 +10,8 @@ use zeroize::{Zeroize, Zeroizing};
 use super::{
     navigation::Nav,
     widgets::{
-        avatar, copy_button, draw_icon, eye_button, icon_button, star_button, strength_bars, text_button, Icon,
-        HEADER_GAP, HEADER_HEIGHT,
+        avatar, copy_button, countdown_ring, draw_icon, eye_button, icon_button, star_button, strength_bars,
+        text_button, Icon, HEADER_GAP, HEADER_HEIGHT,
     },
     AegisApp,
 };
@@ -65,6 +65,8 @@ pub(super) struct Editor {
     confirm_delete: bool,
     confirm_discard: bool,
     copied: Option<Copied>,
+    /// Wann der Eintrag zum ersten Mal zu sehen war (egui-Zeit). Ab da läuft [`COPY_LOCKED_FOR`].
+    shown_at: Option<f64>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -82,6 +84,9 @@ struct Copied {
 
 /// So lange bleibt der Haken nach dem Kopieren stehen, in Sekunden.
 pub(super) const COPIED_FOR: f64 = 2.0;
+/// So lange sind die Knöpfe „Kopieren“ gesperrt, nachdem ein gespeicherter Eintrag geöffnet wurde, in
+/// Sekunden. Sonst kopiert der zweite Klick eines Doppelklicks auf „Details“ den Benutzernamen.
+const COPY_LOCKED_FOR: f64 = 1.5;
 
 impl AegisApp {
     pub(super) fn entries_view(&mut self, ui: &mut egui::Ui) {
@@ -250,6 +255,7 @@ impl AegisApp {
             confirm_delete: false,
             confirm_discard: false,
             copied: None,
+            shown_at: None,
         });
     }
 
@@ -298,6 +304,12 @@ impl AegisApp {
         if let Some(copied) = editor.copied {
             ui.ctx().request_repaint_after(Duration::from_secs_f64(copied.at + COPIED_FOR - now));
         }
+        // Anteil der Kopiersperre, der noch läuft, von 1 bis 0. Ein neuer Eintrag hat keine.
+        let shown_at = *editor.shown_at.get_or_insert(now);
+        let locked = if is_new { 0.0 } else { (1.0 - (now - shown_at) / COPY_LOCKED_FOR).max(0.0) as f32 };
+        if locked > 0.0 {
+            ui.ctx().request_repaint();
+        }
         // Die Nummer des Eintrags gehört zur Id, damit der Haken nicht beim nächsten Eintrag nachwirkt.
         let index = editor.index;
         let copied = editor.copied.map(|c| c.field);
@@ -320,7 +332,7 @@ impl AegisApp {
                 ui.label(theme::muted("Benutzername", 13.0));
                 let empty = editor.entry.username.is_empty();
                 let done = done(ui.ctx(), Field::Username);
-                if field_with_copy(ui, "Benutzername kopieren", empty, done, |ui| {
+                if field_with_copy(ui, "Benutzername kopieren", empty, locked, done, |ui| {
                     ui.add(theme::input(&mut editor.entry.username));
                 }) {
                     copy = Some(Field::Username);
@@ -335,7 +347,7 @@ impl AegisApp {
         let focused = ui.memory(|m| m.has_focus(password_id));
         let empty = editor.entry.password.is_empty();
         let done = done(ui.ctx(), Field::Password);
-        if field_with_copy(ui, "Passwort kopieren", empty, done, |ui| {
+        if field_with_copy(ui, "Passwort kopieren", empty, locked, done, |ui| {
             let border = if focused { theme::ACCENT } else { theme::BORDER };
             theme::outlined(theme::SURFACE, border, 8, Margin::symmetric(14, 12)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -443,8 +455,16 @@ impl AegisApp {
 }
 
 /// Eingabefeld mit einem gleich hohen Knopf „Kopieren“ rechts daneben. Meldet einen Klick darauf.
-/// Bei leerem Feld ist der Knopf ausgegraut. `done` siehe [`copy_button`].
-fn field_with_copy(ui: &mut egui::Ui, label: &str, empty: bool, done: f32, field: impl FnOnce(&mut egui::Ui)) -> bool {
+/// Bei leerem Feld ist der Knopf ausgegraut, ebenso während der Sperre: `locked` ist ihr Anteil, der noch
+/// läuft, und erscheint als Ring um das Symbol. `done` siehe [`copy_button`].
+fn field_with_copy(
+    ui: &mut egui::Ui,
+    label: &str,
+    empty: bool,
+    locked: f32,
+    done: f32,
+    field: impl FnOnce(&mut egui::Ui),
+) -> bool {
     const GAP: f32 = 8.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = GAP;
@@ -453,7 +473,12 @@ fn field_with_copy(ui: &mut egui::Ui, label: &str, empty: bool, done: f32, field
             ui.set_width(width);
             field(ui);
         });
-        ui.add_enabled_ui(!empty, |ui| copy_button(ui, label, done)).inner
+        let button = ui.add_enabled_ui(!empty && locked == 0.0, |ui| copy_button(ui, label, done));
+        // Außerhalb des gesperrten Bereichs gezeichnet, damit der Ring nicht mit verblasst.
+        if !empty && locked > 0.0 {
+            countdown_ring(ui.painter(), button.response.rect.center(), locked);
+        }
+        button.inner
     })
     .inner
 }

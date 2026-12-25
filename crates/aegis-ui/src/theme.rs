@@ -102,6 +102,8 @@ pub fn apply(ctx: &egui::Context) {
     // Ein Feld verliert den Fokus schon beim Drücken daneben. Beim Loslassen (Vorgabe) nähme egui ihn auch dem
     // Suchfeld wieder weg, das derselbe Klick auf die Lupe in der Seitenleiste gerade öffnet.
     ctx.options_mut(|o| o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Presses);
+    // So viel Zeit darf zwischen den zwei Klicks eines Doppelklicks liegen. egui lässt nur 0,3 s.
+    ctx.options_mut(|o| o.input_options.max_double_click_delay = 0.5);
     // Die Symbole sind auf halbe Pixel genau gezeichnet. egui würde nur ihre waagerechten und senkrechten
     // Linien verschieben und sie damit verziehen.
     ctx.tessellation_options_mut(|o| o.round_line_segments_to_pixels = false);
