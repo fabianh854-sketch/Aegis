@@ -46,7 +46,17 @@ pub(super) fn lock_column(ui: &mut egui::Ui, top: f32, title: &str) -> egui::Ui 
 
 /// Name eines Eingabefelds auf einem Sperrbildschirm, linksbündig über seinem Feld.
 pub(super) fn field_label(ui: &mut egui::Ui, text: &str) {
-    ui.with_layout(Layout::top_down(Align::Min), |ui| ui.label(theme::muted(text, 13.0)));
+    field_label_with_hint(ui, text, None);
+}
+
+/// Wie [`field_label`], mit einem Hinweis am rechten Ende derselben Zeile. Er verschiebt nichts.
+pub(super) fn field_label_with_hint(ui: &mut egui::Ui, text: &str, hint: Option<&str>) {
+    let label = ui.with_layout(Layout::top_down(Align::Min), |ui| ui.label(theme::muted(text, 13.0))).inner;
+    if let Some(hint) = hint {
+        let line = Rect::from_min_size(label.rect.min, egui::vec2(320.0, label.rect.height()));
+        let right = UiBuilder::new().max_rect(line).layout(Layout::right_to_left(Align::Center));
+        ui.new_child(right).label(RichText::new(hint).size(13.0).color(theme::DANGER));
+    }
 }
 
 /// So viele Zeilen dürfen auf einem Sperrbildschirm höchstens mittig stehen.

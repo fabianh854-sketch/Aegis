@@ -5,6 +5,7 @@ mod entries;
 mod extra_key;
 mod layout;
 mod lock;
+mod login_paste;
 mod master;
 mod messages;
 mod motion;
@@ -114,11 +115,29 @@ fn change_pin_at(app: &mut AegisApp, ctx: &egui::Context, current: &str, now: In
     settle_at(app, ctx, now);
 }
 
-/// Fügt `text` in das Feld mit dieser Id ein, wie mit Strg+V.
+/// Drückt Strg+V im Feld mit dieser Id, mit `text` in der Zwischenablage.
 fn paste(app: &mut AegisApp, ctx: &egui::Context, id: &str, text: &str) {
+    let clipboard = MemoryClipboard::default();
+    *clipboard.content.borrow_mut() = Some(text.into());
+    app.clipboard = ClipboardGuard::new(Box::new(clipboard));
+    paste_key(app, ctx, id, egui::Key::V, egui::Modifiers { ctrl: true, ..egui::Modifiers::COMMAND });
+}
+
+/// Drückt im Feld mit dieser Id eine Taste zum Einfügen, auf demselben Weg wie in der echten App.
+fn paste_key(app: &mut AegisApp, ctx: &egui::Context, id: &str, key: egui::Key, modifiers: egui::Modifiers) {
     ctx.memory_mut(|m| m.request_focus(egui::Id::unique(id)));
     frame(app, ctx, Instant::now(), vec![]);
-    frame(app, ctx, Instant::now(), vec![egui::Event::Paste(text.into())]);
+    let event = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    let mut input = egui::RawInput { events: vec![event], ..Default::default() };
+    eframe::App::raw_input_hook(app, ctx, &mut input);
+    frame(app, ctx, Instant::now(), input.events);
+}
+
+/// Tippt `text` in das Feld mit dieser Id.
+fn type_into(app: &mut AegisApp, ctx: &egui::Context, id: &str, text: &str) {
+    ctx.memory_mut(|m| m.request_focus(egui::Id::unique(id)));
+    frame(app, ctx, Instant::now(), vec![]);
+    type_text(app, ctx, text);
 }
 
 /// Ein Durchlauf von egui. Bilder für die Grafikkarte wirft er weg, was egui ausdrücklich verlangt.

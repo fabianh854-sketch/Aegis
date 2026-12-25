@@ -20,8 +20,8 @@ use super::{
     },
     unlock::{retry_text, wait_notice, wait_text, UnlockKind, Unlocked},
     widgets::{
-        field_label, lock_card, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
-        LOCK_MESSAGE_GAP, LOCK_TOP,
+        field_label, field_label_with_hint, lock_card, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP,
+        LOCK_FIELD_GAP, LOCK_FORM_GAP, LOCK_MESSAGE_GAP, LOCK_TOP,
     },
     AegisApp,
 };
@@ -93,6 +93,7 @@ impl AegisApp {
         self.unlock_form.confirm.zeroize();
         self.unlock_form.pin.zeroize();
         self.unlock_form.code.zeroize();
+        self.unlock_form.paste_refused = false;
         forget_text_edits(ctx, &[UNLOCK_PASSWORD_ID, UNLOCK_CONFIRM_ID, UNLOCK_PIN_ID, UNLOCK_CODE_ID]);
         forget_shown_text(ctx); // der Notfallcode war lesbar
     }
@@ -460,10 +461,11 @@ impl AegisApp {
 
         let mut enter = false;
         if needs_pin {
-            field_label(ui, "PIN");
+            field_label_with_hint(ui, "PIN", self.paste_hint());
             let field = ui.add_enabled(waiting.is_none(), pin_input(&mut self.unlock_form.pin, UNLOCK_PIN_ID));
             if field.changed() {
                 keep_digits(&mut self.unlock_form.pin);
+                self.unlock_form.paste_refused = false;
             }
             enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.add_space(LOCK_BUTTON_GAP);

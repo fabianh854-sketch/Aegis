@@ -115,6 +115,7 @@ Die Ausgabe muss „Signature and comment signature verified“ enthalten und un
 ## Sperren und PIN
 
 - Beim Start brauchst du dein Master-Passwort. Nach dem Sperren reicht die PIN mit 6 bis 12 Ziffern, höchstens 8 Stunden lang. Bestätige sie mit Enter.
+- PIN und Master-Passwort tippst du beim Entsperren selbst ein. Einfügen ist dort gesperrt, und Aegis liest die Zwischenablage dabei nicht.
 - **Automatisch sperren:** Ohne Eingabe sperrt Aegis nach 5 Minuten, auch minimiert. In den Einstellungen kannst du 1, 3, 5, 7 oder 10 Minuten wählen und mit „Übernehmen“ bestätigen. Steht in der Einstellungsdatei etwas anderes, gelten 5 Minuten. Ganz ausschalten lässt es sich nur bis zum nächsten Start.
 - Nach je 5 falschen Eingaben wartest du, bei PIN und Master-Passwort getrennt gezählt: 60 Sekunden, 3, 10 und 30 Minuten, 2 und 8 Stunden, 1 Tag. Danach hilft statt der PIN nur noch das Master-Passwort; beim Master-Passwort bleibt es bei 1 Tag. Der Zähler des Master-Passworts übersteht einen Neustart.
 - Auch bei offenem Tresor gelten diese Wartezeiten, wenn du das Master-Passwort änderst oder damit eine neue PIN setzt. Beide Stellen zählen zusammen und löschen nie den Tresor. Falsche Eingaben der aktuellen PIN beim Ändern zählen mit denen im Sperrbildschirm zusammen.

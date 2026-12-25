@@ -212,7 +212,7 @@ impl AegisApp {
     }
 
     /// Macht aus Strg+C, Strg+X und Strg+V die Befehle für die Textfelder. Die Zwischenablage liest dabei
-    /// Aegis und nicht egui, und nur, wenn der Text auch in ein Feld kommt.
+    /// Aegis und nicht egui, und nur, wenn der Text auch in ein Feld kommt. Beim Anmelden tut er das nie.
     pub(super) fn translate_clipboard_keys(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         // Kommen bei gehaltener Taste mehrere auf einmal an, reicht einmal Lesen.
         let mut pasted: Option<Zeroizing<String>> = None;
@@ -221,6 +221,10 @@ impl AegisApp {
             let Some(mut command) = clipboard_command(key, modifiers) else { return true };
             if let egui::Event::Paste(text) = &mut command {
                 if !in_text_field(ctx) {
+                    return false;
+                }
+                if self.must_be_typed(ctx) {
+                    self.refuse_paste();
                     return false;
                 }
                 *text = pasted.get_or_insert_with(|| self.clipboard.read()).replace("\r\n", "\n");

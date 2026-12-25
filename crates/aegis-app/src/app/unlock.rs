@@ -13,14 +13,15 @@ use zeroize::{Zeroize, Zeroizing};
 use super::{
     extra_key::OLD_UNINSTALLER,
     navigation::Nav,
+    restore::Gate,
     secret_fields::{
         code_field, forget_text_edits, password_input, UNLOCK_CODE_ID, UNLOCK_CONFIRM_ID, UNLOCK_PASSWORD_ID,
         UNLOCK_PIN_ID,
     },
     status::NOT_REMEMBERED,
     widgets::{
-        field_label, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP, LOCK_FORM_GAP,
-        LOCK_MESSAGE_GAP, LOCK_TOP,
+        field_label, field_label_with_hint, lock_column, lock_text, unlock_button, LOCK_BUTTON_GAP, LOCK_FIELD_GAP,
+        LOCK_FORM_GAP, LOCK_MESSAGE_GAP, LOCK_TOP,
     },
     AegisApp,
 };
@@ -34,6 +35,8 @@ use crate::{
 const MIN_MASTER_LEN: usize = 12;
 /// Meldung für ein leicht erratbares neues Master-Passwort.
 pub(super) const GUESSABLE_MASTER: &str = "Zu leicht zu erraten – besser vier zufällige Wörter";
+/// Hinweis am Feld nach einem Versuch, PIN oder Master-Passwort beim Anmelden einzufügen.
+pub(super) const NO_PASTE: &str = "Einfügen gesperrt, bitte eintippen";
 /// Folge des letzten Versuchs, wenn das Löschen eingeschaltet ist („noch 1 Versuch, dann …“).
 const VAULT_DELETED_NEXT: &str = "wird der Tresor gelöscht";
 
@@ -54,6 +57,8 @@ pub(super) struct UnlockForm {
     pub(super) focus_pin: bool,
     /// Ebenso das Feld für das Master-Passwort.
     pub(super) focus_password: bool,
+    /// Einfügen wurde abgelehnt: Am Feld steht [`NO_PASTE`], bis wieder getippt wird.
+    pub(super) paste_refused: bool,
 }
 
 /// Womit gerade entsperrt wird.
@@ -107,13 +112,16 @@ impl AegisApp {
         ui.add_space(LOCK_FORM_GAP);
 
         let label = if first_start { "Master-Passwort (mind. 12 Zeichen)" } else { "Master-Passwort" };
-        field_label(&mut ui, label);
+        field_label_with_hint(&mut ui, label, self.paste_hint());
         let shake = self.error_shake(ui.ctx());
         let first = motion::shifted(&mut ui, 1.0, shake, |ui| {
             ui.add_enabled(enabled, password_input(&mut self.unlock_form.password, UNLOCK_PASSWORD_ID))
         });
         if enabled && std::mem::take(&mut self.unlock_form.focus_password) {
             first.request_focus();
+        }
+        if first.changed() {
+            self.unlock_form.paste_refused = false;
         }
         let mut enter = first.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
@@ -145,6 +153,7 @@ impl AegisApp {
         if self.pin_lock.is_some() && !busy && ui.add(back).clicked() {
             self.unlock_form.use_master = false;
             self.unlock_form.focus_pin = true;
+            self.unlock_form.paste_refused = false;
             self.unlock_form.password.zeroize();
             forget_text_edits(ui.ctx(), &[UNLOCK_PASSWORD_ID]);
             self.status.text.clear();
@@ -167,6 +176,28 @@ impl AegisApp {
             ui.add_space(LOCK_MESSAGE_GAP);
             lock_text(&mut ui, &text, 13.0, theme::DANGER);
         }
+    }
+
+    /// Steht der Cursor in einem Feld, in dem man sich mit PIN oder Master-Passwort anmeldet? Dort wird nur
+    /// getippt. Beim Anlegen des Tresors und beim Wiederherstellen eines Backups gilt das nicht, obwohl die
+    /// Felder dieselben Ids haben.
+    pub(super) fn must_be_typed(&self, ctx: &egui::Context) -> bool {
+        let focused = ctx.memory(|m| m.focused());
+        [UNLOCK_PIN_ID, UNLOCK_PASSWORD_ID].iter().any(|&id| focused == Some(egui::Id::unique(id)))
+            && !matches!(self.gate, Some(Gate::Form(_)))
+            && self.files.as_ref().is_ok_and(|f| f.vault.exists())
+    }
+
+    /// Einfügen beim Anmelden abgelehnt: Hinweis am Feld, das dabei einmal wackelt.
+    pub(super) fn refuse_paste(&mut self) {
+        if !std::mem::replace(&mut self.unlock_form.paste_refused, true) {
+            self.status.error_at = Some(Instant::now());
+        }
+    }
+
+    /// Hinweis neben dem Namen des Felds, nachdem Einfügen abgelehnt wurde.
+    pub(super) fn paste_hint(&self) -> Option<&'static str> {
+        self.unlock_form.paste_refused.then_some(NO_PASTE)
     }
 
     /// Feld für den Notfallcode, hier und beim Wiederherstellen. `true` nach Enter.
