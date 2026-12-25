@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use aegis_core::{Entry, Session};
 use aegis_ui::{motion, theme};
-use eframe::egui::{self, lerp, Align, FontId, Id, Layout, Margin, Rect, Stroke, StrokeKind, UiBuilder};
+use eframe::egui::{self, lerp, Align, FontId, Id, Layout, Margin, Rect, Sense, Stroke, StrokeKind, UiBuilder};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
@@ -458,9 +458,10 @@ fn field_with_copy(ui: &mut egui::Ui, label: &str, empty: bool, done: f32, field
     .inner
 }
 
-/// Zeichnet einen Eintrag als eigenes Feld und meldet einen Klick auf Stern oder „Details“. `arrived`
-/// geht von 0 bis 1, während das Feld auf einer neuen Seite von unten an seinen Platz gleitet. `area` ist
-/// der sichtbare Teil der Liste: Beim Scrollen erscheinen und verschwinden die Felder an seinem Rand.
+/// Zeichnet einen Eintrag als eigenes Feld und meldet einen Klick auf Stern oder „Details“; ein
+/// Doppelklick auf das Feld zählt wie „Details“. `arrived` geht von 0 bis 1, während das Feld auf einer
+/// neuen Seite von unten an seinen Platz gleitet. `area` ist der sichtbare Teil der Liste: Beim Scrollen
+/// erscheinen und verschwinden die Felder an seinem Rand.
 fn entry_row(ui: &mut egui::Ui, row: &Row, arrived: f32, area: Rect) -> Option<RowClick> {
     let top = ui.cursor().min;
     let full = Rect::from_min_size(top, egui::vec2(ui.available_width(), ROW_HEIGHT));
@@ -486,7 +487,13 @@ fn entry_row(ui: &mut egui::Ui, row: &Row, arrived: f32, area: Rect) -> Option<R
         // Der Rahmen liegt ganz innen, damit der Abstand stimmt.
         ui.painter().rect(rect, 10.0, fill, Stroke::new(1.0_f32, border), StrokeKind::Inside);
 
-        let mut click = None;
+        // Vor dem Inhalt angelegt, liegt die Fläche unten: Stern und „Details“ behalten ihre Klicks.
+        // Ohne `FOCUSABLE`, denn Tab und Enter öffnen über „Details“.
+        let surface = ui.interact(rect, Id::unique(("row_open", row.index)), Sense::CLICK);
+        surface.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Mit Doppelklick öffnen"));
+        // Titel und Benutzername liegen darüber und lassen sich markieren, sie melden den Doppelklick selbst.
+        let mut double = surface.double_clicked();
+
         ui.spacing_mut().item_spacing.x = 14.0;
         avatar(ui, &row.title);
         ui.vertical(|ui| {
@@ -497,13 +504,15 @@ fn entry_row(ui: &mut egui::Ui, row: &Row, arrived: f32, area: Rect) -> Option<R
             let line = ui.fonts_mut(|f| f.row_height(&FontId::proportional(13.0))) + ui.spacing().item_spacing.y;
             let space = if row.username.is_empty() { line / 2.0 } else { 0.0 };
             ui.add_space(space);
-            ui.add(egui::Label::new(theme::medium(row.title.as_str(), 15.0)).truncate());
+            double |= ui.add(egui::Label::new(theme::medium(row.title.as_str(), 15.0)).truncate()).double_clicked();
             if row.username.is_empty() {
                 ui.add_space(space);
             } else {
-                ui.add(egui::Label::new(theme::muted(row.username.as_str(), 13.0)).truncate());
+                double |=
+                    ui.add(egui::Label::new(theme::muted(row.username.as_str(), 13.0)).truncate()).double_clicked();
             }
         });
+        let mut click = double.then_some(RowClick::Details);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if icon_button(ui, Icon::Open, "Details", 32.0, false) {
                 click = Some(RowClick::Details);
