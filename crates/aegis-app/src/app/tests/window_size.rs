@@ -1,8 +1,13 @@
 //! Größe des Fensters: ziehen am Rand, und alle Ansichten im kleinsten und im größten Fenster.
 
+use std::path::PathBuf;
+
 use eframe::egui::{CursorIcon, ResizeDirection, ViewportCommand};
 
-use super::*;
+use super::{
+    super::window_size::{self, fit_axis, SizeMemory},
+    *,
+};
 
 /// Ein Durchlauf in einem Fenster dieser Größe.
 fn output_at(app: &mut AegisApp, ctx: &egui::Context, size: Vec2, events: Vec<egui::Event>) -> egui::FullOutput {
@@ -153,4 +158,99 @@ fn a_taller_window_shows_more_whole_entries() {
         });
         assert_eq!(rows.count(), expected, "bei {size:?}");
     }
+}
+
+fn size_file(app: &AegisApp) -> PathBuf {
+    app.files.as_ref().unwrap().vault.with_file_name("window.json")
+}
+
+fn frame_at(app: &mut AegisApp, ctx: &egui::Context, size: Vec2, now: Instant) {
+    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, size));
+    run_ui(ctx, egui::RawInput { screen_rect, ..Default::default() }, |ui| app.frame(ui, now));
+}
+
+#[test]
+fn a_broken_or_impossible_stored_size_never_breaks_the_window() {
+    let (app, _) = app("size-load");
+    let path = size_file(&app);
+    assert_eq!(window_size::load(&path), MIN_SIZE, "ohne Datei");
+    for (text, expected) in [
+        (r#"{"width":1000,"height":700}"#, egui::vec2(1000.0, 700.0)),
+        (r#"{"width":100000,"height":1e300}"#, MAX_SIZE),
+        (r#"{"width":-5,"height":0}"#, MIN_SIZE),
+        (r#"{"width":1000}"#, MIN_SIZE),
+        (r#"{"width":"breit","height":700}"#, MIN_SIZE),
+        ("{ kaputt", MIN_SIZE),
+        ("null", MIN_SIZE),
+    ] {
+        fs::write(&path, text).unwrap();
+        assert_eq!(window_size::load(&path), expected, "{text}");
+    }
+}
+
+#[test]
+fn a_dragged_size_is_remembered_for_the_next_start() {
+    let (mut app, ctx) = ready_to_draw("size-remember");
+    let path = size_file(&app);
+    app.window_memory = SizeMemory::new(Some(path.clone()));
+    let start = Instant::now();
+    let after = |seconds| start + Duration::from_secs(seconds);
+
+    frame_at(&mut app, &ctx, MIN_SIZE, start);
+    frame_at(&mut app, &ctx, MIN_SIZE, after(5));
+    assert!(!path.exists(), "ohne Ziehen wird nichts geschrieben");
+
+    // Bald nach dem Ziehen steht die Größe in der Datei, auch wenn Windows Aegis später einfach beendet.
+    let dragged = egui::vec2(1100.0, 720.0);
+    frame_at(&mut app, &ctx, dragged, after(10));
+    frame_at(&mut app, &ctx, dragged, after(12));
+    assert_eq!(window_size::load(&path), dragged);
+
+    // Sofort nach dem Ziehen geschlossen.
+    frame_at(&mut app, &ctx, MAX_SIZE, after(20));
+    eframe::App::on_exit(&mut app, None);
+    assert_eq!(window_size::load(&path), MAX_SIZE);
+
+    // Mit Strg und Plus vergrößert egui nur den Inhalt, nicht das Fenster.
+    ctx.set_zoom_factor(2.0);
+    frame_at(&mut app, &ctx, MAX_SIZE / 2.0, after(30));
+    eframe::App::on_exit(&mut app, None);
+    assert_eq!(window_size::load(&path), MAX_SIZE);
+}
+
+/// Auf einem kleinen Bildschirm startet das Fenster kleiner. Das darf die gewählte Größe nicht ersetzen.
+#[test]
+fn only_a_change_replaces_the_stored_size() {
+    let (mut app, ctx) = ready_to_draw("size-small-screen");
+    let path = size_file(&app);
+    let stored = r#"{"width":1280,"height":800}"#;
+    fs::write(&path, stored).unwrap();
+    app.window_memory = SizeMemory::new(Some(path.clone()));
+    let start = Instant::now();
+    let shrunk = egui::vec2(1280.0, 680.0);
+    frame_at(&mut app, &ctx, shrunk, start);
+    frame_at(&mut app, &ctx, shrunk, start + Duration::from_secs(5));
+
+    // Minimiert meldet Windows keine brauchbare Größe.
+    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(160.0, 28.0)));
+    let mut input = egui::RawInput { screen_rect, ..Default::default() };
+    input.viewports.entry(egui::ViewportId::ROOT).or_default().minimized = Some(true);
+    run_ui(&ctx, input, |ui| app.frame(ui, start + Duration::from_secs(10)));
+
+    eframe::App::on_exit(&mut app, None);
+    assert_eq!(fs::read_to_string(&path).unwrap(), stored);
+}
+
+#[test]
+fn a_restored_window_stays_on_its_screen() {
+    // Arbeitsfläche von 0 bis 1040, kleinste Länge 560.
+    let fit = |pos, len| fit_axis(pos, len, 0, 1040, 560);
+    assert_eq!(fit(100, 800), (100, 800), "passt: nichts ändern");
+    assert_eq!(fit(400, 800), (240, 800), "ragt unten hinaus: hochschieben");
+    assert_eq!(fit(-50, 800), (0, 800), "beginnt darüber: herunterschieben");
+    assert_eq!(fit(100, 1200), (0, 1040), "größer als der Bildschirm: verkleinern");
+    // Ist der Bildschirm kleiner als die kleinste Größe, bleibt es bei dieser, mit dem Anfang im Bild.
+    assert_eq!(fit_axis(100, 800, 0, 500, 560), (0, 560));
+    // Ein Bildschirm links vom ersten hat negative Koordinaten.
+    assert_eq!(fit_axis(-200, 800, -1920, 0, 560), (-800, 800));
 }

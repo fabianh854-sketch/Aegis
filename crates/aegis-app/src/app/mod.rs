@@ -30,7 +30,9 @@ use aegis_core::{KdfParams, PinLock, Session, Vault, VaultFiles};
 use aegis_ui::{icons, theme, window_buttons};
 use eframe::egui::{self, Align, Layout, Rect, UiBuilder, Vec2};
 
-pub use self::window_size::{keep_minimum, MAX_SIZE, MIN_SIZE};
+#[cfg(test)]
+use self::window_size::MIN_SIZE;
+pub use self::window_size::{initial_size, keep_minimum, keep_on_screen, MAX_SIZE};
 use self::{
     entries::{Editor, Search},
     extra_key::ExtraKeyForm,
@@ -118,6 +120,8 @@ pub struct AegisApp {
     preview: Preview,
     /// Im letzten Bild hat Windows angefangen, das Fenster größer oder kleiner zu ziehen.
     resizing: bool,
+    /// Merkt sich die gezogene Größe für den nächsten Start.
+    window_memory: window_size::SizeMemory,
     clipboard: ClipboardGuard<Box<dyn Backend>>,
     generated: Generated,
     // Einstellungen
@@ -182,6 +186,7 @@ impl Default for AegisApp {
             hidden_redraw: None,
             preview: Preview::default(),
             resizing: false,
+            window_memory: Default::default(),
             clipboard: ClipboardGuard::new(Box::new(ProcessClipboard::new(SystemClipboard))),
             generated: Generated::default(),
             settings: Settings { auto_lock: true, clear_clipboard: true },
@@ -205,6 +210,7 @@ impl AegisApp {
         app.reload_persisted();
         app.load_master_attempts();
         app.check_extra_key();
+        app.window_memory = window_size::SizeMemory::in_app_data();
         app.uninstaller_is_old = updates::uninstaller_is_old;
         app.updates.updater = updates::updater_path();
         updates::sync_registered_version();
@@ -250,6 +256,7 @@ impl AegisApp {
         self.expire_gate(ctx, idle);
         self.expire_pin(ctx, now);
         self.draw_while_hidden(ctx);
+        self.window_memory.save_when_settled(ctx, now);
 
         // Nach ein paar Sekunden gleitet jede Meldung aus der Titelleiste in das Symbol daneben.
         if !self.status.text.is_empty() && self.session.is_some() {
@@ -282,6 +289,7 @@ impl AegisApp {
         if ctx.input(|i| !i.events.is_empty()) {
             self.last_activity = now;
         }
+        self.window_memory.follow(ctx, now);
         // Ein Fenster ohne Windows-Rahmen: eigene Ecken mit Radius 12 und eigene Titelleiste.
         let mark = self
             .mark
@@ -434,5 +442,7 @@ impl eframe::App for AegisApp {
         if self.settings.clear_clipboard {
             self.clipboard.clear_now();
         }
+        // Erst danach: Die Zwischenablage zu leeren ist wichtiger.
+        self.window_memory.save();
     }
 }
