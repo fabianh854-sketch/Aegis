@@ -7,6 +7,7 @@ use eframe::egui::{
     self, Align, Align2, Color32, FontId, Galley, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder,
 };
 
+use super::{title_bar::TITLE_BAR_HEIGHT, window_size::MIN_SIZE};
 use crate::{generator, settings::LockAfter};
 
 /// Stärke der Linien in allen gezeichneten Symbolen.
@@ -18,8 +19,8 @@ pub(super) const HEADER_HEIGHT: f32 = 38.0;
 /// Zusätzlicher Abstand unter der Kopfzeile, mit dem normalen Zeilenabstand 20 px bis zum Inhalt.
 pub(super) const HEADER_GAP: f32 = 12.0;
 
-/// Abstand der Überschrift eines Sperrbildschirms zur Titelleiste. Überall gleich, damit beim Wechsel
-/// zwischen PIN, Master-Passwort und Rückfragen nichts springt.
+/// Abstand der Überschrift eines Sperrbildschirms zur Titelleiste im kleinsten Fenster. Überall gleich, damit
+/// beim Wechsel zwischen PIN, Master-Passwort und Rückfragen nichts springt.
 pub(super) const LOCK_TOP: f32 = 80.0;
 /// Abstände der Sperrbildschirme, jeweils zusätzlich zum Zeilenabstand von 8 px.
 pub(super) const LOCK_FORM_GAP: f32 = 12.0;
@@ -32,7 +33,9 @@ pub(super) const LOCK_MESSAGE_GAP: f32 = 4.0;
 /// die dafür in einer Karte stehen ([`lock_text`]).
 pub(super) fn lock_column(ui: &mut egui::Ui, top: f32, title: &str) -> egui::Ui {
     let area = ui.max_rect();
-    let min = egui::pos2(area.center().x - 160.0, area.top() + top);
+    // In einem höheren Fenster rückt alles gemeinsam tiefer und behält seinen Platz zur Mitte.
+    let taller = (area.height() - (MIN_SIZE.y - TITLE_BAR_HEIGHT)).max(0.0);
+    let min = egui::pos2(area.center().x - 160.0, area.top() + top + (taller / 2.0).round());
     let column = Rect::from_min_max(min, egui::pos2(min.x + 320.0, area.bottom()));
     let mut ui = ui.new_child(UiBuilder::new().max_rect(column).layout(Layout::top_down(Align::Center)));
     ui.spacing_mut().item_spacing.y = 8.0;
