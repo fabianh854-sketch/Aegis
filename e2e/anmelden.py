@@ -29,7 +29,7 @@ def feld(name, wert, tippen):
         if VERS=="alt":
             if weg!="Win+V" or VERLAUF: ok(f"Gegenprobe {name}, {weg}: bisher ging Einfügen", offen, alltext()[:300])
             if offen: sperre()
-            if name=="Master-Passwort": click(A,"PIN vergessen?",exact=True)
+            if offen and name=="Master-Passwort": click(A,"PIN vergessen?",exact=True)
             continue
         ok(f"{name}, {weg}: öffnet nicht", not offen, alltext()[:300]); ok(f"{name}, {weg}: Zwischenablage nicht gelesen", "--clipboard-get" not in gelesen, gelesen)
         ok(f"{name}, {weg}: kein Hinweis am Feld", "Einfügen gesperrt" not in t, t)
