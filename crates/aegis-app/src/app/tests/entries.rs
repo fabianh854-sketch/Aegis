@@ -92,6 +92,35 @@ fn favorites_open_and_unmark_the_right_entry() {
     assert_eq!(favorites(&app), [false, false]);
 }
 
+/// Ein Doppelklick auf das Feld öffnet den Eintrag, ein einfacher Klick nicht.
+#[test]
+fn a_double_click_on_a_row_opens_the_entry() {
+    let (mut app, ctx) = ready_to_draw("double-click");
+    save_entry(&mut app, "Bank");
+    app.open_editor(None);
+    let entry = &mut app.editor.as_mut().unwrap().entry;
+    (entry.title, entry.username) = ("GitHub".into(), "fabelwesen".into());
+    app.save_editor();
+    // Freie Fläche der zweiten Zeile, Titel und Benutzername.
+    let spots =
+        [egui::pos2(500.0, 218.0), text_center(&mut app, &ctx, "GitHub"), text_center(&mut app, &ctx, "fabelwesen")];
+    for spot in spots {
+        // Genug Abstand zum vorigen Klick, sonst zählt egui beide zusammen.
+        play(&mut app, &ctx, 0.5);
+        click(&mut app, &ctx, spot);
+        assert!(app.editor.is_none(), "ein einfacher Klick öffnet nichts ({spot:?})");
+        click(&mut app, &ctx, spot);
+        let editor = app.editor.take().unwrap_or_else(|| panic!("Doppelklick bei {spot:?}"));
+        assert_eq!(editor.entry.title, "GitHub");
+    }
+    // Zweimal auf den Stern schaltet nur zweimal um.
+    play(&mut app, &ctx, 0.5);
+    click(&mut app, &ctx, FIRST_STAR);
+    click(&mut app, &ctx, FIRST_STAR);
+    assert_eq!(favorites(&app), [false, false]);
+    assert!(app.editor.is_none(), "der Stern öffnet den Eintrag nicht");
+}
+
 /// Auch ein sehr langer Titel darf Stern und „Details“ nicht verdecken oder hinausschieben.
 #[test]
 fn long_titles_leave_room_for_the_star() {
