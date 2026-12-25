@@ -94,4 +94,12 @@ def x5_abrisse_und_stillstand():
 def x6_alter_updater():
     """Gegenprobe: Der echte alte Updater scheitert mit derselben Bremse."""
     anfang(r"C:\old\aegis-v0.4.4-setup.exe"); bereit(120); vor=sha(DIR/"aegis.exe"); karte(); click(A,"Jetzt aktualisieren",ctype="Button"); t=time.time(); ok("bis v0.4.6 kam nach 60 Sekunden ein Fehler", wait(lambda: json.loads((DATA/"update.json").read_text("utf-8")).get("status")=="error",200), (DATA/"update.json").read_text("utf-8")); print(f"nach {time.time()-t:.0f} s",N.log); ok("nichts ersetzt", sha(DIR/"aegis.exe")==vor)
-TEILE={"netz":[x1_langsam],"netz2":[anfang,x2_schliessen_beim_laden,x3_deinstallieren_beim_laden],"netz3":[x4_ohne_netz,x5_abrisse_und_stillstand],"netzalt":[x6_alter_updater]}
+def x7_junction():
+    """Der Update-Ordner oder etwas darin ist eine Junction: Ihr Ziel darf nie geleert werden, das Update muss trotzdem klappen."""
+    Z=Path(r"C:\t\fremd"); anfang()
+    for wo in (STAGE, STAGE/"innen"):
+        shutil.rmtree(Z,ignore_errors=True); (Z/"unter").mkdir(parents=True); (Z/"wichtig.txt").write_text("a"); (Z/"unter"/"auch.txt").write_text("b"); alter_stand(); wo.parent.mkdir(parents=True,exist_ok=True)
+        subprocess.run(["cmd","/c","mklink","/J",str(wo),str(Z)],check=True); bereit(0); pid=procs("aegis.exe")[0].pid; karte(); click(A,"Jetzt aktualisieren",ctype="Button")
+        ok(f"{wo.name}: Update klappt", wait(ist_neu,90), alltext()[:300]); ok(f"{wo.name}: Ziel der Junction unberührt", (Z/"wichtig.txt").is_file() and (Z/"unter"/"auch.txt").is_file() and len(list(Z.iterdir()))==2, [p.name for p in Z.rglob("*")])
+        ok("App startet neu", wait(lambda: [p.pid for p in procs("aegis.exe")] not in([],[pid]),30)); win(A,30); time.sleep(3); schliessen()
+TEILE={"netz":[x1_langsam],"netz2":[anfang,x2_schliessen_beim_laden,x3_deinstallieren_beim_laden],"netz3":[x4_ohne_netz,x5_abrisse_und_stillstand],"netz4":[x7_junction],"netzalt":[x6_alter_updater]}
