@@ -1,7 +1,11 @@
 //! `aegis-updater.exe`: einziges Programm von Aegis mit Netzwerkzugriff (nur über curl.exe).
 //!
 //! `--check` prüft auf Updates, schreibt `update.json` und erneuert eine veraltete Deinstallation;
-//! `--install --wait-pid <pid>` installiert ein geprüftes Update und startet Aegis neu.
+//! `--download` lädt ein Update und prüft es, während Aegis weiterläuft. Exit-Code 0: vollständig da;
+//! `--install --wait-pid <pid>` installiert das geladene Update und startet Aegis neu.
+//!
+//! Große Dateien lädt der Updater nur, solange Aegis läuft: Installer und Deinstallation könnten ihn sonst
+//! nicht ersetzen, und nach dem Schließen soll nichts unbemerkt weiterladen.
 #![windows_subsystem = "windows"]
 
 mod fetch;
@@ -19,26 +23,28 @@ use std::{
 use aegis_update::{
     installed, instance,
     instance::{Claim, InstanceLock, Role},
-    is_outdated_uninstaller, now, staging_dir, status_path, write_status, Decision, KeySet, UpdateError, UpdateStatus,
-    APP_EXE,
+    is_outdated_uninstaller, now, staging_dir, status_path, write_status, Decision, KeySet, Manifest, UpdateError,
+    UpdateStatus, APP_EXE,
 };
 
 use crate::{
     fetch::{Curl, Fetch},
-    github::{check_releases, Checked},
-    install::{cleanup_old, download_verified, replace_files, restore_missing},
+    github::{check_releases, Checked, ReleaseRef},
+    install::{cleanup_old, download_verified, is_complete, replace_files, restore_missing},
 };
 
 /// Befehl von der Kommandozeile.
 #[derive(Debug, PartialEq)]
 enum Command {
     Check,
+    Download,
     Install { wait_pid: u32 },
 }
 
 fn parse_args(args: &[String]) -> Option<Command> {
     match args {
         [c] if c == "--check" => Some(Command::Check),
+        [d] if d == "--download" => Some(Command::Download),
         [i, w, pid] if i == "--install" && w == "--wait-pid" => {
             pid.parse().ok().map(|wait_pid| Command::Install { wait_pid })
         }
@@ -81,7 +87,13 @@ fn target_dir() -> Result<PathBuf, UpdateError> {
     exe.parent().map(Path::to_path_buf).ok_or_else(|| UpdateError::Io("Programmordner unbekannt".into()))
 }
 
-fn run_check(fetch: &dyn Fetch) {
+/// Meldet das Ende von Aegis. Lief beim Start keins, oder lässt sich die Sperre nicht benutzen, dann nie.
+fn aegis_closed(lock: Option<PathBuf>) -> impl Fn() -> bool {
+    let lock = lock.filter(|path| instance::is_taken_by_anyone(path));
+    move || lock.as_deref().is_some_and(|path| !instance::is_taken_by_anyone(path))
+}
+
+fn run_check(fetch: &dyn Fetch, stopped: &dyn Fn() -> bool) {
     let target = target_dir();
     if let Ok(target) = &target {
         cleanup_old(target);
@@ -95,31 +107,79 @@ fn run_check(fetch: &dyn Fetch) {
                 let _ = uninstaller::renew(fetch, target, &checked, installed(), &is_outdated_uninstaller);
             }
         }
+        Err(_) if stopped() => {} // Aegis ist zu: niemand wartet mehr
         Err(e) => save_status(&error_status(&e, false)),
     }
 }
 
-/// Ergebnis der Installation für den Neustart.
-enum Installed {
-    /// Dateien ersetzt.
-    Updated,
+/// Ergebnis von `--download` und `--install`.
+#[derive(Debug, PartialEq)]
+enum Outcome {
+    /// Dateien geladen oder ersetzt.
+    Done,
     /// Kein (gültiges) Update mehr verfügbar; Status der erneuten Prüfung.
     NotAvailable(UpdateStatus),
 }
 
-/// Prüft erneut (update.json ist nicht vertrauenswürdig), lädt, prüft und ersetzt.
-fn install(fetch: &dyn Fetch, target: &Path) -> Result<Installed, UpdateError> {
-    cleanup_old(target);
-    let Checked { decision, releases, .. } = check_releases(fetch, installed(), &KeySet::BUILT_IN, now())?;
+/// Prüft erneut, denn `update.json` ist nicht vertrauenswürdig. `Err` innen: kein Update.
+fn find_update(fetch: &dyn Fetch, keys: &KeySet) -> Result<Result<(ReleaseRef, Manifest), UpdateStatus>, UpdateError> {
+    let Checked { decision, releases, .. } = check_releases(fetch, installed(), keys, now())?;
     let Decision::Available { manifest, .. } = decision else {
-        return Ok(Installed::NotAvailable(status_from(&decision, now())));
+        return Ok(Err(status_from(&decision, now())));
     };
-    let release = releases.iter().find(|r| r.tag == manifest.version).ok_or(UpdateError::WrongVersion)?;
-    let staging = staging_dir().ok_or_else(|| UpdateError::Io("LOCALAPPDATA fehlt".into()))?;
-    download_verified(fetch, release, &manifest, &staging)?;
-    replace_files(&staging, target, &manifest)?;
-    let _ = std::fs::remove_dir_all(&staging); // Aufräumen; die Installation ist abgeschlossen
-    Ok(Installed::Updated)
+    let release = releases.into_iter().find(|r| r.tag == manifest.version).ok_or(UpdateError::WrongVersion)?;
+    Ok(Ok((release, manifest)))
+}
+
+/// Lädt das Update nach `staging`.
+fn download(fetch: &dyn Fetch, staging: &Path, keys: &KeySet) -> Result<Outcome, UpdateError> {
+    match find_update(fetch, keys)? {
+        Ok((release, manifest)) => download_verified(fetch, &release, &manifest, staging).map(|()| Outcome::Done),
+        Err(status) => Ok(Outcome::NotAvailable(status)),
+    }
+}
+
+/// Setzt das geladene Update ein. Lädt nie selbst eine große Datei: Aegis ist dabei geschlossen, und bei
+/// langsamem Netz käme so lange niemand an seine Passwörter.
+fn install(fetch: &dyn Fetch, staging: &Path, target: &Path, keys: &KeySet) -> Result<Outcome, UpdateError> {
+    cleanup_old(target);
+    let (_, manifest) = match find_update(fetch, keys)? {
+        Ok(update) => update,
+        Err(status) => return Ok(Outcome::NotAvailable(status)),
+    };
+    if !is_complete(staging, &manifest) {
+        return Err(UpdateError::Io(
+            "Das Update ist nicht vollständig geladen. Bitte noch einmal aktualisieren.".into(),
+        ));
+    }
+    replace_files(staging, target, &manifest)?;
+    let _ = std::fs::remove_dir_all(staging); // Aufräumen; die Installation ist abgeschlossen
+    Ok(Outcome::Done)
+}
+
+fn staging() -> Result<PathBuf, UpdateError> {
+    staging_dir().ok_or_else(|| UpdateError::Io("LOCALAPPDATA fehlt".into()))
+}
+
+/// `true`: Das Update liegt geprüft bereit. Sonst steht der Grund in `update.json`.
+fn run_download(fetch: &dyn Fetch, stopped: &dyn Fn() -> bool) -> bool {
+    /// So lange braucht ein Updater höchstens, um das Ende eines gerade geschlossenen Aegis zu bemerken.
+    const PATIENCE: Duration = Duration::from_secs(5);
+    let result = staging().and_then(|staging| {
+        // Zwei zugleich schrieben sonst in denselben Ordner.
+        let lock = instance::claim_within(&staging.with_extension("lock"), Role::Update, PATIENCE);
+        if matches!(lock, Claim::Taken(_)) {
+            return Err(UpdateError::Io("Das Update wird schon geladen.".into()));
+        }
+        download(fetch, &staging, &KeySet::BUILT_IN)
+    });
+    if result == Ok(Outcome::Done) {
+        return true;
+    }
+    if !stopped() {
+        save_status(&outcome_status(&result, now()));
+    }
+    false
 }
 
 /// Startet `aegis.exe` aus dem Zielordner.
@@ -127,11 +187,11 @@ fn start_aegis(target: &Path) {
     let _ = std::process::Command::new(target.join(APP_EXE)).current_dir(target).spawn();
 }
 
-/// Status nach `--install`. Die App erkennt daran nach dem Neustart, dass der Klick nichts installiert hat.
-fn install_status(result: &Result<Installed, UpdateError>, at: u64) -> UpdateStatus {
+/// Status nach `--download` und `--install`. Die App erkennt daran, dass der Klick nichts installiert hat.
+fn outcome_status(result: &Result<Outcome, UpdateError>, at: u64) -> UpdateStatus {
     match result {
-        Ok(Installed::Updated) => UpdateStatus::None { checked_at: at },
-        Ok(Installed::NotAvailable(status)) => UpdateStatus::NotInstalled { found: Box::new(status.clone()) },
+        Ok(Outcome::Done) => UpdateStatus::None { checked_at: at },
+        Ok(Outcome::NotAvailable(status)) => UpdateStatus::NotInstalled { found: Box::new(status.clone()) },
         Err(e) => UpdateStatus::Error { checked_at: at, message: e.to_string(), during_install: true },
     }
 }
@@ -166,8 +226,8 @@ fn run_install(fetch: &dyn Fetch, wait_pid: u32) {
             during_install: true,
         });
     };
-    let result = install(fetch, &target);
-    save_status(&install_status(&result, now()));
+    let result = staging().and_then(|staging| install(fetch, &staging, &target, &KeySet::BUILT_IN));
+    save_status(&outcome_status(&result, now()));
     // Nach einem Abbruch mitten im Ersetzen fehlt aegis.exe womöglich: alte Datei zurückholen.
     restore_missing(&target);
     drop(lock); // sonst hielte das neue Aegis das Update für noch nicht fertig
@@ -205,9 +265,16 @@ mod wait {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let closed = aegis_closed(instance::lock_path());
     match parse_args(&args) {
-        Some(Command::Check) => run_check(&Curl),
-        Some(Command::Install { wait_pid }) => run_install(&Curl, wait_pid),
+        Some(Command::Check) => run_check(&Curl { stop: &closed }, &closed),
+        Some(Command::Download) => {
+            if !run_download(&Curl { stop: &closed }, &closed) {
+                std::process::exit(1);
+            }
+        }
+        // Hier ist Aegis zu, und der Updater hält die Sperre selbst.
+        Some(Command::Install { wait_pid }) => run_install(&Curl { stop: &|| false }, wait_pid),
         None => std::process::exit(2),
     }
 }
@@ -224,6 +291,7 @@ mod tests {
     #[test]
     fn parse_args_accepts_only_known_commands() {
         assert_eq!(parse_args(&args(&["--check"])), Some(Command::Check));
+        assert_eq!(parse_args(&args(&["--download"])), Some(Command::Download));
         assert_eq!(parse_args(&args(&["--install", "--wait-pid", "1234"])), Some(Command::Install { wait_pid: 1234 }));
         for bad in [
             &[][..],
@@ -232,6 +300,7 @@ mod tests {
             &["--install", "--wait-pid", "abc"],
             &["--install", "--wait-pid", "-1"],
             &["--check", "--extra"],
+            &["--download", "https://evil.example"],
             &["--wait-pid", "1", "--install"],
             &["https://evil.example"],
         ] {
@@ -268,14 +337,57 @@ mod tests {
     }
 
     #[test]
+    fn only_the_download_step_loads_program_files() {
+        let (key, mut fetch, root) = (Key::new(), FakeFetch::default(), temp_dir("schritte"));
+        // `find_update` nimmt die echte Uhrzeit: ein Manifest, das jetzt gilt.
+        let mut manifest = test_manifest("99.0.0");
+        manifest.issued_at = now() - 1;
+        manifest.expires_at = manifest.issued_at + aegis_update::VALIDITY_SECS;
+        let entry = publish_manifest(&mut fetch, &key, "v99.0.0", &manifest);
+        set_releases(&mut fetch, vec![entry]);
+        let public = key.public();
+        let (main, staging, target) = ([public.as_str()], root.join("update"), root.join("ziel"));
+        let keys = KeySet { main: &main, serial: 0, recovery: &[] };
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join(APP_EXE), b"alt").unwrap();
+
+        // Ohne geladenes Update bleibt alles beim Alten, statt bei geschlossenem Aegis lange zu laden.
+        let counting = CountingFetch::new(&fetch);
+        let early = install(&counting, &staging, &target, &keys);
+        assert!(early.unwrap_err().to_string().contains("nicht vollständig geladen"));
+        assert!(counting.requested(APP_EXE).is_empty());
+        assert_eq!(std::fs::read(target.join(APP_EXE)).unwrap(), b"alt");
+
+        assert_eq!(download(&counting, &staging, &keys), Ok(Outcome::Done));
+        assert_eq!(std::fs::read(target.join(APP_EXE)).unwrap(), b"alt", "Laden ersetzt noch nichts");
+        assert_eq!(install(&counting, &staging, &target, &keys), Ok(Outcome::Done));
+        assert_eq!(std::fs::read(target.join(APP_EXE)).unwrap(), APP);
+        assert_eq!(counting.requested(APP_EXE).len(), 1, "nur einmal geladen");
+        assert!(!staging.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn closing_aegis_is_noticed() {
+        let path = temp_dir("geschlossen").join(instance::LOCK_NAME);
+        assert!(!aegis_closed(Some(path.clone()))(), "ohne Aegis gestartet: nie abbrechen");
+        assert!(!aegis_closed(None)());
+        let Claim::Mine(aegis) = instance::claim(&path, Role::App) else { panic!("frei") };
+        let closed = aegis_closed(Some(path));
+        assert!(!closed());
+        drop(aegis);
+        assert!(closed());
+    }
+
+    #[test]
     fn install_without_update_is_marked_with_what_was_found() {
         let found = UpdateStatus::Unconfirmed { checked_at: 7 };
         assert_eq!(
-            install_status(&Ok(Installed::NotAvailable(found.clone())), 8),
+            outcome_status(&Ok(Outcome::NotAvailable(found.clone())), 8),
             UpdateStatus::NotInstalled { found: Box::new(found) }
         );
         // Nach einem gelungenen Update gibt es nichts zu melden.
-        assert_eq!(install_status(&Ok(Installed::Updated), 8), UpdateStatus::None { checked_at: 8 });
+        assert_eq!(outcome_status(&Ok(Outcome::Done), 8), UpdateStatus::None { checked_at: 8 });
     }
 
     #[test]

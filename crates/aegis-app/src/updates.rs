@@ -3,7 +3,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
 };
 
 use aegis_update::{is_outdated_uninstaller, UpdateStatus, UNINSTALLER, UNINSTALL_KEY, UPDATER_EXE};
@@ -115,8 +115,18 @@ pub fn banner_for(status: Option<&UpdateStatus>) -> Banner {
     }
 }
 
-pub const UPDATE_NOTE: &str = "Aegis wird kurz geschlossen, aktualisiert und danach neu gestartet.";
+pub const UPDATE_NOTE: &str = "Aegis lädt das Update und startet danach neu.";
 pub const SECURITY_NOTE: &str = "Diese Version schließt eine Sicherheitslücke. Bitte jetzt aktualisieren.";
+
+/// Während des Ladens, auf der Karte und dem Startbildschirm.
+pub const LOADING: &str = "Update wird geladen…";
+pub const LOADING_CARD_NOTE: &str =
+    "Bei langsamem Internet kann das dauern. Danach startet Aegis neu. Du kannst dieses \
+                                     Feld schließen und weiterarbeiten, solange Aegis geöffnet bleibt.";
+pub const LOADING_SPLASH_NOTE: &str = "Das kann etwas dauern, danach startet Aegis neu.";
+/// Fertig geladen, während niemand darauf gewartet hat.
+pub const LOADED: &str = "Update geladen";
+pub const LOADED_NOTE: &str = "Zum Installieren startet Aegis kurz neu.";
 
 /// Erklärung unter der Überschrift der Update-Karte; `None`, wenn es keinen Hinweis gibt.
 pub fn banner_note(banner: &Banner) -> Option<String> {
@@ -224,17 +234,32 @@ pub fn sync_registered_version() {
     }
 }
 
-pub fn spawn_check(updater: &Path) -> std::io::Result<()> {
-    spawn(updater, &["--check".to_string()])
+/// Fragt nach einem gestarteten Updater: `None`, solange er läuft, danach ob er Erfolg gemeldet hat.
+pub type Finished = Box<dyn FnMut() -> Option<bool>>;
+
+pub fn spawn_check(updater: &Path) -> std::io::Result<Finished> {
+    spawn(updater, &["--check".to_string()]).map(finished)
+}
+
+/// Lädt das Update, während Aegis weiterläuft. Endet Aegis, hört auch der Updater damit auf.
+pub fn spawn_download(updater: &Path) -> std::io::Result<Finished> {
+    spawn(updater, &["--download".to_string()]).map(finished)
+}
+
+fn finished(mut updater: Child) -> Finished {
+    Box::new(move || match updater.try_wait() {
+        Ok(status) => status.map(|s| s.success()),
+        Err(_) => Some(false),
+    })
 }
 
 /// `--install --wait-pid <eigene PID>`: der Updater wartet, bis diese App beendet ist.
 pub fn spawn_install(updater: &Path) -> std::io::Result<()> {
-    spawn(updater, &["--install".to_string(), "--wait-pid".to_string(), std::process::id().to_string()])
+    spawn(updater, &["--install".to_string(), "--wait-pid".to_string(), std::process::id().to_string()]).map(drop)
 }
 
 /// Startet den Updater direkt (keine Shell, kein PATH) und wartet nicht auf ihn.
-fn spawn(updater: &Path, args: &[String]) -> std::io::Result<()> {
+fn spawn(updater: &Path, args: &[String]) -> std::io::Result<Child> {
     let mut command = Command::new(updater);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
@@ -242,7 +267,7 @@ fn spawn(updater: &Path, args: &[String]) -> std::io::Result<()> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: kein Konsolenfenster
     }
-    command.spawn().map(drop)
+    command.spawn()
 }
 
 #[cfg(test)]

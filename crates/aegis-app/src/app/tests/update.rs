@@ -5,7 +5,7 @@ use aegis_update::UpdateStatus;
 use super::*;
 use crate::app::{
     status::{ERROR_VISIBLE_FOR, STATUS_VISIBLE_FOR},
-    update_check::UpdatePoll,
+    update_check::{Download, UpdatePoll},
 };
 
 /// Mitte des Update-Symbols, eingeklappt über „Sperren“ und im Sperrbildschirm unten links.
@@ -18,7 +18,7 @@ fn update_check_is_announced_only_once() {
     let count = |texts: &[String], text: &str| texts.iter().filter(|t| *t == text).count();
     let search = |app: &mut AegisApp| {
         app.set_status(updates::CHECKING_NOTICE, false);
-        app.updates.poll = Some(UpdatePoll::start(1, true));
+        app.updates.poll = Some(UpdatePoll::start(1, true, running()));
     };
 
     // Wie der Klick auf „Jetzt suchen“: Das Symbol dreht sich nur, der Text steht in der Titelleiste.
@@ -185,7 +185,7 @@ fn a_late_click_on_skip_never_starts_the_update() {
         let (mut app, ctx) = ready_to_draw(&format!("splash-{security}"));
         app.lock(&ctx);
         app.updates.splash = Some(Splash { shown_at: Instant::now() });
-        app.updates.poll = Some(UpdatePoll::start(aegis_update::now(), false));
+        app.updates.poll = Some(UpdatePoll::start(aegis_update::now(), false, running()));
         let searching = drawn(&mut app, &ctx);
         let skip = place(&searching, "Überspringen");
         let mouse = |app: &mut AegisApp, pressed| {
@@ -217,4 +217,137 @@ fn a_late_click_on_skip_never_starts_the_update() {
         }
         assert!(app.updates.splash.is_none() && app.status.text.is_empty());
     }
+}
+
+/// Ein Updater, der noch arbeitet.
+fn running() -> updates::Finished {
+    Box::new(|| None)
+}
+
+const NOT_STARTED: &str = "Updater konnte nicht gestartet werden";
+
+/// Offener Tresor, in dem v9.9.9 gerade lädt. Der Updater endet, sobald in der Zelle ein Ergebnis steht.
+/// Weil es keinen echten gibt, zeigt sich ein Neustart an der Meldung [`NOT_STARTED`].
+fn downloading(name: &str) -> (AegisApp, egui::Context, std::rc::Rc<std::cell::Cell<Option<bool>>>) {
+    let (mut app, ctx) = ready_to_draw(name);
+    let version = "9.9.9".parse().unwrap();
+    app.finish_check(UpdateStatus::Available { checked_at: 1, version, security: false }, false);
+    app.status.text.clear();
+    let result = std::rc::Rc::new(std::cell::Cell::new(None));
+    let probe = result.clone();
+    app.updates.download = Some(Download::start("9.9.9".into(), Box::new(move || probe.get())));
+    (app, ctx, result)
+}
+
+/// Der Durchlauf so viele Sekunden später, in dem der Updater wieder gefragt wird.
+fn later(app: &mut AegisApp, ctx: &egui::Context, secs: u64) {
+    frame(app, ctx, Instant::now() + Duration::from_secs(secs), vec![]);
+}
+
+#[test]
+fn aegis_stays_usable_while_an_update_loads() {
+    let (mut app, ctx, result) = downloading("load-usable");
+    click(&mut app, &ctx, UPDATE_SYMBOL);
+    let texts = drawn_texts(&mut app, &ctx);
+    assert!(has(&texts, "Update wird geladen…") && !has(&texts, "Jetzt aktualisieren"), "{texts:?}");
+    press(&mut app, &ctx, egui::Key::Escape);
+    save_entry(&mut app, "Beim Laden angelegt");
+    drawn_texts(&mut app, &ctx);
+
+    // Die Karte ist zu: Fertig geladen reißt niemanden aus der Arbeit.
+    result.set(Some(true));
+    later(&mut app, &ctx, 2);
+    assert!(app.session.is_some());
+    assert_eq!(app.status.short, "Update geladen");
+    app.status.text.clear();
+
+    // Neu gestartet wird erst auf Klick.
+    app.editor = None;
+    click(&mut app, &ctx, UPDATE_SYMBOL);
+    assert!(app.session.is_some());
+    let restart = text_center(&mut app, &ctx, "Jetzt neu starten");
+    click(&mut app, &ctx, restart);
+    assert!(app.status.text.starts_with(NOT_STARTED), "{}", app.status.text);
+}
+
+#[test]
+fn whoever_waits_at_the_open_card_needs_no_second_click() {
+    let (mut app, ctx, result) = downloading("load-wait");
+    click(&mut app, &ctx, UPDATE_SYMBOL);
+    later(&mut app, &ctx, 1);
+    assert_eq!(app.status.text, "", "lädt noch");
+    result.set(Some(true));
+    later(&mut app, &ctx, 2);
+    assert!(app.status.text.starts_with(NOT_STARTED), "{}", app.status.text);
+}
+
+#[test]
+fn a_loading_update_survives_locking_without_restarting() {
+    let (mut app, ctx, result) = downloading("load-lock");
+    click(&mut app, &ctx, UPDATE_SYMBOL);
+    app.lock(&ctx);
+    result.set(Some(true));
+    later(&mut app, &ctx, 2);
+    assert_eq!(app.status.text, "", "mitten in der Passworteingabe startet nichts neu");
+    click(&mut app, &ctx, UPDATE_SYMBOL_LOCKED);
+    assert!(has(&drawn_texts(&mut app, &ctx), "Jetzt neu starten"));
+}
+
+#[test]
+fn the_start_screen_waits_for_the_update_or_lets_you_in() {
+    for wait in [true, false] {
+        let (mut app, ctx, result) = downloading(&format!("load-splash-{wait}"));
+        app.lock(&ctx);
+        app.updates.splash = Some(Splash { shown_at: Instant::now() });
+        let shapes = drawn(&mut app, &ctx);
+        place(&shapes, "Update wird geladen…");
+        assert!(visible_text(&shapes, "Jetzt aktualisieren").is_empty());
+        if !wait {
+            click(&mut app, &ctx, place(&shapes, "Weiter zu Aegis").center());
+            assert!(app.updates.splash.is_none());
+        }
+        result.set(Some(true));
+        later(&mut app, &ctx, 2);
+        assert_eq!(app.status.text.starts_with(NOT_STARTED), wait, "{}", app.status.text);
+    }
+}
+
+#[test]
+fn a_failed_download_says_why_and_can_be_repeated() {
+    let (mut app, ctx, _) = downloading("load-failed");
+    app.updates.splash = Some(Splash { shown_at: Instant::now() });
+    let message = "Netzwerkfehler: Verbindung abgebrochen (curl-Code 18)".to_string();
+    app.download_failed(Some(UpdateStatus::Error { checked_at: 1, message: message.clone(), during_install: true }));
+    assert!(app.updates.download.is_none() && app.updates.splash.is_none());
+    click(&mut app, &ctx, UPDATE_SYMBOL);
+    assert!(has(&drawn_texts(&mut app, &ctx), &message));
+    assert!(app.messages.texts().iter().any(|t| t.contains(&message)));
+    let read = text_center(&mut app, &ctx, "Verstanden");
+    click(&mut app, &ctx, read);
+    click(&mut app, &ctx, UPDATE_SYMBOL);
+    assert!(has(&drawn_texts(&mut app, &ctx), "Jetzt aktualisieren"));
+
+    // Beim Laden stellte sich heraus, dass es kein Update mehr gibt.
+    let (mut app, _, _) = downloading("load-gone");
+    app.download_failed(Some(UpdateStatus::NotInstalled { found: Box::new(UpdateStatus::None { checked_at: 1 }) }));
+    assert_eq!(app.updates.status, Some(UpdateStatus::None { checked_at: 1 }));
+    // Abgestürzt, ohne etwas zu melden.
+    let (mut app, _, _) = downloading("load-crash");
+    app.download_failed(None);
+    assert!(app.updates.install_failure.is_some());
+}
+
+#[test]
+fn a_slow_check_is_awaited_until_the_updater_ends() {
+    let (mut app, ctx) = ready_to_draw("slow-check");
+    let start = Instant::now();
+    let done = std::rc::Rc::new(std::cell::Cell::new(None));
+    let probe = done.clone();
+    app.updates.poll = Some(UpdatePoll::start(u64::MAX, true, Box::new(move || probe.get())));
+    app.poll_update_status(&ctx, start + Duration::from_secs(5 * 60));
+    assert!(app.updates.poll.is_some(), "bei langsamem Netz dauert es länger");
+    done.set(Some(true));
+    app.poll_update_status(&ctx, start + Duration::from_secs(5 * 60 + 1));
+    assert!(app.updates.poll.is_none());
+    assert_eq!(app.status.text, updates::CHECK_TIMEOUT_NOTICE);
 }

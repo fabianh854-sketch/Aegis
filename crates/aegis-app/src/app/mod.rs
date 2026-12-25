@@ -262,6 +262,7 @@ impl AegisApp {
         }
 
         self.poll_update_status(ctx, now);
+        self.poll_download(ctx, now);
         self.advance_splash(ctx, now);
         self.poll_unlock_tasks(ctx, now);
         self.poll_extra_key(ctx, now);
@@ -295,7 +296,8 @@ impl AegisApp {
 
             let banner = updates::select_banner(self.updates.install_failure.as_deref(), self.updates.status.as_ref());
             let status = self.updates.status.as_ref();
-            let badge = UpdateBadge::new(&banner, self.updates.poll.is_some(), status, self.updates.dismissed);
+            let (checking, dismissed) = (self.updates.poll.is_some(), self.updates.dismissed);
+            let badge = UpdateBadge::new(&banner, checking, status, dismissed, self.updates.download.as_ref());
             // Beim Formular des Sperrbildschirms muss nicht stehen, was das Symbol schon zeigt.
             if !unlocked && badge.says(&self.status.text) {
                 self.status.text.clear();

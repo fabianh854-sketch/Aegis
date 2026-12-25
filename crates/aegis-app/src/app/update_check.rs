@@ -10,12 +10,15 @@ use aegis_update::UpdateStatus;
 use eframe::egui::{self, Align, Layout, Rect, UiBuilder, ViewportCommand};
 
 use super::{messages::Level, title_bar::app_version, update_symbol::UpdateNotice, widgets::unlock_button, AegisApp};
-use crate::updates::{self, Banner};
+use crate::updates::{self, Banner, Finished};
 
 /// Wie oft die Statusdatei des Updaters während einer Prüfung gelesen wird.
 const UPDATE_POLL_EVERY: Duration = Duration::from_millis(500);
-/// So lange wird höchstens auf das Ergebnis der Update-Prüfung gewartet.
-const UPDATE_POLL_FOR: Duration = Duration::from_secs(2 * 60);
+/// So lange wird höchstens auf das Ergebnis der Update-Prüfung gewartet. Meist endet das Warten früher, nämlich
+/// mit dem Updater; bei sehr langsamem Netz braucht er ein paar Minuten.
+const UPDATE_POLL_FOR: Duration = Duration::from_secs(30 * 60);
+/// Wie oft nachgesehen wird, ob ein Update fertig geladen ist.
+const DOWNLOAD_POLL_EVERY: Duration = Duration::from_millis(250);
 /// So lange bleibt der Startbildschirm mindestens stehen, damit er nicht nur aufblitzt.
 const SPLASH_MIN: Duration = Duration::from_millis(900);
 /// Spätestens dann geht es zum Entsperren; die Prüfung läuft im Hintergrund weiter.
@@ -32,6 +35,8 @@ pub(super) struct Updates {
     pub(super) dismissed: bool,
     /// Die Karte neben dem Update-Symbol ist offen.
     pub(super) open: bool,
+    /// Ein Update, das gerade lädt oder schon bereitliegt.
+    pub(super) download: Option<Download>,
     /// Wo das Update-Symbol in diesem Durchlauf steht, falls es eins gibt.
     pub(super) spot: Option<Rect>,
     /// „Aktualisieren“ hat nichts installiert: steht nach dem Neustart kurz neben dem Update-Symbol.
@@ -50,12 +55,35 @@ pub(super) struct UpdatePoll {
     next_read: Instant,
     /// „Jetzt nach Updates suchen“: auch „kein Update“ und Fehler melden (die Startprüfung bleibt still).
     manual: bool,
+    updater: Finished,
 }
 
 impl UpdatePoll {
-    pub(super) fn start(started_at: u64, manual: bool) -> Self {
+    pub(super) fn start(started_at: u64, manual: bool, updater: Finished) -> Self {
         let now = Instant::now();
-        Self { started_at, give_up_at: now + UPDATE_POLL_FOR, next_read: now + UPDATE_POLL_EVERY, manual }
+        Self { started_at, give_up_at: now + UPDATE_POLL_FOR, next_read: now + UPDATE_POLL_EVERY, manual, updater }
+    }
+}
+
+/// Ein Update nach dem Klick auf „Jetzt aktualisieren“. Aegis bleibt dabei offen und benutzbar.
+pub(super) struct Download {
+    pub(super) version: String,
+    /// `None`: Alle Dateien liegen geprüft bereit.
+    updater: Option<Finished>,
+    next_look: Instant,
+}
+
+impl Download {
+    pub(super) fn start(version: String, updater: Finished) -> Self {
+        Self { version, updater: Some(updater), next_look: Instant::now() }
+    }
+
+    pub(super) fn loaded(&mut self) {
+        self.updater = None;
+    }
+
+    pub(super) fn is_loading(&self) -> bool {
+        self.updater.is_some()
     }
 }
 
@@ -133,6 +161,7 @@ impl AegisApp {
             })
             .id();
         let offer = self.offered_update();
+        let loading = self.updates.download.as_ref().is_some_and(Download::is_loading);
 
         let column = Rect::from_center_size(ui.max_rect().center(), egui::vec2(320.0, 420.0));
         let link = Rect::from_min_size(egui::pos2(column.left(), column.top() + 356.0), egui::vec2(320.0, 17.0));
@@ -146,21 +175,19 @@ impl AegisApp {
         ui.add_space(20.0);
 
         // Nur was sich ändert, blendet sich neu ein.
-        let opacity = motion::appear(ui.ctx(), egui::Id::unique("splash_offer"), offer.is_some());
+        let opacity = motion::appear(ui.ctx(), egui::Id::unique("splash_offer"), (offer.is_some(), loading));
         ui.multiply_opacity(opacity);
         let mut action = None;
         match offer {
+            _ if loading => {
+                working(&mut ui, updates::LOADING);
+                ui.label(theme::muted(updates::LOADING_SPLASH_NOTE, 13.0));
+                if splash_link(&mut ui, link, "Weiter zu Aegis") {
+                    action = Some(BannerAction::Continue);
+                }
+            }
             None => {
-                let text = "Suche nach Updates…";
-                ui.horizontal(|ui| {
-                    // Spinner und Text zusammen mittig: Breite vorher bekannt machen.
-                    let font = egui::FontId::proportional(13.0);
-                    let text_width = ui.painter().layout_no_wrap(text.to_owned(), font, theme::MUTED).size().x;
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.add_space((ui.available_width() - text_width - 14.0 - 8.0) / 2.0);
-                    ui.add(egui::Spinner::new().size(14.0).color(theme::MUTED));
-                    ui.label(theme::muted(text, 13.0));
-                });
+                working(&mut ui, updates::CHECKING_NOTICE);
                 if splash_link(&mut ui, link, "Überspringen") {
                     action = Some(BannerAction::Continue);
                 }
@@ -194,16 +221,19 @@ impl AegisApp {
             .clone()
             .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "Updater nicht gefunden"))?;
         let started_at = aegis_update::now();
-        updates::spawn_check(&updater)?;
-        self.updates.poll = Some(UpdatePoll::start(started_at, manual));
+        let updater = updates::spawn_check(&updater)?;
+        self.updates.poll = Some(UpdatePoll::start(started_at, manual, updater));
         Ok(())
     }
 
-    /// Liest regelmäßig die Statusdatei, bis ein Ergebnis dieser Prüfung da ist (höchstens 2 Minuten).
+    /// Liest regelmäßig die Statusdatei, bis ein Ergebnis dieser Prüfung da ist oder der Updater ohne eins endet.
     pub(super) fn poll_update_status(&mut self, ctx: &egui::Context, now: Instant) {
         let Some(poll) = &mut self.updates.poll else { return };
+        let mut ended = false;
         if now >= poll.next_read {
             poll.next_read = now + UPDATE_POLL_EVERY;
+            // Vor dem Lesen fragen: Was der Updater kurz vor seinem Ende schreibt, zählt noch.
+            ended = (poll.updater)().is_some();
             let fresh = aegis_update::status_path()
                 .and_then(|path| aegis_update::read_status(&path))
                 .filter(|status| updates::is_fresh(status, poll.started_at));
@@ -213,7 +243,7 @@ impl AegisApp {
                 return;
             }
         }
-        if now >= poll.give_up_at {
+        if ended || now >= poll.give_up_at {
             let manual = poll.manual;
             self.updates.poll = None;
             if manual {
@@ -270,8 +300,76 @@ impl AegisApp {
         self.warn("Updater startet nicht", format!("Updater konnte nicht gestartet werden: {reason}"));
     }
 
-    /// „Aktualisieren“: sperrt, startet den Updater und schließt die App, damit er sie ersetzen kann.
+    /// „Jetzt aktualisieren“: lädt das Update im Hintergrund. Liegt es schon bereit, startet Aegis neu.
     pub(super) fn install_update(&mut self, ctx: &egui::Context) {
+        match &self.updates.download {
+            Some(download) if download.is_loading() => return,
+            Some(_) => return self.restart_for_update(ctx),
+            None => {}
+        }
+        let Some((version, _)) = self.offered_update() else { return };
+        let started = match &self.updates.updater {
+            Some(updater) => updates::spawn_download(updater).map_err(|e| e.to_string()),
+            None => Err("nicht gefunden".to_string()),
+        };
+        match started {
+            Ok(updater) => {
+                self.updates.install_failure = None;
+                self.updates.download = Some(Download::start(version, updater));
+                ctx.request_repaint();
+            }
+            Err(reason) => {
+                self.updates.open = false;
+                self.updater_not_started(&reason);
+            }
+        }
+    }
+
+    /// Sieht nach, ob das Update geladen ist. Wer vor der offenen Karte oder dem Startbildschirm wartet, bekommt
+    /// es sofort; sonst bleibt es liegen, bis er neu starten will.
+    pub(super) fn poll_download(&mut self, ctx: &egui::Context, now: Instant) {
+        let Some(download) = &mut self.updates.download else { return };
+        let Some(updater) = &mut download.updater else { return };
+        if now < download.next_look {
+            ctx.request_repaint_after(download.next_look.saturating_duration_since(now));
+            return;
+        }
+        download.next_look = now + DOWNLOAD_POLL_EVERY;
+        match updater() {
+            None => ctx.request_repaint_after(DOWNLOAD_POLL_EVERY),
+            Some(true) => {
+                download.loaded();
+                if self.updates.open || self.updates.splash.is_some() {
+                    self.restart_for_update(ctx);
+                } else if self.session.is_some() {
+                    let text = format!("Update auf v{} geladen. {}", download.version, updates::LOADED_NOTE);
+                    self.report(updates::LOADED, text, Level::Done);
+                }
+            }
+            Some(false) => {
+                let status = aegis_update::status_path().and_then(|path| aegis_update::read_status(&path));
+                self.download_failed(status);
+            }
+        }
+    }
+
+    /// Der Updater hat nichts geladen. `status` ist, was er dazu geschrieben hat.
+    pub(super) fn download_failed(&mut self, status: Option<UpdateStatus>) {
+        self.updates.download = None;
+        self.updates.splash = None;
+        let message = match status {
+            Some(UpdateStatus::NotInstalled { found }) => return self.report_nothing_installed(*found),
+            Some(UpdateStatus::Error { message, during_install: true, .. }) => message,
+            _ => "Der Updater wurde unerwartet beendet.".to_string(),
+        };
+        self.warn("Update fehlgeschlagen", format!("Update fehlgeschlagen: {message}"));
+        self.updates.install_failure = Some(message);
+    }
+
+    /// Sperrt, startet den Updater und schließt die App, damit er sie durch das geladene Update ersetzen kann.
+    fn restart_for_update(&mut self, ctx: &egui::Context) {
+        self.updates.download = None;
+        self.updates.open = false;
         let Some(updater) = self.updates.updater.clone() else {
             self.updater_not_started("nicht gefunden");
             return;
@@ -284,6 +382,19 @@ impl AegisApp {
             Err(e) => self.updater_not_started(&e.to_string()),
         }
     }
+}
+
+/// Drehender Kreis und Text, zusammen mittig.
+fn working(ui: &mut egui::Ui, text: &str) {
+    ui.horizontal(|ui| {
+        // Breite vorher bekannt machen.
+        let font = egui::FontId::proportional(13.0);
+        let text_width = ui.painter().layout_no_wrap(text.to_owned(), font, theme::MUTED).size().x;
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.add_space((ui.available_width() - text_width - 14.0 - 8.0) / 2.0);
+        ui.add(egui::Spinner::new().size(14.0).color(theme::MUTED));
+        ui.label(theme::muted(text, 13.0));
+    });
 }
 
 /// Link unten auf dem Startbildschirm, immer an derselben Stelle `rect`. Eigene Id: egui verbindet

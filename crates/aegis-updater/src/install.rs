@@ -8,7 +8,7 @@ use std::{
 use aegis_update::{sha256_hex, FileEntry, Manifest, UpdateError, APP_EXE, UPDATER_EXE};
 
 use crate::{
-    fetch::Fetch,
+    fetch::{Fetch, Size},
     github::{is_allowed_url, ReleaseRef},
 };
 
@@ -48,7 +48,10 @@ fn remove_if_exists(path: &Path) -> Result<(), UpdateError> {
     }
 }
 
-/// Lädt alle Dateien des Manifests nach `staging`; jede Datei wird vor dem Schreiben per SHA-256 geprüft.
+/// Lädt nach `staging`, was vom Manifest dort noch fehlt; jede Datei wird vor dem Schreiben per SHA-256 geprüft.
+///
+/// Eine fertige Datei bleibt auch dann liegen, wenn die nächste scheitert: So muss sie bei langsamem Netz nicht
+/// noch einmal geladen werden. Alles andere in `staging` verschwindet.
 pub fn download_verified(
     fetch: &dyn Fetch,
     release: &ReleaseRef,
@@ -58,30 +61,50 @@ pub fn download_verified(
     if release.tag != manifest.version {
         return Err(UpdateError::WrongVersion);
     }
-    // Frischer Staging-Ordner: keine Reste früherer Versuche.
-    match fs::remove_dir_all(staging) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io_err("Staging-Ordner leeren", e)),
-        _ => {}
-    }
+    keep_only_verified(staging, manifest)?;
     fs::create_dir_all(staging).map_err(|e| io_err("Staging-Ordner anlegen", e))?;
 
-    let result = manifest.files.iter().try_for_each(|entry| {
+    manifest.files.iter().try_for_each(|entry| {
         let name = checked_name(entry)?;
+        if verify_file(&staging.join(name), entry).is_ok() {
+            return Ok(());
+        }
         let url = release
             .assets
             .get(name)
             .filter(|url| is_allowed_url(url))
             .ok_or_else(|| UpdateError::BadFormat(format!("{name} fehlt im Release")))?;
-        let data = fetch.get(url)?;
+        let data = fetch.get(url, Size::Large)?;
         if sha256_hex(&data) != entry.sha256 {
             return Err(UpdateError::Hash(name.to_string()));
         }
         fs::write(staging.join(name), &data).map_err(|e| io_err(&format!("{name} speichern"), e))
-    });
-    if result.is_err() {
-        let _ = fs::remove_dir_all(staging); // Aufräumen; der eigentliche Fehler geht an den Aufrufer
+    })
+}
+
+/// Liegen alle Dateien des Manifests geprüft in `staging`?
+pub fn is_complete(staging: &Path, manifest: &Manifest) -> bool {
+    manifest.files.iter().all(|entry| checked_name(entry).is_ok_and(|n| verify_file(&staging.join(n), entry).is_ok()))
+}
+
+/// Entfernt aus `staging` alles außer den Dateien, deren Prüfsumme zum Manifest passt.
+fn keep_only_verified(staging: &Path, manifest: &Manifest) -> Result<(), UpdateError> {
+    let failed = |e| io_err("Staging-Ordner leeren", e);
+    let entries = match fs::read_dir(staging) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries.map_err(failed)?,
+    };
+    for item in entries {
+        let item = item.map_err(failed)?;
+        let path = item.path();
+        let wanted = manifest.files.iter().find(|entry| item.file_name() == entry.name.as_str());
+        if item.file_type().map_err(failed)?.is_dir() {
+            fs::remove_dir_all(&path).map_err(failed)?;
+        } else if !wanted.is_some_and(|entry| verify_file(&path, entry).is_ok()) {
+            fs::remove_file(&path).map_err(failed)?;
+        }
     }
-    result
+    Ok(())
 }
 
 /// Eine in Schritt 3 von [`replace_files`] bearbeitete Datei, für das Zurückrollen.
@@ -259,6 +282,36 @@ mod tests {
         let result = download_verified(&fetch, &release("v0.2.0"), &test_manifest("0.2.0"), &staging);
         assert!(matches!(result, Err(UpdateError::Hash(_))), "{result:?}");
         assert!(!staging.join("aegis-updater.exe").exists(), "ungeprüfte Datei darf nicht liegen bleiben");
+    }
+
+    #[test]
+    fn a_failed_download_keeps_only_what_was_verified() {
+        let mut fetch = FakeFetch::default();
+        publish(&mut fetch, &Key::new(), "v0.2.0");
+        let updater = asset_url("v0.2.0", "aegis-updater.exe");
+        let data = fetch.files.remove(&updater).unwrap();
+        let staging = temp_dir("download-rest").join("staging");
+        let manifest = test_manifest("0.2.0");
+        assert!(download_verified(&fetch, &release("v0.2.0"), &manifest, &staging).is_err());
+        assert!(!is_complete(&staging, &manifest));
+
+        // Beim nächsten Versuch zählt die Prüfsumme, nicht der Name; Fremdes verschwindet.
+        fetch.files.insert(updater, data);
+        fs::write(staging.join("aegis-updater.exe"), b"halb").unwrap();
+        fs::write(staging.join("fremd.exe"), APP).unwrap();
+        fs::create_dir(staging.join("ordner")).unwrap();
+        let counting = CountingFetch::new(&fetch);
+        download_verified(&counting, &release("v0.2.0"), &manifest, &staging).unwrap();
+        assert!(counting.requested("aegis.exe").is_empty(), "die fertige Datei wird nicht noch einmal geladen");
+        assert_eq!(counting.requested("aegis-updater.exe").len(), 1);
+        assert!(is_complete(&staging, &manifest));
+        assert_eq!(fs::read_dir(&staging).unwrap().count(), 2);
+
+        // Nach dem Laden vertauscht: gilt nicht mehr als fertig und wird ersetzt.
+        fs::write(staging.join("aegis.exe"), b"vertauscht").unwrap();
+        assert!(!is_complete(&staging, &manifest));
+        download_verified(&fetch, &release("v0.2.0"), &manifest, &staging).unwrap();
+        assert_eq!(fs::read(staging.join("aegis.exe")).unwrap(), APP);
     }
 
     #[test]

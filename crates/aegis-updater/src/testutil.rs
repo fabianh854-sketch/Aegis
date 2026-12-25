@@ -15,7 +15,7 @@ use aegis_update::{
 use serde_json::{json, Value};
 
 use crate::{
-    fetch::Fetch,
+    fetch::{Fetch, Size},
     github::{DOWNLOAD_PREFIX, RELEASES_URL},
 };
 
@@ -30,7 +30,7 @@ pub struct FakeFetch {
 }
 
 impl Fetch for FakeFetch {
-    fn get(&self, url: &str) -> Result<Vec<u8>, UpdateError> {
+    fn get(&self, url: &str, _: Size) -> Result<Vec<u8>, UpdateError> {
         self.files.get(url).cloned().ok_or_else(|| UpdateError::Network(format!("404: {url}")))
     }
 }
@@ -54,9 +54,9 @@ impl<'a> CountingFetch<'a> {
 }
 
 impl Fetch for CountingFetch<'_> {
-    fn get(&self, url: &str) -> Result<Vec<u8>, UpdateError> {
+    fn get(&self, url: &str, size: Size) -> Result<Vec<u8>, UpdateError> {
         self.urls.borrow_mut().push(url.to_string());
-        self.inner.get(url)
+        self.inner.get(url, size)
     }
 }
 
@@ -122,7 +122,11 @@ pub fn release_entry(tag: &str, draft: bool, prerelease: bool, assets: &[(&str, 
 
 /// Veröffentlicht ein vollständiges, mit `key` signiertes Release im Fake-Netz.
 pub fn publish(fetch: &mut FakeFetch, key: &Key, tag: &str) -> Value {
-    let manifest = serde_json::to_vec(&test_manifest(tag.trim_start_matches('v'))).unwrap();
+    publish_manifest(fetch, key, tag, &test_manifest(tag.trim_start_matches('v')))
+}
+
+pub fn publish_manifest(fetch: &mut FakeFetch, key: &Key, tag: &str, manifest: &Manifest) -> Value {
+    let manifest = serde_json::to_vec(manifest).unwrap();
     let sig = key.sign(&manifest);
     let files = [
         (MANIFEST_NAME, manifest),
