@@ -51,7 +51,7 @@ fn remove_if_exists(path: &Path) -> Result<(), UpdateError> {
 /// Lädt nach `staging`, was vom Manifest dort noch fehlt; jede Datei wird vor dem Schreiben per SHA-256 geprüft.
 ///
 /// Eine fertige Datei bleibt auch dann liegen, wenn die nächste scheitert: So muss sie bei langsamem Netz nicht
-/// noch einmal geladen werden. Alles andere in `staging` verschwindet.
+/// noch einmal geladen werden. Liegt in `staging` irgendetwas anderes, beginnt es mit einem leeren Ordner.
 pub fn download_verified(
     fetch: &dyn Fetch,
     release: &ReleaseRef,
@@ -61,7 +61,13 @@ pub fn download_verified(
     if release.tag != manifest.version {
         return Err(UpdateError::WrongVersion);
     }
-    keep_only_verified(staging, manifest)?;
+    if verified_files(staging, manifest).is_none() {
+        // Ist `staging` oder etwas darin eine Verknüpfung, entfernt das nur sie, nie ihr Ziel.
+        match fs::remove_dir_all(staging) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io_err("Staging-Ordner leeren", e)),
+            _ => {}
+        }
+    }
     fs::create_dir_all(staging).map_err(|e| io_err("Staging-Ordner anlegen", e))?;
 
     manifest.files.iter().try_for_each(|entry| {
@@ -82,29 +88,27 @@ pub fn download_verified(
     })
 }
 
-/// Liegen alle Dateien des Manifests geprüft in `staging`?
+/// Liegen alle Dateien des Manifests geprüft in `staging` und sonst nichts?
 pub fn is_complete(staging: &Path, manifest: &Manifest) -> bool {
-    manifest.files.iter().all(|entry| checked_name(entry).is_ok_and(|n| verify_file(&staging.join(n), entry).is_ok()))
+    verified_files(staging, manifest) == Some(manifest.files.len())
 }
 
-/// Entfernt aus `staging` alles außer den Dateien, deren Prüfsumme zum Manifest passt.
-fn keep_only_verified(staging: &Path, manifest: &Manifest) -> Result<(), UpdateError> {
-    let failed = |e| io_err("Staging-Ordner leeren", e);
-    let entries = match fs::read_dir(staging) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        entries => entries.map_err(failed)?,
-    };
-    for item in entries {
-        let item = item.map_err(failed)?;
-        let path = item.path();
-        let wanted = manifest.files.iter().find(|entry| item.file_name() == entry.name.as_str());
-        if item.file_type().map_err(failed)?.is_dir() {
-            fs::remove_dir_all(&path).map_err(failed)?;
-        } else if !wanted.is_some_and(|entry| verify_file(&path, entry).is_ok()) {
-            fs::remove_file(&path).map_err(failed)?;
-        }
+/// Anzahl der Dateien in `staging`, wenn es ein echter Ordner ist und nur normale Dateien enthält, deren Prüfsumme
+/// zum Manifest passt. Sonst `None`; Verknüpfungen und Junctions zählen weder als Ordner noch als Datei.
+fn verified_files(staging: &Path, manifest: &Manifest) -> Option<usize> {
+    if !fs::symlink_metadata(staging).ok()?.is_dir() {
+        return None;
     }
-    Ok(())
+    let mut count = 0;
+    for item in fs::read_dir(staging).ok()? {
+        let item = item.ok()?;
+        let entry = manifest.files.iter().find(|entry| item.file_name() == entry.name.as_str())?;
+        if !item.file_type().ok()?.is_file() || verify_file(&item.path(), entry).is_err() {
+            return None;
+        }
+        count += 1;
+    }
+    Some(count)
 }
 
 /// Eine in Schritt 3 von [`replace_files`] bearbeitete Datei, für das Zurückrollen.
@@ -295,23 +299,82 @@ mod tests {
         assert!(download_verified(&fetch, &release("v0.2.0"), &manifest, &staging).is_err());
         assert!(!is_complete(&staging, &manifest));
 
-        // Beim nächsten Versuch zählt die Prüfsumme, nicht der Name; Fremdes verschwindet.
+        // Beim nächsten Versuch fehlt nur noch die zweite.
         fetch.files.insert(updater, data);
-        fs::write(staging.join("aegis-updater.exe"), b"halb").unwrap();
-        fs::write(staging.join("fremd.exe"), APP).unwrap();
-        fs::create_dir(staging.join("ordner")).unwrap();
         let counting = CountingFetch::new(&fetch);
         download_verified(&counting, &release("v0.2.0"), &manifest, &staging).unwrap();
         assert!(counting.requested("aegis.exe").is_empty(), "die fertige Datei wird nicht noch einmal geladen");
         assert_eq!(counting.requested("aegis-updater.exe").len(), 1);
         assert!(is_complete(&staging, &manifest));
-        assert_eq!(fs::read_dir(&staging).unwrap().count(), 2);
+    }
 
-        // Nach dem Laden vertauscht: gilt nicht mehr als fertig und wird ersetzt.
-        fs::write(staging.join("aegis.exe"), b"vertauscht").unwrap();
-        assert!(!is_complete(&staging, &manifest));
+    #[test]
+    fn anything_unexpected_in_staging_starts_over() {
+        let mut fetch = FakeFetch::default();
+        publish(&mut fetch, &Key::new(), "v0.2.0");
+        let manifest = test_manifest("0.2.0");
+        let staging = temp_dir("download-fremd").join("staging");
+        let spoil: [fn(&Path); 3] = [
+            |dir| fs::write(dir.join("aegis.exe"), b"vertauscht").unwrap(),
+            |dir| fs::write(dir.join("fremd.exe"), APP).unwrap(),
+            |dir| fs::create_dir(dir.join("ordner")).unwrap(),
+        ];
+        for spoil in spoil {
+            download_verified(&fetch, &release("v0.2.0"), &manifest, &staging).unwrap();
+            assert!(is_complete(&staging, &manifest));
+            spoil(&staging);
+            assert!(!is_complete(&staging, &manifest));
+        }
         download_verified(&fetch, &release("v0.2.0"), &manifest, &staging).unwrap();
-        assert_eq!(fs::read(staging.join("aegis.exe")).unwrap(), APP);
+        assert_eq!(fs::read_dir(&staging).unwrap().count(), 2);
+    }
+
+    /// Verknüpfung auf einen Ordner; unter Windows eine Junction, die braucht keine besonderen Rechte.
+    fn link_dir(target: &Path, link: &Path) {
+        #[cfg(windows)]
+        {
+            let mut mklink = std::process::Command::new(r"C:\Windows\System32\cmd.exe");
+            mklink.args(["/c", "mklink", "/J"]).arg(link).arg(target).stdout(std::process::Stdio::null());
+            assert!(mklink.status().unwrap().success(), "mklink /J fehlgeschlagen");
+        }
+        #[cfg(not(windows))]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        assert!(link.join("wichtig.txt").is_file() && fs::symlink_metadata(link).unwrap().is_symlink());
+    }
+
+    #[test]
+    fn cleaning_up_never_follows_a_link() {
+        let mut fetch = FakeFetch::default();
+        publish(&mut fetch, &Key::new(), "v0.2.0");
+        let manifest = test_manifest("0.2.0");
+        let root = temp_dir("download-link");
+        let (foreign, staging) = (root.join("fremd"), root.join("staging"));
+        fs::create_dir_all(foreign.join("ordner")).unwrap();
+        for file in ["wichtig.txt", "ordner/auch.txt"] {
+            fs::write(foreign.join(file), b"bleibt").unwrap();
+        }
+
+        let assert_replaced = || {
+            download_verified(&fetch, &release("v0.2.0"), &manifest, &staging).unwrap();
+            assert!(is_complete(&staging, &manifest));
+            assert!(!fs::symlink_metadata(&staging).unwrap().is_symlink());
+            assert_eq!(fs::read(foreign.join("wichtig.txt")).unwrap(), b"bleibt");
+            assert_eq!(fs::read(foreign.join("ordner/auch.txt")).unwrap(), b"bleibt");
+            assert_eq!(fs::read_dir(&foreign).unwrap().count(), 2, "nichts dazugekommen");
+        };
+        link_dir(&foreign, &staging);
+        assert_replaced();
+        // Auch eine Verknüpfung im Ordner verschwindet, ohne ihr Ziel anzufassen.
+        link_dir(&foreign, &staging.join("ordner"));
+        assert_replaced();
+
+        // Selbst wenn dort die richtigen Dateien liegen, gilt nur ein echter Ordner.
+        let real = root.join("echt");
+        fs::rename(&staging, &real).unwrap();
+        fs::write(real.join("wichtig.txt"), b"x").unwrap();
+        link_dir(&real, &staging);
+        fs::remove_file(real.join("wichtig.txt")).unwrap();
+        assert!(!is_complete(&staging, &manifest));
     }
 
     #[test]
