@@ -1,5 +1,6 @@
 # Teil „gemerkt“: Aegis startet in der zuletzt gezogenen Größe (window.json). Braucht groesse.py.
 import ctypes, json, struct, time
+from drv import DATA
 import win32api, win32con, win32gui
 WJ=DATA/"window.json"; u32=ctypes.windll.user32
 def datei():
