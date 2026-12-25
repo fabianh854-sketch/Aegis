@@ -26,6 +26,8 @@ use crate::{
 /// Seitenlänge des Knopfs, so hoch wie die Einträge der Seitenleiste.
 pub(super) const SYMBOL_SIZE: f32 = 36.0;
 const CARD_WIDTH: f32 = 312.0;
+/// Text neben dem Symbol in der aufgeklappten Seitenleiste. Den Stand zeigen Symbol und Karte.
+const LABEL: &str = "Update";
 
 /// Was das Symbol über Updates zeigt.
 #[derive(Debug, Hash, PartialEq)]
@@ -108,18 +110,6 @@ impl UpdateBadge {
             Self::Stale => "Update-Status nicht bestätigt",
             Self::Rejected => "Update nicht verifiziert",
             Self::InstallFailed => "Update fehlgeschlagen",
-        }
-    }
-
-    /// Beschreibung neben dem Symbol in der aufgeklappten Seitenleiste; kurz genug für deren Breite.
-    fn label(&self) -> &'static str {
-        match self {
-            Self::Unknown => "Stand unbekannt",
-            Self::CheckFailed => "Prüfung fehlgeschlagen",
-            Self::Security { .. } => "Sicherheitsupdate",
-            Self::Stale => "Nicht bestätigt",
-            Self::Rejected => "Nicht verifiziert",
-            _ => self.title(),
         }
     }
 
@@ -231,7 +221,7 @@ impl AegisApp {
             painter.with_clip_rect(spot.intersect(painter.clip_rect())).text(
                 egui::pos2(spot.left() + SYMBOL_SIZE, spot.center().y),
                 Align2::LEFT_CENTER,
-                badge.label(),
+                LABEL,
                 FontId::proportional(14.0),
                 color.gamma_multiply(open),
             );
