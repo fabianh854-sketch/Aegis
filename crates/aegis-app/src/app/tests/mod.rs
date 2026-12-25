@@ -13,6 +13,7 @@ mod restore;
 mod scroll;
 mod settings_page;
 mod update;
+mod window_size;
 
 use std::{fs, time::Duration};
 

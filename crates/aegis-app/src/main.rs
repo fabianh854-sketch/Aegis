@@ -15,7 +15,7 @@ mod task;
 mod updates;
 
 use aegis_ui::{icons, theme};
-use app::AegisApp;
+use app::{keep_minimum, AegisApp, MAX_SIZE, MIN_SIZE};
 use clipboard::SystemClipboard;
 use eframe::egui;
 use single_instance::Start;
@@ -47,11 +47,13 @@ fn main() -> eframe::Result {
         }
     };
     let options = eframe::NativeOptions {
-        // Größe und Rahmen wie im Entwurf: 880 × 560, eigene Titelleiste, runde Ecken.
+        // Rahmen wie im Entwurf: eigene Titelleiste, runde Ecken. Die kleinste Größe setzt `keep_minimum`.
         viewport: egui::ViewportBuilder::default()
             .with_title("Aegis")
-            .with_inner_size([880.0, 560.0])
-            .with_resizable(false)
+            .with_inner_size(MIN_SIZE)
+            .with_max_inner_size(MAX_SIZE)
+            // Maximiert ginge das Fenster über `MAX_SIZE` hinaus, und winit schnitte den Inhalt ab.
+            .with_maximize_button(false)
             .with_decorations(false)
             .with_transparent(true)
             .with_icon(icons::app_icon()),
@@ -68,6 +70,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             theme::init(cc);
+            keep_minimum(cc);
             Ok(Box::new(AegisApp::new()))
         }),
     )

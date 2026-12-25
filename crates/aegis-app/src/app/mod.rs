@@ -19,6 +19,7 @@ mod unlock;
 mod update_check;
 mod update_symbol;
 mod widgets;
+mod window_size;
 
 use std::{
     path::PathBuf,
@@ -29,6 +30,7 @@ use aegis_core::{KdfParams, PinLock, Session, Vault, VaultFiles};
 use aegis_ui::{icons, theme, window_buttons};
 use eframe::egui::{self, Align, Layout, Rect, UiBuilder, Vec2};
 
+pub use self::window_size::{keep_minimum, MAX_SIZE, MIN_SIZE};
 use self::{
     entries::{Editor, Search},
     extra_key::ExtraKeyForm,
@@ -114,6 +116,8 @@ pub struct AegisApp {
     hidden_redraw: Option<HiddenRedraw>,
     /// Was Taskleiste, Alt+Tab und Win+Tab vom Fenster zeigen.
     preview: Preview,
+    /// Im letzten Bild hat Windows angefangen, das Fenster größer oder kleiner zu ziehen.
+    resizing: bool,
     clipboard: ClipboardGuard<Box<dyn Backend>>,
     generated: Generated,
     // Einstellungen
@@ -177,6 +181,7 @@ impl Default for AegisApp {
             forget_frames: 0,
             hidden_redraw: None,
             preview: Preview::default(),
+            resizing: false,
             clipboard: ClipboardGuard::new(Box::new(ProcessClipboard::new(SystemClipboard))),
             generated: Generated::default(),
             settings: Settings { auto_lock: true, clear_clipboard: true },
@@ -366,6 +371,7 @@ impl AegisApp {
             if self.session.is_some() {
                 self.messages_list(ctx, title_rect);
             }
+            self.resizing |= window_size::resize_edges(ui, app_rect);
         });
         self.protect_copied_text(ctx);
 
@@ -397,6 +403,9 @@ impl eframe::App for AegisApp {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         ignore_foreign_text(input);
+        if std::mem::take(&mut self.resizing) {
+            window_size::release_mouse(ctx, input);
+        }
         self.translate_clipboard_keys(ctx, input);
     }
 
