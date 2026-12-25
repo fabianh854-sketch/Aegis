@@ -11,6 +11,8 @@ use crate::app::{
 /// Mitte des Update-Symbols, eingeklappt über „Sperren“ und im Sperrbildschirm unten links.
 const UPDATE_SYMBOL: Pos2 = egui::pos2(28.0, 468.0);
 const UPDATE_SYMBOL_LOCKED: Pos2 = egui::pos2(28.0, 514.0);
+/// Höhe seiner Zeile in der aufgeklappten Seitenleiste, deren Zeilen enger stehen.
+const UPDATE_ROW_OPEN_Y: f32 = 476.0;
 
 #[test]
 fn update_check_is_announced_only_once() {
@@ -350,4 +352,24 @@ fn a_slow_check_is_awaited_until_the_updater_ends() {
     app.poll_update_status(&ctx, start + Duration::from_secs(5 * 60 + 1));
     assert!(app.updates.poll.is_none());
     assert_eq!(app.status.text, updates::CHECK_TIMEOUT_NOTICE);
+}
+
+#[test]
+fn the_open_sidebar_names_the_update_symbol() {
+    let (mut app, ctx) = ready_to_draw("update-label");
+    let found = |app: &mut AegisApp| {
+        let texts = placed_texts(app, &ctx, Instant::now()).into_iter();
+        texts.filter(|(t, _)| t == "Update").map(|(_, rect)| rect).collect::<Vec<_>>()
+    };
+    assert_eq!(found(&mut app), [], "eingeklappt nur das Symbol");
+    app.sidebar_open = true;
+    let [label] = found(&mut app)[..] else { panic!("„Update“ fehlt") };
+    assert!((label.center().y - UPDATE_ROW_OPEN_Y).abs() < 2.0, "{label:?}");
+
+    // Auch ein Klick auf den Text öffnet die Karte mit dem Stand.
+    app.finish_check(UpdateStatus::None { checked_at: 1 }, false);
+    app.status.text.clear();
+    assert!(!has(&drawn_texts(&mut app, &ctx), "Aegis ist aktuell"));
+    click(&mut app, &ctx, label.center());
+    assert!(has(&drawn_texts(&mut app, &ctx), "Aegis ist aktuell"));
 }

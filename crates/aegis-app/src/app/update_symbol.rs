@@ -1,5 +1,5 @@
-//! Update-Symbol in der Seitenleiste über „Sperren“ und die Karte, die es beim Klick zeigt.
-//! Das Symbol zeigt nur den Stand. Eine Installation startet erst der Knopf in der Karte.
+//! Update-Symbol in der Seitenleiste über „Sperren“, aufgeklappt mit Beschreibung, und die Karte, die es
+//! beim Klick zeigt. Das Symbol zeigt nur den Stand. Eine Installation startet erst der Knopf in der Karte.
 
 use std::time::Instant;
 
@@ -26,6 +26,8 @@ use crate::{
 /// Seitenlänge des Knopfs, so hoch wie die Einträge der Seitenleiste.
 pub(super) const SYMBOL_SIZE: f32 = 36.0;
 const CARD_WIDTH: f32 = 312.0;
+/// Text neben dem Symbol in der aufgeklappten Seitenleiste. Den Stand zeigen Symbol und Karte.
+const LABEL: &str = "Update";
 
 /// Was das Symbol über Updates zeigt.
 #[derive(Debug, Hash, PartialEq)]
@@ -162,22 +164,31 @@ impl AegisApp {
             error: notice.error,
             opacity: fade_in(ui.ctx(), now, notice.since),
             leaving: egui::emath::easing::cubic_in_out(leaving),
-            goal: spot.center(),
+            goal: symbol_center(spot),
         };
         let end = egui::pos2(ui.max_rect().right(), spot.bottom());
         let area = Rect::from_min_max(spot.right_top() + egui::vec2(6.0, 0.0), end);
         status_line(ui, area, Layout::left_to_right(Align::Center), line);
     }
 
-    /// Das Symbol an der Stelle `spot`; ein Klick öffnet oder schließt die Karte.
-    pub(super) fn update_symbol(&mut self, ui: &mut egui::Ui, spot: Rect, badge: &UpdateBadge, now: Instant) {
+    /// Das Symbol links in `spot`, bei `open` > 0 mit Beschreibung daneben wie in den anderen Zeilen der
+    /// Seitenleiste. Ein Klick irgendwo in `spot` öffnet oder schließt die Karte.
+    pub(super) fn update_symbol(
+        &mut self,
+        ui: &mut egui::Ui,
+        spot: Rect,
+        open: f32,
+        badge: &UpdateBadge,
+        now: Instant,
+    ) {
         let response = ui.interact(spot, Id::unique("update_symbol"), Sense::click());
         let enabled = ui.is_enabled();
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("Updates: {}", badge.summary()))
         });
         let over = motion::hover_of(ui, &response);
-        let lit = over.max(motion::switch(ui.ctx(), response.id.with("open"), self.updates.open));
+        let card = motion::switch(ui.ctx(), response.id.with("open"), self.updates.open);
+        let lit = over.max(card);
         let color = match badge {
             UpdateBadge::Update { .. } | UpdateBadge::Loaded { .. } => theme::ACCENT,
             UpdateBadge::Security { .. } => theme::DANGER,
@@ -192,7 +203,8 @@ impl AegisApp {
         // Ein neuer Stand blendet sich ein, statt aufzublitzen.
         let opacity = motion::appear(ui.ctx(), response.id.with("badge"), badge);
         let mut painter = ui.painter().clone();
-        painter.rect_filled(spot, 8.0, theme::SURFACE_HI.gamma_multiply(lit));
+        // Beim Überfahren wie die anderen Zeilen, bei offener Karte wie die gewählte.
+        painter.rect_filled(spot, 8.0, motion::mix(theme::SURFACE, theme::SURFACE_HI, card).gamma_multiply(lit));
         painter.multiply_opacity(opacity);
         if calls {
             painter.rect_filled(spot, 8.0, color.gamma_multiply(0.18));
@@ -204,7 +216,16 @@ impl AegisApp {
             0.0
         };
         let arrived = self.updates.notice.as_ref().and_then(|n| n.arrived);
-        draw_symbol(&painter, spot.center(), badge, color, turn, pulse(ui.ctx(), now, arrived));
+        draw_symbol(&painter, symbol_center(spot), badge, color, turn, pulse(ui.ctx(), now, arrived));
+        if open > 0.0 {
+            painter.with_clip_rect(spot.intersect(painter.clip_rect())).text(
+                egui::pos2(spot.left() + SYMBOL_SIZE, spot.center().y),
+                Align2::LEFT_CENTER,
+                LABEL,
+                FontId::proportional(14.0),
+                color.gamma_multiply(open),
+            );
+        }
 
         if enabled {
             self.updates.spot = Some(spot);
@@ -317,6 +338,11 @@ impl AegisApp {
             None
         })
     }
+}
+
+/// Mitte der Zeichnung: auf einer Höhe mit den Symbolen der anderen Zeilen.
+fn symbol_center(spot: Rect) -> Pos2 {
+    egui::pos2(spot.left() + SYMBOL_SIZE / 2.0, spot.center().y)
 }
 
 fn offer(ui: &mut egui::Ui, later: bool) -> Option<BannerAction> {
