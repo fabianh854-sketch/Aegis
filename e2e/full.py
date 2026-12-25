@@ -457,8 +457,8 @@ def u3_klick_ohne_update():
     st=DATA/"settings.json"; d=json.loads(st.read_text("utf-8")) if st.is_file() else {}; d["check_updates_on_start"]=False; st.write_text(json.dumps(d),"utf-8")
     shutil.copy(NEU+r"\aegis-updater.exe", DIR/"aegis-updater.exe"); pid=procs("aegis.exe")[0].pid; vor=sha(DIR/"aegis.exe")
     click(A,"Updates: Update auf",ctype="Button"); time.sleep(1); click(A,"Jetzt aktualisieren",ctype="Button")
-    T="Kein Update installiert: Aegis ist aktuell"; da=find(A,T,40) is not None; shot("nichts-installiert"); ok("Aegis bleibt dabei offen", [p.pid for p in procs("aegis.exe")]==[pid])
-    ok("neben dem Update-Symbol steht, dass nichts installiert wurde", da, alltext()); ok("und verschwindet nach ein paar Sekunden im Symbol", wait(lambda: T not in alltext(),8)); shot("nichts-installiert-danach"); ok("Dateien unverändert", sha(DIR/"aegis.exe")==vor)
+    ok("die offene Karte zeigt, dass es nichts Neueres gibt", has(A,"Updates: Aegis ist aktuell",40) and "Zuletzt geprüft" in alltext() and "Jetzt aktualisieren" not in alltext(), alltext()); shot("nichts-installiert"); ok("Aegis bleibt dabei offen", [p.pid for p in procs("aegis.exe")]==[pid]); keyboard.send_keys("{ESC}"); time.sleep(.6)
+    ok("Dateien unverändert", sha(DIR/"aegis.exe")==vor)
     s=json.loads((DATA/"update.json").read_text("utf-8")); ok("update.json nennt das Ergebnis der Prüfung", s.get("found",{}).get("status")=="none", s)
     ok("Symbol zeigt denselben Stand", find(A,"Updates: Aegis ist aktuell",5,exact=True,ctype="Button") is not None, alltext()); ok("Tresor ist noch offen", has(A,"Neuer Eintrag",20), alltext()); close_all()
 # ---- Lücken 19 bis 21, neu in v0.4.3
