@@ -323,6 +323,20 @@ pub(super) fn copy_button(ui: &mut egui::Ui, label: &str, done: f32) -> bool {
     response.on_hover_text(label).clicked()
 }
 
+/// Ring um das Symbol eines gesperrten Knopfs, der gegen den Uhrzeigersinn abläuft. `left` ist der Anteil
+/// der Zeit, der noch bleibt, von 1 (voller Ring) bis 0.
+pub(super) fn countdown_ring(painter: &egui::Painter, c: Pos2, left: f32) {
+    const RADIUS: f32 = 14.0;
+    const STEPS: f32 = 48.0;
+    let steps = (STEPS * left).ceil().max(1.0);
+    let points = (0..=steps as usize).map(|i| {
+        // Von oben aus im Uhrzeigersinn.
+        let angle = std::f32::consts::TAU * (left * i as f32 / steps - 0.25);
+        c + RADIUS * egui::vec2(angle.cos(), angle.sin())
+    });
+    painter.add(egui::Shape::line(points.collect(), Stroke::new(1.75_f32, theme::ACCENT)));
+}
+
 fn square_button(ui: &mut egui::Ui, button: theme::Button, label: &str, size: f32) -> egui::Response {
     let response = ui.add_sized(egui::Vec2::splat(size), button.min_size(egui::Vec2::ZERO));
     let enabled = ui.is_enabled();

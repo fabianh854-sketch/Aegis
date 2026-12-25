@@ -121,6 +121,53 @@ fn a_double_click_on_a_row_opens_the_entry() {
     assert!(app.editor.is_none(), "der Stern öffnet den Eintrag nicht");
 }
 
+/// Zwischen den zwei Klicks darf eine halbe Sekunde liegen.
+#[test]
+fn a_slow_double_click_still_opens_the_entry() {
+    let (mut app, ctx) = ready_to_draw("double-click-slow");
+    save_entry(&mut app, "Bank");
+    let free = egui::pos2(500.0, 150.0);
+    for (pause, opens) in [(0.6, false), (0.4, true)] {
+        play(&mut app, &ctx, 0.6);
+        click(&mut app, &ctx, free);
+        play(&mut app, &ctx, pause);
+        click(&mut app, &ctx, free);
+        assert_eq!(app.editor.is_some(), opens, "{pause} s Pause");
+    }
+}
+
+/// Ein Doppelklick auf „Details“ trifft beim zweiten Mal „Benutzername kopieren“. Deshalb sind die
+/// Kopierknöpfe kurz nach dem Öffnen gesperrt.
+#[test]
+fn copy_buttons_wait_after_an_entry_is_opened() {
+    let (mut app, ctx) = ready_to_draw("copy-lock");
+    let clipboard = MemoryClipboard::default();
+    app.clipboard = ClipboardGuard::new(Box::new(clipboard.clone()));
+    app.open_editor(None);
+    let entry = &mut app.editor.as_mut().unwrap().entry;
+    (entry.title, entry.username, entry.password) = ("Bank".into(), "max.muster".into(), "Sehr-Geheim-7".into());
+    app.save_editor();
+
+    // Die Mitte von „Details“ liegt auch auf dem Knopf, der gleich darunter erscheint.
+    let details = egui::pos2(816.0, 157.0);
+    click(&mut app, &ctx, details);
+    click(&mut app, &ctx, details);
+    let [username, password] = copy_buttons(&mut app, &ctx);
+    assert!(username.contains(details), "der zweite Klick lag auf dem Knopf: {username:?}");
+    assert_eq!(*clipboard.content.borrow(), None);
+
+    play(&mut app, &ctx, 1.0);
+    for button in [username, password] {
+        click(&mut app, &ctx, button.center());
+        assert_eq!(*clipboard.content.borrow(), None, "nach gut einer Sekunde noch gesperrt");
+    }
+    play(&mut app, &ctx, 0.5);
+    for (button, text) in [(username, "max.muster"), (password, "Sehr-Geheim-7")] {
+        click(&mut app, &ctx, button.center());
+        assert_eq!(clipboard.content.borrow().as_deref(), Some(text));
+    }
+}
+
 /// Auch ein sehr langer Titel darf Stern und „Details“ nicht verdecken oder hinausschieben.
 #[test]
 fn long_titles_leave_room_for_the_star() {
