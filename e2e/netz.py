@@ -25,7 +25,12 @@ class Netz:
                 if s.schnitt and e["n"]>s.schnitt: e["ab"]=True; break
         except OSError: pass
         finally:
-            s.offen-=1; [x.close() for x in (c,z) if x]
+            s.offen-=1
+            for x in (c,z):
+                if x:
+                    try: x.shutdown(2)  # sonst bleibt die Verbindung offen, solange hin() noch darauf wartet
+                    except OSError: pass
+                    x.close()
     def hin(s,c,z):
         try:
             while d:=c.recv(8192): z.sendall(d)
