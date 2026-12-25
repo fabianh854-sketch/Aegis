@@ -355,54 +355,21 @@ fn a_slow_check_is_awaited_until_the_updater_ends() {
 }
 
 #[test]
-fn the_open_sidebar_describes_the_update_symbol() {
+fn the_open_sidebar_names_the_update_symbol() {
     let (mut app, ctx) = ready_to_draw("update-label");
-    let version = || "9.9.9".parse().unwrap();
-    // Alles links vom Inhalt, was auf der Höhe des Symbols steht.
-    let row = |app: &mut AegisApp| {
+    let found = |app: &mut AegisApp| {
         let texts = placed_texts(app, &ctx, Instant::now()).into_iter();
-        let in_row = |y: f32| (y - UPDATE_SYMBOL.y).abs() < 2.0 || (y - UPDATE_ROW_OPEN_Y).abs() < 2.0;
-        let row = texts.filter(|(_, r)| r.left() < 220.0 && in_row(r.center().y));
-        row.collect::<Vec<_>>()
+        texts.filter(|(t, _)| t == "Update").map(|(_, rect)| rect).collect::<Vec<_>>()
     };
-    assert_eq!(row(&mut app), [], "eingeklappt nur das Symbol");
+    assert_eq!(found(&mut app), [], "eingeklappt nur das Symbol");
     app.sidebar_open = true;
-    // Der Text steht ganz in der Zeile, nichts wird abgeschnitten.
-    let shows = |app: &mut AegisApp, label: &str| {
-        let found = row(app);
-        let [(text, rect)] = &found[..] else { panic!("{label}: {found:?}") };
-        assert_eq!(text, label);
-        assert!(rect.right() <= 206.0, "{label} ist zu lang: {rect:?}");
-    };
-    shows(&mut app, "Stand unbekannt");
-    for (status, label) in [
-        (UpdateStatus::None { checked_at: 1 }, "Aegis ist aktuell"),
-        (UpdateStatus::Available { checked_at: 1, version: version(), security: false }, "Update verfügbar"),
-        (UpdateStatus::Available { checked_at: 1, version: version(), security: true }, "Sicherheitsupdate"),
-        (UpdateStatus::Unconfirmed { checked_at: 1 }, "Nicht bestätigt"),
-        (UpdateStatus::Rejected { checked_at: 1, version: version(), reason: "x".into() }, "Nicht verifiziert"),
-        (UpdateStatus::Error { checked_at: 1, message: "x".into(), during_install: false }, "Prüfung fehlgeschlagen"),
-    ] {
-        app.finish_check(status, false);
-        shows(&mut app, label);
-    }
+    let [label] = found(&mut app)[..] else { panic!("„Update“ fehlt") };
+    assert!((label.center().y - UPDATE_ROW_OPEN_Y).abs() < 2.0, "{label:?}");
 
-    app.updates.install_failure = Some("x".into());
-    shows(&mut app, "Update fehlgeschlagen");
-    app.updates.install_failure = None;
+    // Auch ein Klick auf den Text öffnet die Karte mit dem Stand.
     app.finish_check(UpdateStatus::None { checked_at: 1 }, false);
-    app.updates.poll = Some(UpdatePoll::start(1, true, running()));
-    shows(&mut app, updates::CHECKING_NOTICE);
-    app.updates.poll = None;
-    let mut download = Download::start("9.9.9".into(), Box::new(|| None));
-    app.updates.download = Some(Download::start("9.9.9".into(), Box::new(|| None)));
-    shows(&mut app, updates::LOADING);
-    download.loaded();
-    app.updates.download = Some(download);
-    shows(&mut app, updates::LOADED);
-
-    // Auch ein Klick auf den Text öffnet die Karte.
     app.status.text.clear();
-    click(&mut app, &ctx, egui::pos2(150.0, UPDATE_ROW_OPEN_Y));
-    assert!(app.updates.open);
+    assert!(!has(&drawn_texts(&mut app, &ctx), "Aegis ist aktuell"));
+    click(&mut app, &ctx, label.center());
+    assert!(has(&drawn_texts(&mut app, &ctx), "Aegis ist aktuell"));
 }
