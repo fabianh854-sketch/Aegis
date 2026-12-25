@@ -217,3 +217,27 @@ fn lock_screens_are_centered_except_for_field_labels_and_cards() {
     let card = off_center(&mut app, &ctx);
     assert!(matches!(&card[..], [stand, _, pin] if stand.starts_with("Stand: ") && pin == "PIN"), "{card:?}");
 }
+
+#[test]
+fn lock_time_fields_never_touch() {
+    let (mut app, ctx) = ready_to_draw("lock-time-gap");
+    app.nav = Nav::Settings;
+    let window = Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0));
+    let input = || egui::RawInput { screen_rect: Some(window), ..Default::default() };
+    run_ui(&ctx, input(), |ui| app.frame(ui, Instant::now()));
+    let shapes = run_ui(&ctx, input(), |ui| app.frame(ui, Instant::now())).shapes;
+    // Die Flächen der fünf Zeiten (unter der Maus und hinter der gewählten) sind 36 × 28 groß.
+    let mut fields: Vec<Rect> = shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if (r.rect.size() - egui::vec2(36.0, 28.0)).length() < 0.5 => Some(r.rect),
+            _ => None,
+        })
+        .collect();
+    fields.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    fields.dedup_by(|a, b| (a.left() - b.left()).abs() < 0.5);
+    assert_eq!(fields.len(), 5);
+    for pair in fields.windows(2) {
+        assert!(pair[1].left() - pair[0].right() >= 1.0, "Felder berühren sich: {pair:?}");
+    }
+}
