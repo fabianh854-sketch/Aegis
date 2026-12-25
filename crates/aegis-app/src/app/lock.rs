@@ -10,7 +10,7 @@ use super::{
     extra_key::ExtraKeyForm, navigation::Nav, pin::PinForm, secret_fields::forget_all_text_edits,
     settings_view::MasterForm, unlock::UnlockForm, AegisApp,
 };
-use crate::hidden_redraw::{CoveredPreview, HiddenRedraw};
+use crate::hidden_redraw::HiddenRedraw;
 
 impl AegisApp {
     /// Sperrt nach der eingestellten Zeit ohne Eingaben (`idle`), auch bei minimiertem Fenster.
@@ -39,9 +39,7 @@ impl AegisApp {
             ctx.request_repaint();
         } else {
             self.hidden_redraw = None; // minimiert das Fenster wieder, jetzt mit dem Sperrbildschirm als letztem Bild
-            if self.covered_preview.as_ref().is_some_and(CoveredPreview::uncover_if_open) {
-                self.covered_preview = None;
-            }
+            self.preview.follow_window();
         }
     }
 
@@ -73,7 +71,7 @@ impl AegisApp {
         self.messages.lock();
         self.updates.open = false;
         self.nav = Nav::Entries;
-        self.covered_preview = CoveredPreview::start();
+        self.preview.follow_window(); // vor dem Zurückholen: Danach gilt das Fenster kurz als offen
         self.hidden_redraw = HiddenRedraw::start();
         if self.hidden_redraw.is_some() {
             self.skip_page_entry();

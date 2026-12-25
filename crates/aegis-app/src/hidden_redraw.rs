@@ -5,8 +5,9 @@
 //! wenn das Fenster nicht minimiert ist. Aegis holt es deshalb nach dem Sperren unsichtbar zurück, zeichnet
 //! den Sperrbildschirm und minimiert es wieder ([`HiddenRedraw`]).
 //!
-//! Ist der Bildschirm aus, übernimmt Windows das neue Bild nicht in die Vorschau. Dort steht deshalb nur das
-//! Symbol von Aegis, bis das Fenster wieder offen ist ([`CoveredPreview`]).
+//! In der Vorschau steht nur das Symbol von Aegis, solange das Fenster minimiert ist, auch wenn der Tresor noch
+//! offen ist ([`Preview`]). Der neue Sperrbildschirm allein reichte dort nicht: Ist der Bildschirm aus,
+//! übernimmt Windows ihn nicht.
 
 use windows_sys::Win32::{
     Foundation::{BOOL, HWND, S_OK},
@@ -19,24 +20,22 @@ use windows_sys::Win32::{
     },
 };
 
-/// Windows zeigt als Vorschau nur das Symbol, nicht das letzte Bild.
-pub struct CoveredPreview {
-    window: HWND,
+/// Solange das Hauptfenster minimiert ist, zeigt Windows als Vorschau nur das Symbol, nicht das letzte Bild.
+#[derive(Default)]
+pub struct Preview {
+    window: Option<HWND>,
+    covered: bool,
 }
 
-impl CoveredPreview {
-    /// `None`, wenn das Hauptfenster nicht minimiert ist.
-    pub fn start() -> Option<Self> {
-        Self::of(main_window()?)
-    }
-
-    fn of(window: HWND) -> Option<Self> {
-        (is_minimized(window) && set(window, DWMWA_FORCE_ICONIC_REPRESENTATION, true)).then_some(Self { window })
-    }
-
-    /// Zeigt die Vorschau wieder, sobald das Fenster offen ist. `false`: Es ist noch minimiert.
-    pub fn uncover_if_open(&self) -> bool {
-        !is_minimized(self.window) && set(self.window, DWMWA_FORCE_ICONIC_REPRESENTATION, false)
+impl Preview {
+    /// Nach jedem Minimieren und Öffnen aufrufen, aber nicht, solange [`HiddenRedraw`] das Fenster zurückholt.
+    pub fn follow_window(&mut self) {
+        self.window = self.window.or_else(main_window);
+        let Some(window) = self.window else { return };
+        let minimized = is_minimized(window);
+        if minimized != self.covered && set(window, DWMWA_FORCE_ICONIC_REPRESENTATION, minimized) {
+            self.covered = minimized;
+        }
     }
 }
 
@@ -130,20 +129,25 @@ mod tests {
             };
             assert!(!window.is_null());
             assert!(HiddenRedraw::of(window).is_none(), "ein sichtbares Fenster bleibt, wie es ist");
-            assert!(CoveredPreview::of(window).is_none());
             assert!(!is_minimized(window));
+            let mut preview = Preview { window: Some(window), covered: false };
+            preview.follow_window();
+            assert!(!preview.covered, "ein offenes Fenster zeigt seine Vorschau");
 
             // SAFETY: Eigenes Fenster dieses Threads, auch unten.
             unsafe { ShowWindow(window, SW_SHOWMINNOACTIVE) };
-            let preview = CoveredPreview::of(window).unwrap();
+            preview.follow_window();
+            assert!(preview.covered);
             let redraw = HiddenRedraw::of(window).unwrap();
             assert!(!is_minimized(window), "nur so nimmt Windows ein neues Bild an");
             drop(redraw);
             assert!(is_minimized(window));
 
-            assert!(!preview.uncover_if_open(), "minimiert bleibt die Vorschau verdeckt");
+            preview.follow_window();
+            assert!(preview.covered, "minimiert bleibt die Vorschau verdeckt");
             unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
-            assert!(preview.uncover_if_open());
+            preview.follow_window();
+            assert!(!preview.covered);
             unsafe { DestroyWindow(window) };
         }
     }
