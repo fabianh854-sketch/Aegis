@@ -214,7 +214,11 @@ fn wait_until_alone(wait_pid: u32, lock: Option<&Path>) -> Result<Option<Instanc
     }
 }
 
-fn run_install(fetch: &dyn Fetch, wait_pid: u32) {
+/// So lange dürfen Release-Liste und Manifeste bei `--install` insgesamt brauchen, denn so lange ist Aegis zu.
+/// Danach startet es unverändert wieder, und das geladene Update bleibt liegen.
+const CLOSED_FOR: Duration = Duration::from_secs(3 * 60);
+
+fn run_install(wait_pid: u32) {
     let target = match target_dir() {
         Ok(t) => t,
         Err(e) => return save_status(&error_status(&e, true)),
@@ -226,7 +230,9 @@ fn run_install(fetch: &dyn Fetch, wait_pid: u32) {
             during_install: true,
         });
     };
-    let result = staging().and_then(|staging| install(fetch, &staging, &target, &KeySet::BUILT_IN));
+    // Aegis ist zu, und der Updater hält die Sperre selbst: Hier gibt es kein Ende von Aegis zu bemerken.
+    let fetch = Curl::new(&|| false).within(CLOSED_FOR);
+    let result = staging().and_then(|staging| install(&fetch, &staging, &target, &KeySet::BUILT_IN));
     save_status(&outcome_status(&result, now()));
     // Nach einem Abbruch mitten im Ersetzen fehlt aegis.exe womöglich: alte Datei zurückholen.
     restore_missing(&target);
@@ -267,14 +273,13 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let closed = aegis_closed(instance::lock_path());
     match parse_args(&args) {
-        Some(Command::Check) => run_check(&Curl { stop: &closed }, &closed),
+        Some(Command::Check) => run_check(&Curl::new(&closed), &closed),
         Some(Command::Download) => {
-            if !run_download(&Curl { stop: &closed }, &closed) {
+            if !run_download(&Curl::new(&closed), &closed) {
                 std::process::exit(1);
             }
         }
-        // Hier ist Aegis zu, und der Updater hält die Sperre selbst.
-        Some(Command::Install { wait_pid }) => run_install(&Curl { stop: &|| false }, wait_pid),
+        Some(Command::Install { wait_pid }) => run_install(wait_pid),
         None => std::process::exit(2),
     }
 }

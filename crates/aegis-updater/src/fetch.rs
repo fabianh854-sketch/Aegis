@@ -66,7 +66,25 @@ const STOP_CHECK_EVERY: Duration = Duration::from_millis(250);
 
 /// Lädt über das System-`curl.exe` (Schannel, nur HTTPS), bis `stop` gilt.
 pub struct Curl<'a> {
-    pub stop: &'a dyn Fn() -> bool,
+    stop: &'a dyn Fn() -> bool,
+    /// Bis dahin muss alles zusammen geladen sein, falls es eine Grenze gibt.
+    until: Option<Instant>,
+}
+
+impl<'a> Curl<'a> {
+    pub fn new(stop: &'a dyn Fn() -> bool) -> Self {
+        Self { stop, until: None }
+    }
+
+    /// Alle Abrufe zusammen dauern höchstens `total`.
+    pub fn within(self, total: Duration) -> Self {
+        Self { until: Some(Instant::now() + total), ..self }
+    }
+
+    fn deadline(&self, size: Size) -> Duration {
+        let left = self.until.map(|until| until.saturating_duration_since(Instant::now()));
+        left.map_or(size.deadline(), |left| left.min(size.deadline()))
+    }
 }
 
 /// Argumente für curl; die URL ist ein eigenes Argument nach `--url`, nie über eine Shell.
@@ -149,12 +167,13 @@ trait Transfer {
     fn pause(&self, time: Duration) -> bool;
 }
 
-fn load(transfer: &impl Transfer, size: Size) -> Result<Vec<u8>, UpdateError> {
+/// `deadline`: So lange darf es insgesamt dauern.
+fn load(transfer: &impl Transfer, size: Size, deadline: Duration) -> Result<Vec<u8>, UpdateError> {
     const LONGEST_PAUSE: u64 = 60;
     let mut received = Vec::new();
     let mut idle_tries = 0;
     loop {
-        let time_left = size.deadline().saturating_sub(transfer.elapsed());
+        let time_left = deadline.saturating_sub(transfer.elapsed());
         if time_left.is_zero() {
             return Err(curl_error(Some(TIMED_OUT)));
         }
@@ -264,7 +283,7 @@ impl Transfer for CurlTransfer<'_> {
 
 impl Fetch for Curl<'_> {
     fn get(&self, url: &str, size: Size) -> Result<Vec<u8>, UpdateError> {
-        load(&CurlTransfer { url, stop: self.stop, started: Instant::now() }, size)
+        load(&CurlTransfer { url, stop: self.stop, started: Instant::now() }, size, self.deadline(size))
     }
 }
 
@@ -386,6 +405,10 @@ mod tests {
         }
     }
 
+    fn try_load(line: &Line, size: Size) -> Result<Vec<u8>, UpdateError> {
+        load(line, size, size.deadline())
+    }
+
     const BROKEN: End = End::Failed(Some(18));
     const STALLED: End = End::Failed(Some(28));
     const OFFLINE: End = End::Failed(Some(6));
@@ -394,14 +417,14 @@ mod tests {
     #[test]
     fn a_broken_download_goes_on_where_it_stopped() {
         let line = Line::new(&[(b"abc", BROKEN), (b"", OFFLINE), (b"de", STALLED), (b"f", End::Done)]);
-        assert_eq!(load(&line, Size::Large).unwrap(), b"abcdef");
+        assert_eq!(try_load(&line, Size::Large).unwrap(), b"abcdef");
         assert_eq!(*line.offsets.borrow(), [0, 3, 3, 5]);
     }
 
     #[test]
     fn a_small_file_starts_over_so_two_versions_never_mix() {
         let line = Line::new(&[(b"alt", BROKEN), (b"neues", End::Done)]);
-        assert_eq!(load(&line, Size::Small).unwrap(), b"neues");
+        assert_eq!(try_load(&line, Size::Small).unwrap(), b"neues");
         assert_eq!(*line.offsets.borrow(), [0, 0]);
     }
 
@@ -409,7 +432,7 @@ mod tests {
     fn a_server_that_cannot_continue_starts_over() {
         for refused in [End::Failed(Some(33)), REFUSED] {
             let line = Line::new(&[(b"abc", BROKEN), (b"", refused), (b"abcdef", End::Done)]);
-            assert_eq!(load(&line, Size::Large).unwrap(), b"abcdef");
+            assert_eq!(try_load(&line, Size::Large).unwrap(), b"abcdef");
             assert_eq!(*line.offsets.borrow(), [0, 3, 0]);
         }
     }
@@ -418,12 +441,12 @@ mod tests {
     fn without_any_progress_it_ends_with_the_last_error() {
         for (size, tries) in [(Size::Small, 3), (Size::Large, 10)] {
             let line = Line::new(&[(b"", STALLED)]);
-            assert_eq!(load(&line, size), Err(curl_error(Some(28))));
+            assert_eq!(try_load(&line, size), Err(curl_error(Some(28))));
             assert_eq!(line.offsets.borrow().len(), tries);
         }
         // Die Pausen wachsen, damit auch ein Neustart des Routers dazwischen passt.
         let line = Line::new(&[(b"", OFFLINE)]);
-        assert_eq!(load(&line, Size::Large), Err(curl_error(Some(6))));
+        assert_eq!(try_load(&line, Size::Large), Err(curl_error(Some(6))));
         assert_eq!(*line.pauses.borrow(), [1, 2, 4, 8, 16, 32, 60, 60, 60]);
     }
 
@@ -431,7 +454,7 @@ mod tests {
     fn progress_renews_the_patience() {
         let mut script = vec![(&b"x"[..], BROKEN); 40];
         script.push((b"y", End::Done));
-        assert_eq!(load(&Line::new(&script), Size::Large).unwrap().len(), 41);
+        assert_eq!(try_load(&Line::new(&script), Size::Large).unwrap().len(), 41);
     }
 
     #[test]
@@ -446,30 +469,42 @@ mod tests {
         ] {
             let line = Line::new(&[(b"", end)]);
             let End::Failed(code) = end else { unreachable!() };
-            assert_eq!(load(&line, size), Err(curl_error(code)), "{end:?}");
+            assert_eq!(try_load(&line, size), Err(curl_error(code)), "{end:?}");
             assert_eq!(line.offsets.borrow().len(), 1, "{end:?}");
         }
         let line = Line::new(&[(b"", End::TooLarge)]);
-        assert_eq!(load(&line, Size::Large), Err(curl_error(Some(63))));
+        assert_eq!(try_load(&line, Size::Large), Err(curl_error(Some(63))));
     }
 
     #[test]
     fn a_trickling_server_cannot_hold_it_forever() {
         let line = Line { takes: Duration::from_secs(600), ..Line::new(&[(b"x", BROKEN)]) };
-        assert_eq!(load(&line, Size::Large), Err(curl_error(Some(28))));
+        assert_eq!(try_load(&line, Size::Large), Err(curl_error(Some(28))));
         assert!(line.elapsed() < Duration::from_secs(4 * 3600 + 700), "{:?}", line.elapsed());
         // Kleine Dateien fangen jedes Mal von vorn an: Da ist ein Teil kein Fortschritt.
         let line = Line::new(&[(b"x", BROKEN)]);
-        assert_eq!(load(&line, Size::Small), Err(curl_error(Some(18))));
+        assert_eq!(try_load(&line, Size::Small), Err(curl_error(Some(18))));
         assert_eq!(line.offsets.borrow().len(), 3);
+    }
+
+    #[test]
+    fn a_total_limit_covers_all_requests_together() {
+        let limited = Curl::new(&|| false).within(Duration::from_secs(180));
+        for size in [Size::Small, Size::Large] {
+            assert!(limited.deadline(size) <= Duration::from_secs(180));
+            assert_eq!(Curl::new(&|| false).deadline(size), size.deadline());
+        }
+        // Aufgebraucht: Der nächste Abruf beginnt gar nicht erst.
+        let used_up = Curl::new(&|| false).within(Duration::ZERO);
+        assert_eq!(used_up.get(ASSET, Size::Small), Err(curl_error(Some(28))));
     }
 
     #[test]
     fn closing_aegis_ends_it_during_transfer_and_pause() {
         let line = Line::new(&[(b"abc", End::Stopped)]);
-        assert_eq!(load(&line, Size::Large), Err(stopped()));
+        assert_eq!(try_load(&line, Size::Large), Err(stopped()));
         let line = Line { stop_in_pause: true, ..Line::new(&[(b"abc", BROKEN)]) };
-        assert_eq!(load(&line, Size::Large), Err(stopped()));
+        assert_eq!(try_load(&line, Size::Large), Err(stopped()));
         assert_eq!(line.offsets.borrow().len(), 1);
     }
 
