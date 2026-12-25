@@ -681,6 +681,7 @@ import netz; netz.__dict__.update({k:v for k,v in globals().items() if not k.sta
 import anmelden; anmelden.__dict__.update({k:v for k,v in {**blitz.__dict__,**globals()}.items() if not k.startswith("__") and k not in anmelden.__dict__}); PARTS["anmelden"]=[m1_einrichten,anmelden.a1_verlauf,anmelden.a2_pin,anmelden.a3_master,anmelden.a4_bestaetigen,anmelden.a5_anderswo]; PARTS["anmelden043"]=[m1_einrichten,anmelden.a1_verlauf,anmelden.a2_pin,anmelden.a3_master]
 import klein; klein.__dict__.update({k:v for k,v in globals().items() if not k.startswith("__") and k not in klein.__dict__}); PARTS["klein"]=[m1_einrichten,klein.k1_doppelklick,klein.k2_symbol_text]
 import groesse; groesse.__dict__.update({k:v for k,v in globals().items() if not k.startswith("__") and k not in groesse.__dict__}); PARTS["groesse"]=[m1_einrichten]+groesse.TEILE
+import ecken; ecken.__dict__.update({k:v for k,v in globals().items() if not k.startswith("__") and k not in ecken.__dict__}); PARTS["ecken"]=PARTS["ecken043"]=[m1_einrichten,ecken.c1_app,ecken.c2_installer]
 PARTS["fokus"]=[m1_einrichten,blitz.f1_ohne_fokus]
 PARTS["minim"]=PARTS["minim043"]=[m1_einrichten,blitz.v1_minimiert_offen]
 PARTS["mfokus"]=PARTS["mfokus043"]=[m1_einrichten,blitz.v2_ohne_fokus]
