@@ -576,7 +576,7 @@ pub(super) fn lock_time_choice(ui: &mut egui::Ui, chosen: &mut LockAfter, enable
     const CELL: egui::Vec2 = egui::vec2(36.0, 28.0);
     const EDGE: f32 = 4.0;
     // Damit sich die Flächen unter der Maus und hinter der gewählten Zeit nie berühren.
-    const GAP: f32 = 3.0;
+    const GAP: f32 = 2.0;
     let id = egui::Id::unique("lock_time");
     let on = motion::switch(ui.ctx(), id.with("enabled"), enabled);
     ui.scope(|ui| {
