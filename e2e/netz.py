@@ -41,7 +41,7 @@ def curl_laedt():
     """curl lädt gerade eine große Datei."""
     return bool(procs("curl.exe")) and bool(N.gross()) and N.log[-1] is N.gross()[-1]
 def start_netz(): subprocess.Popen([str(DIR/"aegis.exe")],env=ENV,cwd=str(DIR)); win(A,40)
-def zurueck():
+def alter_stand():
     """Wieder die als 0.4.1 ausgegebene Fassung, ohne Reste."""
     wait(lambda: not lader(),30); [shutil.copy(ALT+"\\"+n,DIR/n) for n in ECHT]; (DATA/"update.json").unlink(missing_ok=True); shutil.rmtree(STAGE,ignore_errors=True)
 def anfang(setup=None):
@@ -65,12 +65,12 @@ def x1_langsam():
     N.rate=0; master_unlock(); ok("Tresor öffnet, Eintrag ist da", has(A,"Beim Laden",30), alltext()[:300])
 def x2_schliessen_beim_laden():
     """Nach dem Schließen darf nichts weiterladen, sonst können Setup und Deinstallation den Updater nicht ersetzen."""
-    zurueck(); bereit(80); karte(); click(A,"Jetzt aktualisieren",ctype="Button"); ok("lädt", wait(curl_laedt,60), N.log); close_window(A); t=time.time()
+    alter_stand(); bereit(80); karte(); click(A,"Jetzt aktualisieren",ctype="Button"); ok("lädt", wait(curl_laedt,60), N.log); close_window(A); t=time.time()
     ok("Aegis zu, Updater und curl enden mit", wait(lambda: not procs("aegis.exe") and not lader(),8), lader()); print(f"nach {time.time()-t:.1f} s"); n=len(N.log); time.sleep(5); ok("danach lädt nichts mehr", len(N.log)==n and N.offen==0, (n,len(N.log),N.offen))
     ok("nur Geprüftes liegt bereit", not STAGE.exists() or all(sha(p)==sha(ECHT[p.name]) for p in STAGE.iterdir()), [p.name for p in STAGE.iterdir()] if STAGE.exists() else "kein Ordner"); ok("kein Fehler gemeldet", not json.loads((DATA/"update.json").read_text("utf-8")).get("during_install"), (DATA/"update.json").read_text("utf-8"))
     bereit(80); karte(); click(A,"Jetzt aktualisieren",ctype="Button"); wait(curl_laedt,60); close_window(A); wizard(NEU+r"\setup.exe",upd=True); ok("Setup direkt nach dem Schließen", has(S,"ist installiert",40), texts(S)[-6:]); shot("setup-danach"); ok("neue Dateien", all(sha(DIR/n)==sha(NEU+"\\"+n) for n in ECHT)); wizard_end(start=False)
 def x3_deinstallieren_beim_laden():
-    zurueck(); bereit(80); karte(); click(A,"Jetzt aktualisieren",ctype="Button"); ok("lädt", wait(curl_laedt,60), N.log); subprocess.Popen(reg()["UninstallString"]); win(U,40); time.sleep(1); ok("Laden läuft noch", bool(lader())); win(A).set_focus(); time.sleep(.5); close_window(A); win(U).set_focus(); time.sleep(.5); click(U,"Deinstallieren",ctype="Button")
+    alter_stand(); bereit(80); karte(); click(A,"Jetzt aktualisieren",ctype="Button"); ok("lädt", wait(curl_laedt,60), N.log); subprocess.Popen(reg()["UninstallString"]); win(U,40); time.sleep(1); ok("Laden läuft noch", bool(lader())); win(A).set_focus(); time.sleep(.5); close_window(A); win(U).set_focus(); time.sleep(.5); click(U,"Deinstallieren",ctype="Button")
     ok("Deinstallation klappt im ersten Anlauf", has(U,"entfernt",30), texts(U)[-6:]); shot("entfernt"); click(U,"Schließen",ctype="Button"); ok("Programmordner weg", wait(lambda: not DIR.exists(),10), [p.name for p in DIR.iterdir()] if DIR.exists() else ""); ok("Tresor bleibt", (DATA/"vault.aegis").is_file())
 def x4_ohne_netz():
     anfang(); bereit(0); N.weg=True; karte(); t=time.time(); click(A,"Jetzt aktualisieren",ctype="Button"); ok("ohne Netz endet es bald mit einer Meldung", wait(lambda: "Updates: Update fehlgeschlagen" in alltext(),60), alltext()); print(f"nach {time.time()-t:.1f} s",(DATA/"update.json").read_text("utf-8"))
