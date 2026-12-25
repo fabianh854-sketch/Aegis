@@ -14,7 +14,7 @@ use super::{
     messages::pulse,
     status::{fade_in, tuck_away, ARRIVED, ERROR_VISIBLE_FOR, STATUS_VISIBLE_FOR},
     title_bar::{app_version, status_line, StatusLine},
-    update_check::BannerAction,
+    update_check::{BannerAction, Download},
     widgets::ICON_STROKE,
     AegisApp,
 };
@@ -42,6 +42,14 @@ pub(super) enum UpdateBadge {
     Security {
         version: String,
     },
+    /// Lädt, während Aegis benutzbar bleibt.
+    Loading {
+        version: String,
+    },
+    /// Geladen und geprüft; es fehlt nur der Neustart.
+    Loaded {
+        version: String,
+    },
     Stale,
     Rejected,
     InstallFailed,
@@ -50,7 +58,18 @@ pub(super) enum UpdateBadge {
 impl UpdateBadge {
     /// Leitet den Stand aus Update-Hinweis, laufender Prüfung und letztem Ergebnis ab.
     /// Eine laufende Prüfung verdeckt nie ein gefundenes Update.
-    pub(super) fn new(banner: &Banner, checking: bool, status: Option<&UpdateStatus>, dismissed: bool) -> Self {
+    /// Hat der Nutzer sich für das Update entschieden, zählt nur noch, wie weit es ist.
+    pub(super) fn new(
+        banner: &Banner,
+        checking: bool,
+        status: Option<&UpdateStatus>,
+        dismissed: bool,
+        download: Option<&Download>,
+    ) -> Self {
+        if let Some(download) = download {
+            let version = download.version.clone();
+            return if download.is_loading() { Self::Loading { version } } else { Self::Loaded { version } };
+        }
         match banner {
             Banner::InstallFailed { .. } => Self::InstallFailed,
             Banner::Security { version } => Self::Security { version: version.clone() },
@@ -84,6 +103,8 @@ impl UpdateBadge {
             Self::UpToDate => "Aegis ist aktuell",
             Self::Update { .. } => "Update verfügbar",
             Self::Security { .. } => "Sicherheitsupdate verfügbar",
+            Self::Loading { .. } => updates::LOADING,
+            Self::Loaded { .. } => updates::LOADED,
             Self::Stale => "Update-Status nicht bestätigt",
             Self::Rejected => "Update nicht verifiziert",
             Self::InstallFailed => "Update fehlgeschlagen",
@@ -158,12 +179,15 @@ impl AegisApp {
         let over = motion::hover_of(ui, &response);
         let lit = over.max(motion::switch(ui.ctx(), response.id.with("open"), self.updates.open));
         let color = match badge {
-            UpdateBadge::Update { .. } => theme::ACCENT,
+            UpdateBadge::Update { .. } | UpdateBadge::Loaded { .. } => theme::ACCENT,
             UpdateBadge::Security { .. } => theme::DANGER,
             _ => motion::mix(theme::MUTED, theme::TEXT, lit),
         };
         // Ein neues Update fällt durch eine farbige Fläche auf, nach „Später“ nur noch durch die Farbe.
-        let calls = matches!(badge, UpdateBadge::Update { dismissed: false, .. } | UpdateBadge::Security { .. });
+        let calls = matches!(
+            badge,
+            UpdateBadge::Update { dismissed: false, .. } | UpdateBadge::Security { .. } | UpdateBadge::Loaded { .. }
+        );
 
         // Ein neuer Stand blendet sich ein, statt aufzublitzen.
         let opacity = motion::appear(ui.ctx(), response.id.with("badge"), badge);
@@ -173,7 +197,7 @@ impl AegisApp {
         if calls {
             painter.rect_filled(spot, 8.0, color.gamma_multiply(0.18));
         }
-        let turn = if *badge == UpdateBadge::Checking {
+        let turn = if matches!(badge, UpdateBadge::Checking | UpdateBadge::Loading { .. }) {
             ui.ctx().request_repaint();
             (ui.input(|i| i.time) * 4.0 % std::f64::consts::TAU) as f32
         } else {
@@ -223,7 +247,9 @@ impl AegisApp {
         let pointer = ctx.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.any_pressed()));
         let outside = pointer.is_some_and(|p| !card.response.rect.contains(p) && !spot.contains(p));
         let escape = self.updates.open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        if outside || escape || card.inner.is_some() {
+        // Nach „Jetzt aktualisieren“ zeigt sie, dass geladen wird.
+        let done = card.inner.as_ref().is_some_and(|action| !matches!(action, BannerAction::Install));
+        if outside || escape || done {
             self.updates.open = false;
         }
         card.inner
@@ -243,10 +269,16 @@ impl AegisApp {
             let color = if alarming { theme::DANGER } else { theme::TEXT };
             ui.label(theme::medium(badge.title(), 15.0).color(color));
 
-            if let UpdateBadge::Update { version, .. } | UpdateBadge::Security { version } = badge {
+            if let UpdateBadge::Update { version, .. }
+            | UpdateBadge::Security { version }
+            | UpdateBadge::Loading { version }
+            | UpdateBadge::Loaded { version } = badge
+            {
                 versions(ui, version);
             }
             let text = match (updates::banner_note(banner), &self.updates.status) {
+                _ if matches!(badge, UpdateBadge::Loading { .. }) => updates::LOADING_CARD_NOTE.to_string(),
+                _ if matches!(badge, UpdateBadge::Loaded { .. }) => updates::LOADED_NOTE.to_string(),
                 (Some(note), _) => note,
                 (None, Some(UpdateStatus::Error { message, .. })) if *badge == UpdateBadge::CheckFailed => {
                     message.clone()
@@ -264,12 +296,17 @@ impl AegisApp {
                     let later = matches!(badge, UpdateBadge::Update { dismissed: false, .. });
                     return ui.horizontal(|ui| offer(ui, later)).inner;
                 }
+                UpdateBadge::Loaded { .. } => {
+                    ui.add_space(12.0);
+                    let restart = ui.add(theme::accent_button("Jetzt neu starten")).clicked();
+                    return restart.then_some(BannerAction::Install);
+                }
                 UpdateBadge::InstallFailed => {
                     ui.add_space(12.0);
                     let read = ui.add(theme::secondary_button("Verstanden")).clicked();
                     return read.then_some(BannerAction::DismissInstallFailure);
                 }
-                UpdateBadge::Checking | UpdateBadge::Unknown => {}
+                UpdateBadge::Checking | UpdateBadge::Loading { .. } | UpdateBadge::Unknown => {}
                 UpdateBadge::UpToDate | UpdateBadge::CheckFailed | UpdateBadge::Stale | UpdateBadge::Rejected => {
                     let checked = self.updates.status.as_ref().and_then(|s| local_time::local(s.checked_at()));
                     if let Some(at) = checked {
@@ -312,7 +349,7 @@ fn versions(ui: &mut egui::Ui, new: &str) {
 fn draw_symbol(painter: &Painter, c: Pos2, badge: &UpdateBadge, color: Color32, turn: f32, scale: f32) {
     let stroke = Stroke::new(ICON_STROKE, color);
     let p = |dx: f32, dy: f32| c + egui::vec2(dx, dy) * scale;
-    if matches!(badge, UpdateBadge::Update { .. } | UpdateBadge::Security { .. }) {
+    if matches!(badge, UpdateBadge::Update { .. } | UpdateBadge::Security { .. } | UpdateBadge::Loaded { .. }) {
         painter.line_segment([p(0.0, -6.0), p(0.0, 2.0)], stroke);
         painter.add(Shape::line(vec![p(-3.25, -1.25), p(0.0, 2.0), p(3.25, -1.25)], stroke));
         let tray = [(-6.0, 2.5), (-6.0, 4.5), (-5.0, 5.5), (5.0, 5.5), (6.0, 4.5), (6.0, 2.5)];
@@ -324,7 +361,10 @@ fn draw_symbol(painter: &Painter, c: Pos2, badge: &UpdateBadge, color: Color32, 
     let (sin, cos) = turn.sin_cos();
     let turned = |x: f32, y: f32| p(x * cos - y * sin, x * sin + y * cos);
     // Unten rechts endet der Kreis früher und lässt Platz für die Marke.
-    let marked = !matches!(badge, UpdateBadge::Unknown | UpdateBadge::CheckFailed | UpdateBadge::Checking);
+    let marked = matches!(
+        badge,
+        UpdateBadge::UpToDate | UpdateBadge::Stale | UpdateBadge::Rejected | UpdateBadge::InstallFailed
+    );
     let (from, to) = (if marked { 1.5 } else { 0.34 }, std::f32::consts::TAU - 0.8);
     let arc = (0..=32).map(|k| egui::lerp(from..=to, k as f32 / 32.0));
     let tip = turned(6.5, -1.5);
@@ -352,25 +392,39 @@ fn draw_symbol(painter: &Painter, c: Pos2, badge: &UpdateBadge, color: Color32, 
 mod tests {
     use super::*;
 
+    fn badge(banner: &Banner, checking: bool, status: Option<&UpdateStatus>, dismissed: bool) -> UpdateBadge {
+        UpdateBadge::new(banner, checking, status, dismissed, None)
+    }
+
+    #[test]
+    fn a_chosen_update_covers_every_other_state() {
+        let version = || "0.9.0".to_string();
+        let mut download = Download::start(version(), Box::new(|| None));
+        let show = |download: &Download| UpdateBadge::new(&Banner::Unconfirmed, true, None, true, Some(download));
+        assert_eq!(show(&download), UpdateBadge::Loading { version: version() });
+        download.loaded();
+        assert_eq!(show(&download), UpdateBadge::Loaded { version: version() });
+    }
+
     #[test]
     fn update_badge_states() {
         let none = UpdateStatus::None { checked_at: 1 };
         let update = Banner::Update { version: "0.9.0".into() };
-        assert_eq!(UpdateBadge::new(&Banner::Hidden, false, None, false), UpdateBadge::Unknown);
-        assert_eq!(UpdateBadge::new(&Banner::Hidden, true, None, false), UpdateBadge::Checking);
-        assert_eq!(UpdateBadge::new(&Banner::Hidden, false, Some(&none), false), UpdateBadge::UpToDate);
-        assert_eq!(UpdateBadge::new(&Banner::Hidden, true, Some(&none), false), UpdateBadge::Checking);
+        assert_eq!(badge(&Banner::Hidden, false, None, false), UpdateBadge::Unknown);
+        assert_eq!(badge(&Banner::Hidden, true, None, false), UpdateBadge::Checking);
+        assert_eq!(badge(&Banner::Hidden, false, Some(&none), false), UpdateBadge::UpToDate);
+        assert_eq!(badge(&Banner::Hidden, true, Some(&none), false), UpdateBadge::Checking);
         // Ein gefundenes Update bleibt sichtbar, auch während erneut geprüft wird.
         for (checking, dismissed) in [(true, false), (false, true)] {
             let expected = UpdateBadge::Update { version: "0.9.0".into(), dismissed };
-            assert_eq!(UpdateBadge::new(&update, checking, None, dismissed), expected);
+            assert_eq!(badge(&update, checking, None, dismissed), expected);
         }
         // Ohne sicheres Ergebnis steht dort nie „aktuell“.
         let unconfirmed = UpdateStatus::Unconfirmed { checked_at: 1 };
-        assert_eq!(UpdateBadge::new(&Banner::Unconfirmed, false, Some(&unconfirmed), false), UpdateBadge::Stale);
+        assert_eq!(badge(&Banner::Unconfirmed, false, Some(&unconfirmed), false), UpdateBadge::Stale);
         let error = UpdateStatus::Error { checked_at: 1, message: "offline".into(), during_install: false };
-        assert_eq!(UpdateBadge::new(&Banner::Hidden, false, Some(&error), false), UpdateBadge::CheckFailed);
+        assert_eq!(badge(&Banner::Hidden, false, Some(&error), false), UpdateBadge::CheckFailed);
         let failed = Banner::InstallFailed { message: "x".into() };
-        assert_eq!(UpdateBadge::new(&failed, true, None, false), UpdateBadge::InstallFailed);
+        assert_eq!(badge(&failed, true, None, false), UpdateBadge::InstallFailed);
     }
 }

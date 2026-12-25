@@ -12,7 +12,7 @@ use aegis_update::{
 };
 
 use crate::{
-    fetch::Fetch,
+    fetch::{Fetch, Size},
     github::{is_allowed_url, Checked},
     install::io_err,
 };
@@ -62,13 +62,14 @@ pub fn renew(
 /// Lädt den Installer der installierten Version und prüft seine Signatur, bevor er auf die Platte kommt.
 fn download(fetch: &dyn Fetch, checked: &Checked, installed: Version) -> Result<Vec<u8>, UpdateError> {
     let release = checked.releases.iter().find(|r| r.tag == installed).ok_or(UpdateError::WrongVersion)?;
-    let get = |name: &str| {
+    let get = |name: &str, size| {
         let url = release.assets.get(name).filter(|url| is_allowed_url(url));
-        fetch.get(url.ok_or_else(|| UpdateError::BadFormat(format!("{name} fehlt im Release")))?)
+        fetch.get(url.ok_or_else(|| UpdateError::BadFormat(format!("{name} fehlt im Release")))?, size)
     };
     let name = setup_name(installed);
-    let sig = String::from_utf8(get(&format!("{name}.minisig"))?).map_err(|_| UpdateError::BadSignature)?;
-    let data = get(&name)?;
+    let sig =
+        String::from_utf8(get(&format!("{name}.minisig"), Size::Small)?).map_err(|_| UpdateError::BadSignature)?;
+    let data = get(&name, Size::Large)?;
     let keys: Vec<&str> = checked.keys.iter().map(String::as_str).collect();
     verify_setup(&data, &sig, &keys, installed)?;
     Ok(data)
@@ -196,9 +197,9 @@ mod tests {
     fn a_change_during_the_download_is_respected() {
         struct Meanwhile<'a>(&'a FakeFetch, &'a Path);
         impl Fetch for Meanwhile<'_> {
-            fn get(&self, url: &str) -> Result<Vec<u8>, UpdateError> {
+            fn get(&self, url: &str, size: Size) -> Result<Vec<u8>, UpdateError> {
                 fs::write(self.1.join(UNINSTALLER), b"vom Installer").unwrap();
-                self.0.get(url)
+                self.0.get(url, size)
             }
         }
         let s = Setup::new("renew-meanwhile");

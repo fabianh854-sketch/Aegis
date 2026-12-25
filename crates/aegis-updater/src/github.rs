@@ -8,7 +8,7 @@ use aegis_update::{
 };
 use serde::Deserialize;
 
-use crate::fetch::Fetch;
+use crate::fetch::{Fetch, Size};
 
 /// Einzige Quelle der Release-Liste.
 pub const RELEASES_URL: &str = "https://api.github.com/repos/fabianh854-sketch/Aegis/releases";
@@ -81,8 +81,8 @@ fn load_manifest(
     else {
         return Ok(Err(UpdateError::BadFormat("Manifest oder Signatur fehlt im Release".into())));
     };
-    let json = fetch.get(manifest_url)?;
-    let sig = fetch.get(sig_url)?;
+    let json = fetch.get(manifest_url, Size::Small)?;
+    let sig = fetch.get(sig_url, Size::Small)?;
     let Ok(sig) = String::from_utf8(sig) else {
         return Ok(Err(UpdateError::BadSignature));
     };
@@ -104,8 +104,8 @@ fn load_key_change(
     else {
         return Ok(None);
     };
-    let json = fetch.get(url)?;
-    let sig = fetch.get(sig_url)?;
+    let json = fetch.get(url, Size::Small)?;
+    let sig = fetch.get(sig_url, Size::Small)?;
     Ok(String::from_utf8(sig).ok().and_then(|sig| verify_key_change(&json, &sig, recovery)))
 }
 
@@ -129,7 +129,7 @@ pub struct Checked {
 /// [`MAX_CANDIDATES`]. Gibt es keine, wird das höchste übrige Release geprüft: Sein Manifest muss
 /// bestätigen, dass es nichts Neueres gibt.
 pub fn check_releases(fetch: &dyn Fetch, installed: Version, keys: &KeySet, now: u64) -> Result<Checked, UpdateError> {
-    let json = fetch.get(RELEASES_URL)?;
+    let json = fetch.get(RELEASES_URL, Size::Small)?;
     let mut releases = parse_releases(&json)?;
     releases.sort_by_key(|r| std::cmp::Reverse(r.tag));
     let newer = releases.iter().filter(|r| r.tag > installed).count();
