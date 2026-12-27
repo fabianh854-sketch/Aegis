@@ -34,13 +34,6 @@ pub struct VaultFiles {
     pub key: PathBuf,
 }
 
-impl VaultFiles {
-    /// Kennt dieser PC schon einen Stand? Ein beschädigter zählt wie ein fehlender.
-    pub fn is_known(&self) -> bool {
-        recall(&self.state).is_some()
-    }
-}
-
 /// Stand eines Tresors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Stamp {
