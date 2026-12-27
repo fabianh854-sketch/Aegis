@@ -121,7 +121,7 @@ pub fn sign_setup(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use minisign::KeyPair;
+    use minisign::{KeyAlgorithm, KeyPair};
 
     const NOW: u64 = 1_800_000_000;
 
@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn signed_by_tool_verifies() {
-        let kp = KeyPair::generate_unencrypted_keypair().unwrap();
+        let kp = KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap();
         let m = build_manifest(v(0, 3, 0), true, None, &files(), NOW).unwrap();
         let json = serde_json::to_vec(&m).unwrap();
         let sig = sign_bytes(&kp.sk, &kp.pk, &json, m.version).unwrap();
@@ -212,7 +212,7 @@ mod tests {
     }
 
     fn signed_previous(m: &Manifest) -> (Vec<u8>, String, String) {
-        let kp = KeyPair::generate_unencrypted_keypair().unwrap();
+        let kp = KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap();
         let json = serde_json::to_vec(m).unwrap();
         let sig = sign_bytes(&kp.sk, &kp.pk, &json, m.version).unwrap();
         (json, sig, kp.pk.to_base64())
@@ -235,7 +235,7 @@ mod tests {
         assert!(err.contains("Vorheriges Manifest"));
         // Andere Schlüsselliste: ebenfalls abgelehnt.
         let (json, sig, _) = signed_previous(&previous());
-        let other = KeyPair::generate_unencrypted_keypair().unwrap().pk.to_base64();
+        let other = KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap().pk.to_base64();
         assert!(verify_previous(&json, &sig, &[&other], NOW).is_err());
     }
 
@@ -258,18 +258,18 @@ mod tests {
 
     #[test]
     fn signed_setup_verifies_and_names_its_version() {
-        let kp = KeyPair::generate_unencrypted_keypair().unwrap();
+        let kp = KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap();
         let sig = sign_setup(&kp.sk, &kp.pk, SETUP, b"installer", v(0, 3, 6), &[&kp.pk.to_base64()]).unwrap();
         // Der Dateiname steht im signierten Kommentar: Ein umbenannter alter Installer fällt so auf.
         assert_eq!(minisign_check(b"installer", &sig, &kp.pk).unwrap(), "aegis-setup file=aegis-v0.3.6-setup.exe");
         assert!(minisign_check(b"installer!", &sig, &kp.pk).is_none());
-        let other = KeyPair::generate_unencrypted_keypair().unwrap();
+        let other = KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap();
         assert!(minisign_check(b"installer", &sig, &other.pk).is_none());
     }
 
     #[test]
     fn setup_is_not_signed_under_a_wrong_name() {
-        let kp = KeyPair::generate_unencrypted_keypair().unwrap();
+        let kp = KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap();
         let pk = kp.pk.to_base64();
         for name in ["aegis-v0.3.5-setup.exe", "aegis-setup.exe", "aegis.exe"] {
             let err = sign_setup(&kp.sk, &kp.pk, name, b"installer", v(0, 3, 6), &[&pk]).unwrap_err();
@@ -279,8 +279,8 @@ mod tests {
 
     #[test]
     fn setup_signed_with_an_untrusted_key_is_rejected() {
-        let kp = KeyPair::generate_unencrypted_keypair().unwrap();
-        let other = KeyPair::generate_unencrypted_keypair().unwrap().pk.to_base64();
+        let kp = KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap();
+        let other = KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap().pk.to_base64();
         let sign = |keys: &[&str]| sign_setup(&kp.sk, &kp.pk, SETUP, b"installer", v(0, 3, 6), keys);
         assert!(sign(&[&other]).unwrap_err().contains("TRUSTED_KEYS"));
         assert_eq!(sign(&[]).unwrap_err(), NO_KEY_MSG);

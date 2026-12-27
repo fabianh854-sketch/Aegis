@@ -50,6 +50,8 @@ const CHARACTER: usize = 2;
 const PATTERN: usize = 2;
 /// Reihe oder Wiederholung aus nur 3 Zeichen: Die kommt auch in zufälligen Passwörtern vor.
 const SHORT_PATTERN: usize = 3;
+/// Das mit Abstand häufigste Anhängsel. Es zählt trotz 3 Zeichen wie ein langes Muster.
+const USUAL_ADDITION: [char; 3] = ['1', '2', '3'];
 const WORD: usize = 4;
 /// Zuschlag für Muster und Wörter mit ungewöhnlicher Großschreibung („pAsSwort“).
 const ODD_CASE: usize = 2;
@@ -77,7 +79,8 @@ pub fn is_guessable(password: &str) -> bool {
         };
         piece(1, single(before, rest[0]));
         for len in MIN_PATTERN..=longest_pattern(&text, at, &rows) {
-            piece(len, if len == MIN_PATTERN { SHORT_PATTERN } else { PATTERN });
+            let short = len == MIN_PATTERN && !rest.starts_with(&USUAL_ADDITION);
+            piece(len, if short { SHORT_PATTERN } else { PATTERN });
         }
         let digits = leading_digits(rest);
         if !before.last().is_some_and(char::is_ascii_digit) && is_date(&rest[..digits]) {
@@ -215,6 +218,17 @@ mod tests {
     }
 
     #[test]
+    fn two_common_words_with_123() {
+        assert_guessable(&[
+            "KlasseBurgerking123!",
+            "KlasseBurgerking!123",
+            "Klasse123Burgerking!",
+            "123KlasseBurgerking!",
+            "KlasseBurgerking123!!",
+        ]);
+    }
+
+    #[test]
     fn letters_replaced_by_similar_characters() {
         assert_guessable(&["P4$$w0rt2026", "5onnen5chein", "Schlüssel123", "$chm3tt3r1ing"]);
     }
@@ -249,7 +263,7 @@ mod tests {
     /// Ziffern stehen. Fest, damit der Test nicht vom Zufall abhängt.
     #[test]
     fn random_passwords_with_chance_patterns_are_allowed() {
-        assert_allowed(&["LKj3!hjTTyXC", "SxsW(5LG8h(e", "XzZ7i7t3n]6V", "NHi7Uy5tnNW2"]);
+        assert_allowed(&["LKj3!hjTTyXC", "SxsW(5LG8h(e", "XzZ7i7t3n]6V", "NHi7Uy5tnNW2", "tv9!m123#pLw"]);
     }
 
     #[test]

@@ -217,7 +217,7 @@ mod tests {
 
     /// Signiert beliebige Bytes; liefert (Bytes, Signatur, Public Key als Base64).
     fn sign_raw(json: Vec<u8>) -> (Vec<u8>, String, String) {
-        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let kp = minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).unwrap();
         let sig = minisign::sign(Some(&kp.pk), &kp.sk, Cursor::new(&json), None, None).unwrap();
         (json, sig.to_string(), kp.pk.to_base64())
     }

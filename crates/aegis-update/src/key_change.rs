@@ -74,11 +74,11 @@ impl KeySet<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use minisign::KeyPair;
+    use minisign::{KeyAlgorithm, KeyPair};
     use std::io::Cursor;
 
     fn pair() -> KeyPair {
-        KeyPair::generate_unencrypted_keypair().unwrap()
+        KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap()
     }
 
     fn sign(kp: &KeyPair, data: &[u8]) -> String {

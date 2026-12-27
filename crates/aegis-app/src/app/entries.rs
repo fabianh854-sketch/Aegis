@@ -196,8 +196,15 @@ impl AegisApp {
             return;
         }
 
-        if std::mem::take(&mut self.search.focus) {
-            ui.memory_mut(|m| m.request_focus(id));
+        // Ein sehr schneller Klick bringt Drücken und Loslassen ins selbe Bild. Ein Feld, das in diesem Bild
+        // entsteht, verlöre den Fokus durch das Drücken gleich wieder, deshalb bekommt es ihn erst im nächsten.
+        if self.search.focus {
+            if ui.input(|i| i.pointer.any_pressed()) {
+                ui.ctx().request_repaint();
+            } else {
+                ui.memory_mut(|m| m.request_focus(id));
+                self.search.focus = false;
+            }
         }
         let focused = self.search.open && ui.memory(|m| m.has_focus(id));
         let (rect, _) = ui.allocate_exact_size(egui::vec2(lerp(36.0..=SEARCH_WIDTH, open), 36.0), egui::Sense::hover());
@@ -231,7 +238,7 @@ impl AegisApp {
                 .align(egui::Align2::LEFT_CENTER);
             let field = ui.put(text, field);
             close |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
-            close || (self.search.text.is_empty() && !field.has_focus())
+            close || (self.search.text.is_empty() && !field.has_focus() && !self.search.focus)
         });
         if field.inner {
             self.search.text.zeroize();
