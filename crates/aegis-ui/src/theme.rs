@@ -375,7 +375,9 @@ fn scroll_area_with<R>(ui: &mut egui::Ui, pitch: Option<f32>, add_contents: impl
     let held = ui.input(|i| i.pointer.any_down());
     let step = pitch.unwrap_or(WHEEL_STEP);
     let wheel = if ui.rect_contains_pointer(lane) { -step * ui.input(wheel_lines) } else { 0.0 };
-    motion::roll(ui.ctx(), id, output.state.unclamped_offset().y, max, pitch, wheel, held);
+    let offset = output.state.unclamped_offset().y;
+    motion::follow(ui.ctx(), id, offset, output.inner_rect);
+    motion::roll(ui.ctx(), id, offset, max, pitch, wheel, held);
     ui.advance_cursor_after_rect(outer.min_rect().intersect(rect));
     output.inner
 }

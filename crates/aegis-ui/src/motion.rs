@@ -143,6 +143,37 @@ pub(crate) fn roll(ctx: &egui::Context, id: Id, offset: f32, max: f32, pitch: Op
     ctx.data_mut(|d| d.insert_temp(id, state));
 }
 
+/// Rollt weich um `by` weiter. Gehört vor [`roll`], das die Bewegung ausführt.
+fn roll_by(ctx: &egui::Context, id: Id, offset: f32, by: f32) {
+    let id = id.with("roll");
+    let now = ctx.input(|i| i.time);
+    let rest = Roll { offset, target: offset, speed: 0.0, at: now, scrolled: now, stiffness: FOLLOW };
+    let mut state = ctx.data(|d| d.get_temp::<Roll>(id)).filter(|s| s.offset == offset).unwrap_or(rest);
+    if state.offset == state.target {
+        state.at = now;
+    }
+    (state.target, state.scrolled, state.stiffness) = (offset + by, now, FOLLOW);
+    ctx.data_mut(|d| d.insert_temp(id, state));
+}
+
+/// Was der Scrollbereich um `ui` zeigen soll. Ist es höher als die Ansicht, zählt der Anfang.
+///
+/// egui kann das mit `scroll_to_rect` nur ungenau: Solange sich der Inhalt dabei ändert, rollt es zu weit.
+fn keep_in_view(ui: &egui::Ui, rect: Rect) {
+    ui.data_mut(|d| d.insert_temp(Id::unique("keep_in_view"), Some(rect)));
+}
+
+/// Erfüllt den Wunsch aus [`keep_in_view`] für einen Scrollbereich mit dieser Ansicht. Gehört vor [`roll`].
+pub(crate) fn follow(ctx: &egui::Context, id: Id, offset: f32, view: Rect) {
+    let wanted = ctx.data_mut(|d| d.remove_temp::<Option<Rect>>(Id::unique("keep_in_view")));
+    let Some(rect) = wanted.flatten() else { return };
+    let above = rect.top() - view.top();
+    let by = above.min((rect.bottom() - view.bottom()).max(0.0));
+    if by != 0.0 {
+        roll_by(ctx, id, offset, by);
+    }
+}
+
 /// Stand, auf dem ein Scrollbereich in diesem Durchlauf stehen soll. Beim ersten Mal `None`.
 pub(crate) fn rolled(ctx: &egui::Context, id: Id) -> Option<f32> {
     ctx.data(|d| d.get_temp::<Roll>(id.with("roll"))).map(|r| r.offset)
@@ -237,6 +268,16 @@ pub fn toward<R>(ui: &mut egui::Ui, opacity: f32, scale: f32, point: Pos2, add: 
 /// Klappt einen Bereich auf und zu. Beim Zuklappen ist er noch kurz zu sehen, nimmt aber keine
 /// Eingaben mehr an.
 pub fn reveal(ui: &mut egui::Ui, id: &str, open: bool, add: impl FnOnce(&mut egui::Ui)) {
+    reveal_with(ui, id, open, None, add);
+}
+
+/// Wie [`reveal`] in [`crate::theme::scroll_area`] für Bereiche, die höher als die Ansicht sein können: Die Zeile
+/// darüber, `row` Punkte hoch, bleibt zu sehen. Dort beginnt das Lesen, und dort klappt man wieder zu.
+pub fn reveal_below(ui: &mut egui::Ui, id: &str, open: bool, row: f32, add: impl FnOnce(&mut egui::Ui)) {
+    reveal_with(ui, id, open, Some(row), add);
+}
+
+fn reveal_with(ui: &mut egui::Ui, id: &str, open: bool, row: Option<f32>, add: impl FnOnce(&mut egui::Ui)) {
     let id = Id::unique(id);
     let t = switch(ui.ctx(), id, open);
     let area = ui.available_rect_before_wrap();
@@ -246,6 +287,10 @@ pub fn reveal(ui: &mut egui::Ui, id: &str, open: bool, add: impl FnOnce(&mut egu
     }
     // Auch zugeklappt anlegen: egui zählt Bereiche mit, und die Ids darunter sollen gleich bleiben.
     let mut child = ui.new_child(builder);
+    let moving = id.with("moving");
+    if row.is_some() && !open {
+        ui.data_mut(|d| d.insert_temp(moving, true));
+    }
     if t == 0.0 {
         return;
     }
@@ -254,7 +299,7 @@ pub fn reveal(ui: &mut egui::Ui, id: &str, open: bool, add: impl FnOnce(&mut egu
         let known: f32 = ui.data(|d| d.get_temp(id)).unwrap_or_default();
         child.shrink_clip_rect(area.with_max_y(area.top() + known * t).expand2(egui::vec2(1.0, 0.0)));
         child.multiply_opacity(t);
-        if open {
+        if open && row.is_none() {
             // Öffnet sich der Bereich am unteren Rand, rollt die Ansicht mit, damit er zu sehen ist.
             ui.scroll_to_rect(area.with_max_y(area.top() + known * t), None);
         }
@@ -267,6 +312,11 @@ pub fn reveal(ui: &mut egui::Ui, id: &str, open: bool, add: impl FnOnce(&mut egu
         ui.input_mut(|i| i.events = events);
     }
     let height = child.min_rect().height();
+    // Auch im ersten Bild danach noch einmal, denn bis dahin hat sich der Inhalt darüber und darunter bewegt.
+    if let Some(row) = row.filter(|_| open && ui.data(|d| d.get_temp(moving)).unwrap_or(true)) {
+        ui.data_mut(|d| d.insert_temp(moving, t < 1.0));
+        keep_in_view(ui, area.with_min_y(area.top() - row).with_max_y(area.top() + height * t));
+    }
     ui.data_mut(|d| d.insert_temp(id, height));
     ui.advance_cursor_after_rect(Rect::from_min_size(area.min, egui::vec2(area.width(), height * t)));
 }

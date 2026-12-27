@@ -191,6 +191,7 @@ impl AegisApp {
 
             let extra_key = self.session.as_ref().is_some_and(|s| s.extra_key_start().is_some());
             encryption_card(ui, if extra_key { "vault.aegis · v2" } else { "vault.aegis · v1" });
+            self.about_row(ui);
         });
 
         if change_master {

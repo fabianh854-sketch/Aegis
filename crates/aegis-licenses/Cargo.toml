@@ -1,0 +1,11 @@
+[package]
+name = "aegis-licenses"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+# Wird mit Aegis ausgeliefert, deshalb ohne Abhängigkeiten.
+[dependencies]
+
+[dev-dependencies]
+serde_json = "1"

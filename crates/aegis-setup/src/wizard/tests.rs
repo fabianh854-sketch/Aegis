@@ -108,6 +108,15 @@ impl Screen {
 }
 
 #[test]
+fn license_page_shows_the_licenses_of_all_parts() {
+    let mut s = Screen::new(installer());
+    s.click("Weiter");
+    for text in ["Aegis © 2026 HVX", "Apache License", "IBM Plex Sans", "Rust-Standardbibliothek", "mslnk"] {
+        assert!(s.shows(text), "„{text}“ fehlt");
+    }
+}
+
+#[test]
 fn license_must_be_accepted_before_the_options() {
     let mut s = Screen::new(installer());
     s.click("Weiter");

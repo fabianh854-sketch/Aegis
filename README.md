@@ -8,6 +8,7 @@ Aegis selbst arbeitet vollständig offline; nur der getrennte Updater (`aegis-up
 - `crates/aegis-core`: Krypto, Dateiformat, atomares Speichern. Ohne GUI, mit Tests.
 - `crates/aegis-app`: Oberfläche, nutzt `aegis-core`. Kein Netzwerkzugriff (Binary `aegis.exe` im Release).
 - `crates/aegis-ui`: Farben, Schriften und Bausteine, die App und Installer teilen.
+- `crates/aegis-licenses`: Lizenztexte von Aegis und allen fremden Bausteinen, für App, Installer und Zip.
 - `crates/aegis-update`: Prüfung signierter Update-Manifeste (Signatur, Ablauf, Versionen, Prüfsummen).
 - `crates/aegis-updater`: Der einzige Teil mit Netzwerkzugriff (`aegis-updater.exe`), nur über `curl.exe` von Windows.
 - `crates/aegis-sign`: Signierwerkzeug des Maintainers. Wird nicht ausgeliefert.
@@ -30,6 +31,16 @@ Sicherheitslücke gefunden? Bitte vertraulich melden, siehe [SECURITY.md](SECURI
 - **Deinstallieren** über Einstellungen → Apps → Aegis. Der Tresor (`%APPDATA%\Aegis`) bleibt erhalten, außer du wählst ausdrücklich „Auch meinen Tresor und die Einstellungen löschen“.
 
 Der Installer ist nicht mit einem Code-Signing-Zertifikat signiert; Windows SmartScreen kann deshalb beim ersten Start warnen („Weitere Informationen“ → „Trotzdem ausführen“). Die Warnung bleibt auch bei einem echten Installer. Ob er echt ist, zeigt seine Signatur: siehe „Download prüfen“.
+
+## Lizenz
+
+© 2026 HVX. Aegis steht unter der [Apache-Lizenz 2.0](LICENSE) und kommt ohne Gewähr.
+
+Welche freie Software in Aegis steckt und unter welchen Lizenzen, steht in der App unter Einstellungen → „Über Aegis“ → „Verwendete Bausteine“ und in [crates/aegis-licenses/texts](crates/aegis-licenses/texts). Ein Test prüft bei jedem Pull Request, dass zu jedem Baustein der Lizenztext beiliegt, und meldet fremde Vermerke in deren Quelltext. Texte dazu kommen nach `crates/aegis-licenses/tests/embedded`. Ändern sich Bausteine, erzeugt das die Liste neu:
+
+```powershell
+$env:AEGIS_WRITE_LICENSES = 1; cargo test -p aegis-licenses; Remove-Item Env:AEGIS_WRITE_LICENSES
+```
 
 ## Entwickeln
 

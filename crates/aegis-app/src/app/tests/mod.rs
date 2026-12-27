@@ -1,6 +1,7 @@
 //! Ablauftests: treiben die App wie die Bildschirme, mit echtem Tresor im Temp-Ordner. Hier stehen die
 //! gemeinsamen Helfer, die Tests je Thema in den Untermodulen.
 
+mod about;
 mod entries;
 mod extra_key;
 mod layout;
