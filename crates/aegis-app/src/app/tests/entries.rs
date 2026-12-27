@@ -383,3 +383,29 @@ fn search_opens_from_the_sidebar() {
         assert_eq!(app.search.text, "ban", "{name}");
     }
 }
+
+/// Bei einem sehr schnellen Klick kommen Drücken und Loslassen im selben Bild an. Auch dann geht das
+/// Suchfeld auf, von jeder Seite aus, mit und ohne Bewegungen.
+#[test]
+fn a_very_quick_click_on_the_sidebar_search_opens_the_field() {
+    let pos = egui::pos2(28.0, 87.0);
+    let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+    let press_and_release =
+        [true, false].map(|pressed| egui::Event::PointerButton { pos, button, pressed, modifiers }).to_vec();
+    for (name, ready) in [("quick-search", ready_to_draw as fn(&str) -> _), ("quick-search-moving", ready_to_animate)] {
+        for from in [Nav::Entries, Nav::Favorites, Nav::Settings] {
+            let case = format!("{name}-{}", from as u8);
+            let (mut app, ctx) = ready(&case);
+            save_entry(&mut app, "Bank");
+            app.nav = from;
+            for _ in 0..3 {
+                frame(&mut app, &ctx, Instant::now(), vec![]);
+            }
+            frame(&mut app, &ctx, Instant::now(), vec![egui::Event::PointerMoved(pos)]);
+            frame(&mut app, &ctx, Instant::now(), press_and_release.clone());
+            frame(&mut app, &ctx, Instant::now(), vec![]);
+            type_text(&mut app, &ctx, "ban");
+            assert_eq!(app.search.text, "ban", "{case}");
+        }
+    }
+}
