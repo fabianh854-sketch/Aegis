@@ -36,7 +36,7 @@ Der Installer ist nicht mit einem Code-Signing-Zertifikat signiert; Windows Smar
 
 © 2026 HVX. Aegis steht unter der [Apache-Lizenz 2.0](LICENSE) und kommt ohne Gewähr.
 
-Welche freie Software in Aegis steckt und unter welchen Lizenzen, steht in der App unter Einstellungen → „Über Aegis“ → „Verwendete Bausteine“ und in [crates/aegis-licenses/texts](crates/aegis-licenses/texts). Ein Test prüft bei jedem Pull Request, dass zu jedem Baustein der Lizenztext beiliegt. Ändern sich Bausteine, erzeugt das die Liste neu:
+Welche freie Software in Aegis steckt und unter welchen Lizenzen, steht in der App unter Einstellungen → „Über Aegis“ → „Verwendete Bausteine“ und in [crates/aegis-licenses/texts](crates/aegis-licenses/texts). Ein Test prüft bei jedem Pull Request, dass zu jedem Baustein der Lizenztext beiliegt, und meldet fremde Vermerke in deren Quelltext. Texte dazu kommen nach `crates/aegis-licenses/tests/embedded`. Ändern sich Bausteine, erzeugt das die Liste neu:
 
 ```powershell
 $env:AEGIS_WRITE_LICENSES = 1; cargo test -p aegis-licenses; Remove-Item Env:AEGIS_WRITE_LICENSES

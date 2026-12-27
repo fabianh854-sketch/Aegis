@@ -49,7 +49,8 @@ const LIABILITY: [(&str, &str); 3] = [
     (
         "Lege Kopien an",
         "Geht dein PC kaputt, ist auch der Tresor darauf weg. Kopiere vault.aegis deshalb ab und zu an einen anderen \
-         Ort. Wo die Datei liegt, steht in den Einstellungen unter „Speicherort“.",
+         Ort. Wo die Datei liegt, steht in den Einstellungen unter „Speicherort“. Auf einem neuen PC brauchst du zum \
+         Wiederherstellen Master-Passwort und PIN, mit Zusatznummer auch den Notfallcode.",
     ),
 ];
 
