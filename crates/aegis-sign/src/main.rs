@@ -11,7 +11,7 @@ use aegis_update::{
     now, write_atomic, KeySet, Manifest, Version, KEY_CHANGE_NAME, KEY_CHANGE_SIGNATURE_NAME, MANIFEST_NAME,
     RECOVERY_KEYS, SIGNATURE_NAME, TRUSTED_KEYS,
 };
-use minisign::{KeyPair, PublicKey, SecretKey};
+use minisign::{KeyAlgorithm, KeyPair, PublicKey, SecretKey};
 use std::{
     collections::HashMap,
     fs::{self, OpenOptions},
@@ -166,15 +166,16 @@ fn write_keypair(key_path: &Path, pub_path: &Path, password: String) -> Result<P
             return Err(e);
         }
     };
+    // Immer Ed25519: Den neueren Typ (SLH-DSA, Standard von minisign) lehnen ältere installierte Versionen ab.
     // Das geprüfte Passwort wird ausdrücklich übergeben (keine minisign-Abfrage).
-    KeyPair::generate_and_write_encrypted_keypair(pub_file, key_file, None, Some(password)).map(|kp| kp.pk).map_err(
-        |e| {
+    KeyPair::generate_and_write_encrypted_keypair(KeyAlgorithm::Ed25519, pub_file, key_file, None, Some(password))
+        .map(|kp| kp.pk)
+        .map_err(|e| {
             // Unvollständige Dateien nicht stehen lassen.
             let _ = fs::remove_file(key_path);
             let _ = fs::remove_file(pub_path);
             format!("Schlüsselerzeugung fehlgeschlagen: {e}")
-        },
-    )
+        })
 }
 
 /// Öffnet den Notfallschlüssel mit den abgefragten Wörtern.
@@ -454,5 +455,50 @@ mod tests {
         assert!(check_new_password("äöüäöüäöüäöü", "äöüäöüäöüäöü").is_ok());
         assert!(check_new_password("äöüäöüäöüäö", "äöüäöüäöüäö").is_err());
         assert!(check_new_password("abcdefghijkl", "abcdefghijkm").unwrap_err().contains("stimmen nicht überein"));
+    }
+
+    // Wegwerfschlüssel nur für diese Tests, mit minisign 0.10.0 erzeugt wie Haupt- und Notfallschlüssel.
+    const OLD_KEY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/minisign-0.10.0.key");
+    const OLD_PUB: &str = include_str!("../testdata/minisign-0.10.0.pub");
+    const OLD_PASSWORD: &str = "erste zweite dritte vierte fünfte sechste";
+
+    /// Der Algorithmus steht am Anfang der Base64-Zeile: „RU“ ist die Ed25519-Signatur, die alle
+    /// installierten Versionen verstehen.
+    fn assert_signature_for_installed_versions(sig: &str) {
+        assert!(sig.lines().nth(1).unwrap().starts_with("RU"), "{sig}");
+    }
+
+    #[test]
+    fn key_files_from_minisign_0_10_0_still_open_and_sign() {
+        let sk = SecretKey::from_file(OLD_KEY, Some(OLD_PASSWORD.to_string())).unwrap();
+        let pk = PublicKey::from_secret_key(&sk).unwrap();
+        let old_pub = OLD_PUB.lines().nth(1).unwrap();
+        assert_eq!(pk.to_base64(), old_pub);
+
+        let version = Version { major: 0, minor: 4, patch: 8 };
+        let files: [(&str, &[u8]); 2] = [("aegis.exe", b"app"), ("aegis-updater.exe", b"updater")];
+        let manifest = build::build_manifest(version, false, None, &files, now()).unwrap();
+        let json = serde_json::to_vec(&manifest).unwrap();
+        let sig = build::sign_bytes(&sk, &pk, &json, version).unwrap();
+        assert_eq!(build::self_check(&json, &sig, &[old_pub], now()).unwrap(), manifest);
+        assert_signature_for_installed_versions(&sig);
+
+        assert!(SecretKey::from_file(OLD_KEY, Some("falsche wörter".to_string())).is_err());
+    }
+
+    #[test]
+    fn new_keys_are_understood_by_installed_versions() {
+        let dir = std::env::temp_dir().join(format!("aegis-sign-keypair-{}", std::process::id()));
+        let (key_path, pub_path) = (dir.join("aegis.key"), dir.join("aegis.pub"));
+        let pk = write_keypair(&key_path, &pub_path, OLD_PASSWORD.to_string()).unwrap();
+        // „RW“ steht für Ed25519; so verlangt es auch release-helpers.ps1.
+        assert!(pk.to_base64().starts_with("RW"), "{}", pk.to_base64());
+        assert_eq!(fs::read_to_string(&pub_path).unwrap().lines().nth(1).unwrap(), pk.to_base64());
+
+        let sk = SecretKey::from_file(&key_path, Some(OLD_PASSWORD.to_string())).unwrap();
+        assert!(PublicKey::from_secret_key(&sk).unwrap() == pk);
+        let sig = build::sign_bytes(&sk, &pk, b"daten", Version { major: 0, minor: 4, patch: 8 }).unwrap();
+        assert_signature_for_installed_versions(&sig);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
