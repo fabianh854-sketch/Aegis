@@ -85,6 +85,97 @@ fn license_of_a_part_folds_out_and_in() {
     assert!(!shown(&mut app));
 }
 
+/// Bilder im kleinsten Fenster mit 60 je Sekunde, wie beim Nutzer.
+struct Film {
+    app: AegisApp,
+    ctx: egui::Context,
+    time: f64,
+}
+
+impl Film {
+    fn frame(&mut self, events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
+        self.time += 1.0 / 60.0;
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(880.0, 560.0)));
+        let input = egui::RawInput { screen_rect, events, time: Some(self.time), ..Default::default() };
+        run_ui(&self.ctx, input, |ui| self.app.frame(ui, Instant::now())).shapes
+    }
+
+    /// Klickt und wartet, bis sich nichts mehr bewegt.
+    fn click(&mut self, pos: Pos2) -> Vec<egui::epaint::ClippedShape> {
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [vec![egui::Event::PointerMoved(pos)], vec![press(true)], vec![press(false)]] {
+            self.frame(events);
+        }
+        self.rest()
+    }
+
+    fn rest(&mut self) -> Vec<egui::epaint::ClippedShape> {
+        for _ in 0..45 {
+            self.frame(vec![]);
+        }
+        self.frame(vec![])
+    }
+
+    /// Texte mit diesem Inhalt, die ganz zu sehen sind, von oben nach unten.
+    fn shown(&mut self, text: &str) -> Vec<Rect> {
+        let shapes = self.frame(vec![]);
+        let shown = visible_text(&shapes, text).into_iter().filter(|(full, seen)| full == seen);
+        shown.map(|(full, _)| full).collect()
+    }
+}
+
+/// Lange Texte sind höher als das Fenster. Trotzdem beginnt das Lesen oben, bei Name und „Schließen“.
+#[test]
+fn unfolding_a_long_license_keeps_its_row_in_view() {
+    let (mut app, ctx) = open_about("about-long");
+    click_text(&mut app, &ctx, "Lesen", 1);
+    ctx.global_style_mut(|s| s.animation_time = 0.12);
+    let mut film = Film { app, ctx, time: 100.0 };
+    film.rest();
+
+    let count = film.shown("Lizenztext").len();
+    assert!(count > 3, "{count}");
+    // Erst die oberste, dann die unterste sichtbare Zeile.
+    for nth in [0, count - 1] {
+        let button = film.shown("Lizenztext")[nth];
+        film.click(button.center());
+        let close = film.shown("Schließen");
+        assert_eq!(close.len(), 1, "Zeile {nth}: „Schließen“ ist nicht zu sehen");
+        let name = film.app.about.as_ref().and_then(|about| about.unfolded).expect("aufgeklappt");
+        let near = |rect: &Rect| (rect.center().y - close[0].center().y).abs() < 20.0;
+        assert!(film.shown(name).iter().any(near), "Zeile {nth}: „{name}“ ist nicht zu sehen");
+        film.click(close[0].center());
+        assert!(film.shown("Schließen").is_empty());
+    }
+
+    // Wer weiter unten den nächsten Text öffnet, klappt den langen darüber zu. Auch dann bleibt die Zeile da.
+    let first = film.shown("Lizenztext")[0];
+    film.click(first.center());
+    let mut next = None;
+    for _ in 0..200 {
+        next = film.shown("Lizenztext").first().copied();
+        if next.is_some() {
+            break;
+        }
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, -10.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Unknown,
+        };
+        film.frame(vec![egui::Event::PointerMoved(egui::pos2(400.0, 300.0)), wheel]);
+        film.rest();
+    }
+    film.click(next.expect("Zeile unter dem langen Text").center());
+    assert_eq!(film.shown("Schließen").len(), 1, "nach dem Wechsel ist „Schließen“ nicht zu sehen");
+}
+
 #[test]
 fn locking_and_the_sidebar_leave_the_page() {
     let (mut app, ctx) = open_about("about-leave");
