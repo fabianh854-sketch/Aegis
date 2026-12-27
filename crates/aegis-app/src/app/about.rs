@@ -68,7 +68,7 @@ pub(super) struct About {
     pub(super) page: AboutPage,
     parts: Parts,
     /// Baustein, dessen Lizenztext aufgeklappt ist.
-    unfolded: Option<&'static str>,
+    pub(super) unfolded: Option<&'static str>,
 }
 
 impl About {
@@ -191,6 +191,7 @@ fn parts_list(ui: &mut egui::Ui, parts: &Parts, unfolded: &mut Option<&'static s
 fn part_row(ui: &mut egui::Ui, part: &Part, unfolded: &mut Option<&'static str>) {
     let open = *unfolded == Some(part.name);
     let label = if open { "Schließen" } else { "Lizenztext" };
+    let top = ui.cursor().top();
     let clicked = setting_row(ui, part.name, Some(part.license), 0.0, |ui| {
         let response = text_button(ui, label, theme::ACCENT, 14.0);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}: {label}", part.name)));
@@ -199,7 +200,8 @@ fn part_row(ui: &mut egui::Ui, part: &Part, unfolded: &mut Option<&'static str>)
     if clicked {
         *unfolded = (!open).then_some(part.name);
     }
-    motion::reveal(ui, &format!("license_{}", part.name), open, |ui| {
+    let row = ui.cursor().top() - top;
+    motion::reveal_below(ui, &format!("license_{}", part.name), open, row, |ui| {
         theme::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             license_text(ui, part.text);
