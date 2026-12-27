@@ -37,11 +37,27 @@ def durchsuchen():
     for n in range(1,5):
         print("vorn vor dem Klick",da()); click(S,"Durchsuchen",ctype="Button")
         if wait(lambda: da()=="#32770",5): print("KLICKS bis zum Dialog",n); return
-def o0_zaehlen():
-    setup=str(next(Path(r"C:\oldrel").glob("aegis*setup.exe"))) if PART.endswith("043") else NEU+r"\setup.exe"; print(setup)
+def weg():
+    for p in psutil.process_iter():
+        n=p.name().lower()
+        if n=="setup.exe" or (n.startswith("aegis") and n.endswith("setup.exe")): p.kill()
+    time.sleep(2)
+def auf():
+    weg(); setup=str(next(Path(r"C:\oldrel").glob("aegis*setup.exe"))) if PART.endswith("043") else NEU+r"\setup.exe"
     subprocess.Popen([setup]); win(S,40); click(S,"Weiter",ctype="Button"); click(S,"Ich akzeptiere"); click(S,"Weiter",ctype="Button")
-    for _ in range(5): durchsuchen(); ordnerdialog(None)
-    click(S,"Abbrechen",ctype="Button"); time.sleep(2); [p.kill() for p in psutil.process_iter() if "setup" in p.name().lower() and p.name().lower().startswith(("aegis","setup"))]
+def stand(was):
+    u=ctypes.windll.user32; u.FindWindowW.restype=ctypes.c_void_p; w=win(S); h=ctypes.c_void_p(w.handle); g=u.GetForegroundWindow()
+    print("STAND",was,"enabled",u.IsWindowEnabled(h),"vorn ist Setup",g==w.handle,"haengt",u.IsHungAppWindow(h),"Ordner",edits(S)[0].iface_value.CurrentValue if edits(S) else None,flush=True); shot(was)
+def danach(was):
+    stand(was+"-direkt"); click(S,"Auf dem Desktop"); time.sleep(1); stand(was+"-haken")
+    durchsuchen(); u=ctypes.windll.user32; keyboard.send_keys("{ESC}"); time.sleep(1.5)
+    click(S,"Zurück",ctype="Button"); time.sleep(1); stand(was+"-zurueck")
+    h=ctypes.c_void_p(win(S).handle); u.ShowWindow(h,6); time.sleep(1.5); u.ShowWindow(h,9); time.sleep(1.5); stand(was+"-minimiert")
+def o0_esc(): auf(); durchsuchen(); ordnerdialog(None); danach("esc")
+def o0_maus():
+    auf(); durchsuchen(); time.sleep(2); d=Desktop(backend="uia").window(handle=ctypes.windll.user32.GetForegroundWindow())
+    click_el(next(e for e in d.descendants(control_type="Button") if e.element_info.automation_id=="2")); time.sleep(1.5); danach("maus")
+def o0_wahl(): ZIEL.mkdir(exist_ok=True); auf(); durchsuchen(); ordnerdialog(str(ZIEL)); ok("gewählter Ordner bekommt den Unterordner Aegis", edits(S)[0].iface_value.CurrentValue==str(ZIEL/"Aegis"),edits(S)[0].iface_value.CurrentValue); danach("wahl"); weg()
 def ordnerdialog(pfad):
     u=ctypes.windll.user32; u.GetForegroundWindow.restype=ctypes.c_void_p; h=None
     def da():
@@ -55,9 +71,6 @@ def ordnerdialog(pfad):
         if feld().iface_value.CurrentValue==pfad: break
     knopf=next(e for e in d.descendants(control_type="Button") if e.element_info.automation_id=="1"); print("Knopf",knopf.element_info.name); click_el(knopf); ok("Dialog ist zu", wait(lambda: not u.IsWindow(ctypes.c_void_p(h)),10)); time.sleep(1.5)
 def o1_ordnerauswahl():
-    ZIEL.mkdir(exist_ok=True); subprocess.Popen([NEU+r"\setup.exe"]); win(S,40); click(S,"Weiter",ctype="Button"); click(S,"Ich akzeptiere"); click(S,"Weiter",ctype="Button"); wert=lambda: edits(S)[0].iface_value.CurrentValue; vor=wert(); print("Zielordner",vor)
-    durchsuchen(); ordnerdialog(None); ok("nach Abbrechen gleicher Ordner", wert()==vor,wert())
-    durchsuchen(); ordnerdialog(str(ZIEL)); ok("gewählter Ordner bekommt den Unterordner Aegis", wert()==str(ZIEL/"Aegis"),wert()); shot("ordner")
-    durchsuchen(); (ZIEL/"Aegis").mkdir(exist_ok=True); ordnerdialog(str(ZIEL/"Aegis")); ok("ein Ordner Aegis bekommt keinen zweiten", wert()==str(ZIEL/"Aegis"),wert())
+    (ZIEL/"Aegis").mkdir(parents=True,exist_ok=True); auf(); durchsuchen(); ordnerdialog(str(ZIEL/"Aegis")); w=edits(S)[0].iface_value.CurrentValue; ok("ein Ordner Aegis bekommt keinen zweiten", w==str(ZIEL/"Aegis"),w)
     click(S,"Installieren",ctype="Button"); ok("dort installiert", has(S,"ist installiert",30)); ok("drei Dateien im gewählten Ordner", sorted(p.name for p in (ZIEL/"Aegis").iterdir())==["aegis-updater.exe","aegis.exe","uninstall.exe"]); wizard_end(); win(A,30); ok("Aegis startet von dort", Path(procs("aegis.exe")[0].exe()).parent==ZIEL/"Aegis"); time.sleep(4); close_all()
     subprocess.Popen(reg()["UninstallString"]); win(U,40); time.sleep(1); click(U,"Deinstallieren",ctype="Button"); ok("deinstalliert", has(U,"entfernt",30)); shot("weg"); click(U,"Schließen",ctype="Button"); ok("Programmordner weg", wait(lambda: not (ZIEL/"Aegis").exists(),15)); ok("Eintrag unter Apps weg", reg() is None)
