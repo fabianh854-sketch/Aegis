@@ -1,3 +1,5 @@
+# Lizenztexte überall gleich, damit die Prüfung sie Zeichen für Zeichen vergleichen kann.
+crates/aegis-licenses/texts/* text eol=lf
 # Signierte Dateien und Testtresore bytegenau lassen (keine Zeilenenden umwandeln).
 crates/aegis-update/keys/* -text
 crates/aegis-core/tests/fixtures/* -text

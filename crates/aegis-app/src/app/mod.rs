@@ -1,6 +1,7 @@
 //! Die Oberfläche von Aegis: Zustand der App, ein Durchlauf je Bild.
 //! Jede Ansicht steht in einem eigenen Untermodul.
 
+mod about;
 mod entries;
 mod extra_key;
 mod generator_view;
@@ -32,6 +33,7 @@ use eframe::egui::{self, Align, Layout, Rect, UiBuilder, Vec2};
 
 pub use self::window_size::{keep_minimum, MAX_SIZE, MIN_SIZE};
 use self::{
+    about::About,
     entries::{Editor, Search},
     extra_key::ExtraKeyForm,
     generator_view::Generated,
@@ -97,6 +99,8 @@ pub struct AegisApp {
     // Sitzung
     session: Option<Session>,
     nav: Nav,
+    /// „Über Aegis“ steht über den Einstellungen.
+    about: Option<About>,
     shown: Shown,
     sidebar_open: bool,
     /// Mini-Schild für die Titelleiste, wird beim ersten Frame hochgeladen.
@@ -168,6 +172,7 @@ impl Default for AegisApp {
             master_entered: None,
             session: None,
             nav: Nav::Entries,
+            about: None,
             shown: Shown::default(),
             sidebar_open: false, // Standard: eingeklappt, nur Symbole
             mark: None,
@@ -345,7 +350,7 @@ impl AegisApp {
             match page {
                 Page::Splash => banner_action = self.enter_page(ui, |app, ui| app.splash_view(ui)),
                 Page::PinSetup => self.enter_page(ui, |app, ui| app.pin_setup_view(ui)),
-                Page::Overview(_) | Page::Entry => self.main_view(ui, &badge, now),
+                Page::Overview(_) | Page::About(_) | Page::Entry => self.main_view(ui, &badge, now),
                 Page::RestoreForm | Page::RestoreConfirm => self.enter_page(ui, |app, ui| app.gate_view(ui, now)),
                 Page::PinUnlock => self.enter_page(ui, |app, ui| app.pin_unlock_view(ui, now)),
                 Page::Unlock => self.enter_page(ui, |app, ui| app.unlock_view(ui, now)),

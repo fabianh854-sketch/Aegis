@@ -6,6 +6,7 @@ use aegis_ui::{motion, theme};
 use eframe::egui::{self, lerp, Align, Id, Layout, Rect, UiBuilder, Vec2};
 
 use super::{
+    about::AboutPage,
     restore::Gate,
     update_symbol::UpdateBadge,
     widgets::{nav_button, Icon, HEADER_HEIGHT},
@@ -34,6 +35,8 @@ pub(super) enum Page {
     RestoreForm,
     RestoreConfirm,
     Overview(Nav),
+    /// „Über Aegis“ unter den Einstellungen.
+    About(AboutPage),
     Entry,
 }
 
@@ -43,12 +46,16 @@ impl Page {
         matches!(self, Page::Unlock | Page::PinUnlock | Page::RestoreForm | Page::RestoreConfirm)
     }
 
-    /// Von wo die Seite hereinkommt: Einträge von rechts und zurück von links, in der Seitenleiste je
-    /// nach Richtung von unten oder oben, alles andere leicht von unten.
+    /// Von wo die Seite hereinkommt: Einträge und Unterseiten von rechts und zurück von links, in der
+    /// Seitenleiste je nach Richtung von unten oder oben, alles andere leicht von unten.
     pub(super) fn entry_offset(self, previous: Option<Page>) -> Vec2 {
         match (previous, self) {
             (_, Page::Entry) => egui::vec2(28.0, 0.0),
-            (Some(Page::Entry), Page::Overview(_)) => egui::vec2(-28.0, 0.0),
+            (Some(Page::Entry), Page::Overview(_))
+            | (Some(Page::About(_)), Page::Overview(Nav::Settings) | Page::About(AboutPage::Overview)) => {
+                egui::vec2(-28.0, 0.0)
+            }
+            (_, Page::About(_)) => egui::vec2(28.0, 0.0),
             (Some(Page::Overview(from)), Page::Overview(to)) if (to as u8) < (from as u8) => egui::vec2(0.0, -16.0),
             _ => egui::vec2(0.0, 16.0),
         }
@@ -66,10 +73,11 @@ pub(super) struct Shown {
 impl AegisApp {
     pub(super) fn current_page(&self) -> Page {
         if self.session.is_some() {
-            return match (self.needs_pin(), &self.editor) {
-                (true, _) => Page::PinSetup,
-                (false, Some(_)) => Page::Entry,
-                (false, None) => Page::Overview(self.nav),
+            return match (self.needs_pin(), &self.editor, &self.about) {
+                (true, ..) => Page::PinSetup,
+                (false, Some(_), _) => Page::Entry,
+                (false, None, Some(about)) => Page::About(about.page),
+                (false, None, None) => Page::Overview(self.nav),
             };
         }
         match &self.gate {
@@ -131,7 +139,7 @@ impl AegisApp {
             area.max.y += 12.0;
         }
         // Eigene Id je Seite, damit sich jede merkt, wie weit sie gerollt ist.
-        let page = UiBuilder::new().id_salt(("page", self.nav as u8));
+        let page = UiBuilder::new().id_salt(("page", self.nav as u8, self.about.as_ref().map(|a| a.page as u8)));
         let mut main_ui = ui.new_child(page.max_rect(area).layout(Layout::top_down(Align::Min)));
         if self.session.is_none() {
             return;
@@ -139,6 +147,8 @@ impl AegisApp {
         self.enter_page(&mut main_ui, |app, ui| {
             if app.editor.is_some() {
                 app.editor_view(ui);
+            } else if app.about.is_some() {
+                app.about_view(ui);
             } else {
                 match app.nav {
                     Nav::Entries | Nav::Favorites => app.entries_view(ui),
@@ -169,6 +179,7 @@ impl AegisApp {
             });
             if search.inner && !self.sidebar_open {
                 self.nav = Nav::Entries;
+                self.about = None;
                 self.open_search();
             }
         }
@@ -184,6 +195,7 @@ impl AegisApp {
             let rect = row(first + pitch * f32::from(nav as u8));
             if nav_button(ui, rect, self.nav == nav, icon, label, open) {
                 self.nav = nav;
+                self.about = None;
             }
         }
 

@@ -131,6 +131,7 @@ name = "aegis-app"
 version = "0.4.7"
 dependencies = [
  "aegis-core",
+ "aegis-licenses",
  "aegis-ui",
  "aegis-update",
  "arboard",
@@ -161,9 +162,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "aegis-licenses"
+version = "0.4.7"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "aegis-setup"
 version = "0.4.7"
 dependencies = [
+ "aegis-licenses",
  "aegis-ui",
  "aegis-update",
  "eframe",

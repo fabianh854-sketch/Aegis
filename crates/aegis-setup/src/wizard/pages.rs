@@ -1,14 +1,22 @@
 //! Inhalt der einzelnen Seiten.
 
+use aegis_licenses::{licenses, reflow, AEGIS, COPYRIGHT};
 use aegis_ui::theme;
 use eframe::egui::{self, Align, FontId, Layout, Margin, RichText, Sense};
 
 use super::{
-    license::{reflow, FONT_LICENSES, LICENSE},
     widgets::{checkbox, error_card, page_header, progress_bar, step_line, StepState},
     Page, Wizard,
 };
 use crate::install::Step;
+
+/// Die Lizenz von Aegis und danach die aller fremden Teile.
+pub(super) fn license_texts() -> Vec<(String, String)> {
+    let body = |text| reflow(text).join("\n\n");
+    let mut texts = vec![(format!("Aegis {COPYRIGHT}"), body(AEGIS))];
+    texts.extend(licenses().iter().map(|l| (format!("{} ({})", l.names.join(", "), l.license), body(l.text))));
+    texts
+}
 
 impl Wizard {
     pub(super) fn page_content(&mut self, ui: &mut egui::Ui) {
@@ -80,15 +88,10 @@ impl Wizard {
             ui.set_height(card_height - 2.0 * f32::from(theme::CARD_PADDING));
             theme::scroll_area(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
-                for paragraph in reflow(LICENSE) {
-                    ui.label(theme::muted(paragraph, 13.0));
-                }
-                for (fonts, license) in FONT_LICENSES {
+                for (title, text) in &self.licenses {
+                    ui.label(theme::medium(title, 13.0));
+                    ui.label(theme::muted(text, 13.0));
                     ui.add_space(8.0);
-                    ui.label(theme::medium(fonts, 13.0));
-                    for paragraph in reflow(license) {
-                        ui.label(theme::muted(paragraph, 13.0));
-                    }
                 }
             });
         });
