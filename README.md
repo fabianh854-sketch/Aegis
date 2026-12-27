@@ -36,7 +36,7 @@ Der Installer ist nicht mit einem Code-Signing-Zertifikat signiert; Windows Smar
 
 © 2026 HVX. Aegis steht unter der [Apache-Lizenz 2.0](LICENSE) und kommt ohne Gewähr.
 
-Welche freie Software in Aegis steckt und unter welchen Lizenzen, steht in der App unter Einstellungen → „Über Aegis“ → „Verwendete Bausteine“ und in [crates/aegis-licenses/texts](crates/aegis-licenses/texts). Ein Test prüft bei jedem Pull Request, dass zu jedem Baustein der Lizenztext beiliegt. Ändern sich Bausteine, erzeugt das die Liste neu:
+Welche freie Software in Aegis steckt und unter welchen Lizenzen, steht in der App unter Einstellungen → „Über Aegis“ → „Verwendete Bausteine“ und in [crates/aegis-licenses/texts](crates/aegis-licenses/texts). Ein Test prüft bei jedem Pull Request, dass zu jedem Baustein der Lizenztext beiliegt, und meldet fremde Vermerke in deren Quelltext. Texte dazu kommen nach `crates/aegis-licenses/tests/embedded`. Ändern sich Bausteine, erzeugt das die Liste neu:
 
 ```powershell
 $env:AEGIS_WRITE_LICENSES = 1; cargo test -p aegis-licenses; Remove-Item Env:AEGIS_WRITE_LICENSES
@@ -175,4 +175,4 @@ Eine Tresordatei darf höchstens 64 MB groß sein. Größere Dateien öffnet Aeg
 Nach einem Wechsel des Master-Passworts oder der Zusatznummer wird auch das Backup ersetzt, damit keine Kopie mit dem alten Schlüssel bleibt.
 Den letzten Stand des Tresors merkt sich `%LOCALAPPDATA%\Aegis\vault-state.dat`. Die freiwillige Zusatznummer liegt daneben in `vault-key.dat`. Beim Deinstallieren bleiben beide Dateien, solange auch der Tresor bleibt.
 Falsche Master-Passwörter zählt `vault.aegis.tries`, falsche Eingaben beim Wiederherstellen und bei offenem Tresor `vault.aegis.restore.tries`; nach dem Entsperren bzw. nach der nächsten richtigen Eingabe dort wird die Datei gelöscht.
-Die Einstellungen zu Updates, zum Löschen des Tresors und zur Zeit bis zum Sperren stehen in `%APPDATA%\Aegis\settings.json`, das Ergebnis der letzten Update-Prüfung in `%APPDATA%\Aegis\update.json`. Die Größe, auf die du das Fenster gezogen hast, steht in `%APPDATA%\Aegis\window.json`; so groß startet Aegis das nächste Mal.
+Die Einstellungen zu Updates, zum Löschen des Tresors und zur Zeit bis zum Sperren stehen in `%APPDATA%\Aegis\settings.json`, das Ergebnis der letzten Update-Prüfung in `%APPDATA%\Aegis\update.json`.

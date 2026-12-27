@@ -68,16 +68,49 @@ fn read(path: &Path) -> String {
     lines.join("\n").trim_matches('\n').to_owned()
 }
 
+/// Fremder Code, den Crates übernommen haben: Crates, Lizenz und Text in `tests/embedded`. Die Crates sagen das nur in
+/// Kommentaren. Hat ihr Urheber einen Vermerk mit Jahr übernommen, meldet ihn `copied_code_comes_with_its_license`.
+const EMBEDDED: [(&[&str], &str, &str); 4] = [
+    (&["accesskit", "accesskit_consumer", "accesskit_windows"], "BSD-3-Clause", "chromium.txt"),
+    (&["read-fonts", "vello_common", "vello_cpu"], "BSD-3-Clause", "skia.txt"),
+    (&["read-fonts", "skrifa"], "FTL", "freetype.txt"),
+    (&["serde_json"], "MIT", "lexical.txt"),
+];
+
+/// Ordner mit fremdem Code, der nicht in der Windows-Version steckt.
+const NOT_SHIPPED: [&str; 1] = ["xdg_desktop_portal"];
+
+/// Alle Dateien unter `src`, auch in Unterordnern.
+fn sources(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut open = vec![dir.join("src")];
+    while let Some(dir) = open.pop() {
+        for path in fs::read_dir(dir).into_iter().flatten().map(|entry| entry.expect("Eintrag").path()) {
+            match path.is_dir() {
+                true if NOT_SHIPPED.iter().any(|skip| path.ends_with(skip)) => {}
+                true => open.push(path),
+                false => files.push(path),
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// Ist das eine Datei mit einem Lizenztext oder Vermerk?
+fn is_license(path: &Path) -> bool {
+    let name = path.file_name().expect("Name").to_string_lossy().to_uppercase();
+    let known = ["LICENSE", "LICENCE", "COPYING", "UNLICENSE", "COPYRIGHT", "NOTICE"];
+    !name.ends_with(".RS") && known.iter().any(|k| name.starts_with(k))
+}
+
 /// Lizenztexte im Ordner einer Crate. Darf man wählen, genügt eine, am liebsten MIT; Vermerke bleiben immer dabei.
 fn texts(dir: &Path, license: &str) -> Vec<String> {
     let mut files: Vec<(String, PathBuf)> = fs::read_dir(dir)
         .expect("Ordner der Crate")
         .map(|entry| entry.expect("Eintrag").path())
-        .filter(|path| path.is_file())
+        .filter(|path| path.is_file() && is_license(path))
         .map(|path| (path.file_name().expect("Name").to_string_lossy().to_uppercase(), path))
-        .filter(|(name, _)| {
-            ["LICENSE", "LICENCE", "COPYING", "UNLICENSE", "COPYRIGHT", "NOTICE"].iter().any(|k| name.starts_with(k))
-        })
         .collect();
     files.sort();
     let choice = !license.contains(" AND ");
@@ -112,8 +145,17 @@ fn generated() -> String {
             assert!(copied.exists() || apache, "{} {} ({license}) hat keinen Lizenztext: {copied:?}", key.0, key.1);
             found.push(if copied.exists() { read(&copied) } else { read(&repo.join("LICENSE")) });
         }
+        // Übernommener Code bringt eigene Lizenzen mit, als Datei neben dem Code oder über `EMBEDDED`.
+        found.extend(sources(dir).iter().filter(|path| is_license(path)).map(|path| read(path)));
+        let mut license = license.clone();
+        for (_, kind, file) in EMBEDDED.iter().filter(|(crates, ..)| crates.contains(&key.0.as_str())) {
+            found.push(read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/embedded").join(file)));
+            if !license.contains(kind) {
+                license += &format!(", Teile {kind}");
+            }
+        }
         // Mehrere Versionen derselben Crate stehen nur einmal in der Liste.
-        let entry = by_crate.entry(key.0).or_insert_with(|| (license.clone(), Vec::new()));
+        let entry = by_crate.entry(key.0).or_insert_with(|| (license, Vec::new()));
         for text in found {
             if !entry.1.contains(&text) {
                 entry.1.push(text);
@@ -146,6 +188,64 @@ fn every_shipped_crate_comes_with_its_license() {
         "Bausteine oder ihre Lizenzen haben sich geändert. texts/crates.txt neu erzeugen, siehe Anfang dieser Datei. \
          Erster Unterschied (bisher, neu): {differs:?}"
     );
+}
+
+/// Namen in einem Vermerk oder Text, ohne Jahre, Satzzeichen und Füllwörter.
+fn plain(text: &str) -> String {
+    let text = text.to_lowercase().replace("all rights reserved", "");
+    text.split(|c: char| !c.is_alphabetic()).filter(|word| !["the", "c"].contains(word)).collect()
+}
+
+/// Wer in einem Kommentar der Form „Copyright 2018 …“ steht.
+fn holder(line: &str) -> Option<String> {
+    let lower = line.to_lowercase();
+    let (_, notice) =
+        lower.split_once("copyright").filter(|(_, rest)| !rest.starts_with(|c: char| c == '_' || c.is_alphabetic()))?;
+    let year = |part: &str| part.len() == 4 && (part.starts_with("19") || part.starts_with("20"));
+    let dated = notice.split(|c: char| !c.is_ascii_digit()).any(year);
+    // In Anführungszeichen stehen Testdaten.
+    (dated && !line.contains('"')).then(|| plain(notice.split(" see the ").next().unwrap_or(notice)))
+}
+
+/// Manche Crates haben Code von anderen übernommen. Deren Vermerk steht dann nur im Quelltext.
+#[test]
+fn copied_code_comes_with_its_license() {
+    // Vermerke, zu denen kein weiterer Text nötig ist.
+    let known = [
+        // Die Urheber der Crate selbst, ihr Text liegt bei.
+        "AccessKit Authors",
+        "Color Authors",
+        "Fearless_SIMD Authors",
+        "Kurbo Authors",
+        "Peniko Authors",
+        "Raw Resource Handle Authors",
+        "Uuid Project Developers",
+        "Vello Authors and the Parley Authors",
+        "isis lovecruft, Henry de Valence",
+        // Nur Beschreibungen für Entwickler, sie landen nicht im Programm.
+        "Guillaume Gomez",
+        "W3C (MIT, ERCIM, Keio, Beihang)",
+        "World Wide Web Consortium, (Massachusetts Institute of",
+        "World Wide Web Consortium, (Massachusetts Institute of Technology, European",
+        // Eine Testschrift.
+        "Copyright Google LLC",
+        // JPEG in `image`, ist bei uns abgeschaltet.
+        "Thomas G. Lane, Guido Vollbeding",
+    ]
+    .map(plain);
+    let shipped_texts = plain(&generated());
+    let packages = packages();
+    let mut missing = BTreeSet::new();
+    for key in shipped() {
+        for path in sources(&packages[&key].0).iter().filter(|path| path.extension().is_some_and(|e| e == "rs")) {
+            for line in read(path).lines() {
+                if let Some(holder) = holder(line).filter(|h| !known.contains(h) && !shipped_texts.contains(h)) {
+                    missing.insert(format!("{}: {holder} ({})", key.0, path.display()));
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "Lizenz in EMBEDDED ergänzen oder hier als geklärt eintragen: {missing:#?}");
 }
 
 /// Die Texte zu den Schriften von egui sind Kopien aus dessen Crate.
