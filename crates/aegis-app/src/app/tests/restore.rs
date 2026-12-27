@@ -194,13 +194,14 @@ fn unknown_vault_opens_only_after_confirmation_with_pin() {
     assert!(app.session.is_none() && app.status.text.starts_with("Falsche PIN – noch 4 Versuche"));
 
     app.close_gate(&ctx); // „Nein, nicht öffnen“
-    assert!(!files.is_known());
+    assert!(!files.state.exists(), "ohne Bestätigung wird nichts gemerkt");
     master(&mut app, &ctx, MASTER);
     *app.unlock_form.pin = "482915".into();
     app.confirm_vault(&ctx, now);
     settle(&mut app, &ctx);
     assert_eq!(titles(&app), ["Alt", "Neu"]);
-    assert!(files.is_known() && app.gate.is_none() && app.unlock_form.pin.is_empty());
+    assert!(app.session.as_ref().unwrap().is_remembered() && files.state.exists());
+    assert!(app.gate.is_none() && app.unlock_form.pin.is_empty());
     assert_eq!(app.restore_attempts.count(), 0);
 }
 

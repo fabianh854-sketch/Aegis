@@ -1212,11 +1212,11 @@ mod tests {
             let before = fs::read(&files.vault).unwrap();
             let Opened::Unknown(u) = Session::open(&files, b"master").unwrap() else { panic!("ohne Rückfrage") };
             assert!(u.needs_pin() && u.info().saved_at.is_some());
-            assert!(!files.is_known(), "ohne Bestätigung wird nichts gemerkt");
+            assert!(freshness::recall(&files.state).is_none(), "ohne Bestätigung wird nichts gemerkt");
             assert!(matches!(u.check_pin(b""), Err(AegisError::PinMissing)));
             assert!(matches!(u.check_pin(b"111111"), Err(AegisError::WrongPin)));
             assert!(matches!(u.confirm(b"111111"), Err(AegisError::WrongPin)));
-            assert!(!files.is_known());
+            assert!(freshness::recall(&files.state).is_none());
             let Opened::Unknown(u) = Session::open(&files, b"master").unwrap() else { panic!("ohne Rückfrage") };
             assert!(u.confirm(b"482915").unwrap().is_remembered());
             assert_eq!(fs::read(&files.vault).unwrap(), before, "die Datei bleibt, wie sie ist");
