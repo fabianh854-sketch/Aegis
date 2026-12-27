@@ -4,7 +4,6 @@
 //! Hier stehen Zustand und Ablauf, das Zeichnen in den Untermodulen.
 
 mod layout;
-mod license;
 mod pages;
 #[cfg(test)]
 mod tests;
@@ -58,6 +57,8 @@ pub struct Wizard {
     places: Result<Places, String>,
     existing: Option<Existing>,
     accepted: bool,
+    /// Lizenzseite: Überschriften und Texte, einmal vorbereitet, weil es sehr viele sind.
+    licenses: Vec<(String, String)>,
     dir_text: String,
     start_menu: bool,
     desktop: bool,
@@ -105,6 +106,7 @@ impl Wizard {
             places,
             existing,
             accepted: false,
+            licenses: pages::license_texts(),
             dir_text,
             start_menu: true,
             desktop: false,

@@ -71,6 +71,7 @@ impl AegisApp {
         self.messages.lock();
         self.updates.open = false;
         self.nav = Nav::Entries;
+        self.about = None;
         self.preview.follow_window(); // vor dem Zurückholen: Danach gilt das Fenster kurz als offen
         self.hidden_redraw = HiddenRedraw::start();
         if self.hidden_redraw.is_some() {

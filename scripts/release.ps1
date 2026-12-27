@@ -319,9 +319,10 @@ try {
     New-Item -ItemType Directory -Path $pkg, (Join-Path $pkg 'licenses') | Out-Null
     Copy-Item -LiteralPath (Join-Path $upload 'aegis.exe') -Destination $pkg
     Copy-Item -LiteralPath (Join-Path $upload 'aegis-updater.exe') -Destination $pkg
-    Copy-Item -LiteralPath (Join-Path $RepoRoot 'README.md'), (Join-Path $RepoRoot 'LICENSE') -Destination $pkg
-    # Die eingebetteten Schriften stehen unter der SIL OFL 1.1; die Lizenz muss mitgeliefert werden.
+    Copy-Item -LiteralPath (Join-Path $RepoRoot 'README.md'), (Join-Path $RepoRoot 'LICENSE'), (Join-Path $RepoRoot 'NOTICE') -Destination $pkg
+    # Lizenzen der eingebetteten Schriften und aller fremden Bausteine; sie müssen mitgeliefert werden.
     Copy-Item -Path (Join-Path $RepoRoot 'crates\aegis-app\assets\fonts\OFL-*.txt') -Destination (Join-Path $pkg 'licenses')
+    Copy-Item -Path (Join-Path $RepoRoot 'crates\aegis-licenses\texts\*.txt') -Destination (Join-Path $pkg 'licenses')
 
     $zip = Join-Path $upload "$zipName.zip"
     Compress-Archive -Path (Join-Path $pkg '*') -DestinationPath $zip

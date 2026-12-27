@@ -5,6 +5,7 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+aegis-licenses = { path = "../aegis-licenses" }
 aegis-ui = { path = "../aegis-ui" }
 aegis-update = { path = "../aegis-update" }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
