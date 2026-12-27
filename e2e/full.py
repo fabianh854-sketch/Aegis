@@ -687,5 +687,6 @@ PARTS["fokus"]=[m1_einrichten,blitz.f1_ohne_fokus]
 PARTS["minim"]=PARTS["minim043"]=[m1_einrichten,blitz.v1_minimiert_offen]
 PARTS["mfokus"]=PARTS["mfokus043"]=[m1_einrichten,blitz.v2_ohne_fokus]
 import liste; liste.__dict__.update({k:v for k,v in globals().items() if not k.startswith("__") and k not in liste.__dict__}); PARTS.update({"liste":[liste.q0_wort_beim_anlegen,liste.q1_lupe,liste.q2_wort_beim_aendern],"liste043":[m1_einrichten,liste.q1_lupe],"ordner":[liste.o0_esc,liste.o0_maus,liste.o0_wahl,liste.o1_ordnerauswahl],"ordner043":[liste.o0_esc,liste.o0_maus,liste.o0_wahl],"altwort":[s1_alte_version_mit_tresor,s4_update_waehrend_aegis_laeuft,p1_erster_start,p2_zweiter_start]})
+import ueber; ueber.__dict__.update({k:v for k,v in {**liste.__dict__,**globals()}.items() if not k.startswith("__") and k not in ueber.__dict__}); PARTS["ueber"]=[ueber.u0_installer,l1_einrichten,ueber.u1_ansicht,ueber.u2_bausteine,ueber.u3_wechseln_und_sperren,ueber.u4_klick_ohne_bewegung]
 for f in PARTS[PART]: section(f)
 finish()

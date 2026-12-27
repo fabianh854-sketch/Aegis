@@ -2,13 +2,13 @@
 import os, re, sys, json, time, base64, shutil, hashlib, pathlib, subprocess, threading, ssl, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from winpty import PtyProcess
-P = pathlib.Path; ROOT = P.cwd(); SRC = ROOT/'src'; GH = P(r'C:\gh'); SIG = P(os.environ['USERPROFILE'])/'.aegis-signing'
+P = pathlib.Path; ROOT = P.cwd(); SRC = ROOT/'src'; ALT = ROOT/'alt'; PART = sys.argv[1]; GH = P(r'C:\gh'); SIG = P(os.environ['USERPROFILE'])/'.aegis-signing'
 WORDS = 'Flumbatz grönkel  Haus tavirex mondkuchen züxxy'; ANSI = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)')
 n = [0, 0]
 def ok(name, cond, extra=''):
     n[0 if cond else 1] += 1; print(('OK    ' if cond else 'FEHLT ')+name, extra if not cond else '', flush=True)
 def sh(*c, cwd=SRC): subprocess.run(c, cwd=cwd, check=True)
-def ps(script, args, answers, timeout=1500): return run(script, ['pwsh', '-NoProfile', '-File', str(SRC/'scripts'/script), *args], answers, timeout)
+def ps(script, args, answers, timeout=1500, root=None): return run(script, ['pwsh', '-NoProfile', '-File', str((root or SRC)/'scripts'/script), *args], answers, timeout)
 def run(script, cmd, answers, timeout):
     print('\n>>>', script, *cmd[4:], flush=True); t0 = time.time()
     p = PtyProcess.spawn(cmd, cwd=str(SRC), dimensions=(50, 400))
@@ -109,10 +109,25 @@ sh('git', 'config', '--global', 'url.C:/bare.insteadOf', 'https://github.com/fab
 for t in subprocess.run(['git', 'tag'], cwd=SRC, capture_output=True, text=True).stdout.split(): sh('git', 'tag', '-d', t)
 tls()
 
+
+print('\n===== Schlüssel mit dem alten Werkzeug erzeugen (Stand v0.4.2)')
+LOCK=lambda root: re.search(r'name = "minisign"\nversion = "([^"]+)"', (root/'Cargo.lock').read_text(encoding='utf-8')).group(1)
+ok('altes Werkzeug nutzt minisign 0.10, neues 0.11', LOCK(ALT).startswith('0.10.') and LOCK(SRC).startswith('0.11.'), (LOCK(ALT), LOCK(SRC)))
+REC = None
+if PART == 'notfall':
+    s, o = ps('recovery-key.ps1', ['-Drive', 'S:'], [('unsichtbar[^\n]*: ', WORDS), ('wiederholen: ', WORDS.lower())], root=ALT); REC = RW(o)[0]; ok('Notfallschlüssel mit altem Werkzeug auf dem Stick erzeugt', s == 0 and P(r'S:\aegis-notfall\notfall.key').exists())
+s, o = ps('new-signing-key.ps1', [], [('Signierschlüssel: ', 'hauptpasswort-0'), ('wiederholen: ', 'hauptpasswort-0')], root=ALT); K0 = RW(o)[0]; ok('Hauptschlüssel mit altem Werkzeug erzeugt', s == 0)
+def eintragen(root):
+    global OLD
+    k = root/'crates/aegis-update/src/keys.rs'; t = k.read_text(encoding='utf-8'); OLD = RW(t[t.index('TRUSTED_KEYS'):])[0]; t = t.replace(OLD, K0).replace(kid(OLD), kid(K0))
+    if REC: r = RW(t[t.index('RECOVERY_KEYS'):])[0]; t = t.replace(r, REC).replace(kid(r), kid(REC))
+    k.write_text(t, encoding='utf-8', newline='\n')
+kf = SRC/'crates/aegis-update/src/keys.rs'; eintragen(ALT); eintragen(SRC)
+# Ein altes installiertes Aegis: Updater v0.4.2 mit minisign-verify 0.3.0, der nur dem Wegwerfschlüssel vertraut.
+subprocess.run(['cargo', 'build', '-q', '--release', '--locked', '-p', 'aegis-updater'], cwd=ALT, check=True); UALT = P(r'C:\ualt'); UALT.mkdir(); shutil.copy(ALT/'target/release/aegis-updater.exe', UALT); (UALT/'aegis.exe').write_bytes(b'alt')
+def altes_aegis(want):
+    r = updater(UALT, '--check'); return r.get('status') == 'available' and r.get('version') == want
 print('\n===== release.ps1 wie bei Fabian, mit Wegwerfschlüssel')
-s, o = ps('new-signing-key.ps1', [], [('Signierschlüssel: ', 'hauptpasswort-0'), ('wiederholen: ', 'hauptpasswort-0')]); K0 = RW(o)[0]; ok('Hauptschlüssel erzeugt', s == 0)
-kf = SRC/'crates/aegis-update/src/keys.rs'; t = kf.read_text(encoding='utf-8'); OLD = RW(t[t.index('TRUSTED_KEYS'):])[0]
-kf.write_text(t.replace(OLD, K0).replace(kid(OLD), kid(K0)), encoding='utf-8', newline='\n')
 rd = SRC/'README.md'; rd.write_text(rd.read_text(encoding='utf-8').replace(OLD, K0).replace(kid(OLD), kid(K0)), encoding='utf-8', newline='\n')
 # Vorgänger v0.4.5: erst gar keiner, dann ohne Manifest, dann nur ohne Signatur, zuletzt vollständig.
 version('0.4.5'); tag('0.4.5'); sh('cargo', 'build', '-q', '-p', 'aegis-sign')
@@ -131,13 +146,27 @@ shutil.copy(SEED/'aegis-manifest.json.minisig', V0)
 s, o = release('0.4.6', 'hauptpasswort-0', False); ok('release.ps1 läuft durch', s == 0 and (GH/'v0.4.6').exists())
 for x in ('aegis-app', 'aegis-updater', 'aegis-setup'): ok(f'release.ps1 hat {x}.exe geprüft', f'{x}.exe: Schutzfunktionen an' in o)
 print('   Dateien:', sorted(f.name for f in (GH/'v0.4.6').iterdir()))
+import zipfile
+Z = zipfile.ZipFile(next((GH/'v0.4.6').glob('*.zip'))); L = {re.split(r'[\\/]', x)[-1]: Z.read(x) for x in Z.namelist()}; print('   Zip:', Z.namelist())
+ok('Zip enthält NOTICE mit HVX', 'HVX' in L.get('NOTICE', b'').decode('utf-8'))
+W = [f for d in ('crates/aegis-licenses/texts', 'crates/aegis-app/assets/fonts') for f in (SRC/d).glob('*.txt')]; ok('Zip enthält alle Lizenztexte unverändert', len(W) >= 8 and all(L.get(f.name) == f.read_bytes() for f in W), [f.name for f in W if L.get(f.name) != f.read_bytes()])
 h = lambda p: hashlib.sha256(P(p).read_bytes()).hexdigest()
 ok('Installer ist echt (minisign, Schlüssel aus dem README)', signed('0.4.6')); ok('.sha256 passt', h(setup_of('0.4.6')) in P(str(setup_of('0.4.6'))+'.sha256').read_text())
 ok('v0.4.6 meldet „aktuell“', updater(inst('0.4.6'), '--check').get('status') == 'none')
+if PART == 'notfall':
+    s, o = ps('recovery-key.ps1', ['-Drive', 'S:', '-Check'], [('unsichtbar[^\n]*: ', WORDS.upper())]); ok('neues Werkzeug öffnet den alten Notfallschlüssel', s == 0 and 'bestanden' in o)
+    print('\n===== Hauptschlüssel verloren'); shutil.rmtree(SIG); K_OLD = readme_key()
+    s, o = ps('change-main-key.ps1', ['-Drive', 'S:'], [('eingeben', 'wechseln'), ('unsichtbar[^\n]*: ', 'falsche geheime wörter eins zwei drei')]); ok('falsche Wörter: nichts geändert', s == 1 and not SIG.exists())
+    s, o = ps('change-main-key.ps1', ['-Drive', 'S:'], [('eingeben', 'wechseln'), ('unsichtbar[^\n]*: ', WORDS), ('neuen Hauptschlüssel: ', 'hauptpasswort-1'), ('wiederholen: ', 'hauptpasswort-1')])
+    ok('neuer Hauptschlüssel erzeugt und eingetragen', s == 0 and (SIG/'aegis.key').exists() and 'MAIN_KEY_SERIAL: u32 = 1;' in kf.read_text(encoding='utf-8')); ok('neuer Schlüssel ist Ed25519', readme_key() != K_OLD and base64.b64decode(readme_key())[:2] == b'Ed')
+    version('0.4.7'); tag('0.4.7'); s, o = release('0.4.7', 'hauptpasswort-1', True); ok('Notfall-Update 0.4.7 veröffentlicht, mit aegis-key.json', s == 0 and (GH/'v0.4.7'/'aegis-key.json.minisig').exists())
+    ok('Installer 0.4.7 gilt mit dem neuen Schlüssel', signed('0.4.7')); ok('und nicht mit dem alten', not signed('0.4.7', K_OLD)); ok('v0.4.6 bietet 0.4.7 an', offers('0.4.6', '0.4.7')); ok('v0.4.6 installiert 0.4.7, danach „aktuell“', installs('0.4.6', '0.4.7'))
+    ok('altes Aegis v0.4.2 (minisign-verify 0.3.0) nimmt den Wechsel und 0.4.7 an', altes_aegis('0.4.7')); print(f'\nERGEBNIS: {n[0]} bestanden, {n[1]} fehlgeschlagen'); sys.exit(bool(n[1]))
 version('0.4.7'); tag('0.4.7')
 s, o = release('0.4.7', 'hauptpasswort-0', False); ok('release.ps1 läuft auch für 0.4.7 durch', s == 0 and (GH/'v0.4.7').exists())
 ok('Vorgänger ist v0.4.6, min_secure bleibt', 'v0.4.6' in o and json.loads((GH/'v0.4.7'/'aegis-manifest.json').read_text())['min_secure'] == json.loads((GH/'v0.4.6'/'aegis-manifest.json').read_text())['min_secure'])
 ok('Installer 0.4.7 ist echt', signed('0.4.7')); ok('v0.4.6 bekommt 0.4.7 angeboten', offers('0.4.6', '0.4.7')); ok('v0.4.6 aktualisiert sich auf 0.4.7', installs('0.4.6', '0.4.7')); ok('v0.4.7 meldet „aktuell“', updater(inst('0.4.7'), '--check').get('status') == 'none')
 before = (GH/'v0.4.7'/'aegis-manifest.json').read_bytes()
 s, o = ps('refresh-manifest.ps1', [], [('Password: |Passwor[dt][^\n]*: ', 'hauptpasswort-0')]); ok('refresh-manifest.ps1 läuft durch', s == 0 and (GH/'v0.4.7'/'aegis-manifest.json').read_bytes() != before)
+ok('altes Aegis v0.4.2 (minisign-verify 0.3.0) nimmt die Signatur von v0.4.7 an', altes_aegis('0.4.7'))
 print(f'\nERGEBNIS: {n[0]} bestanden, {n[1]} fehlgeschlagen'); sys.exit(bool(n[1]))
