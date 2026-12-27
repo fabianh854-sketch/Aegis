@@ -23,3 +23,6 @@ pub use session::{
 };
 pub use storage::{automatic_backup, destroy_vault};
 pub use vault::{Entry, Vault};
+
+#[cfg(all(test, windows))]
+mod ram_probe;
