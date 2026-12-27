@@ -221,7 +221,7 @@ mod tests {
 
     #[test]
     fn names_with_dates() {
-        assert_guessable(&["Fabian24121987", "24.12.1987Anna", "Thomas010190!", "15082003Julia"]);
+        assert_guessable(&["Stefan24121987", "24.12.1987Anna", "Thomas010190!", "15082003Julia"]);
     }
 
     #[test]

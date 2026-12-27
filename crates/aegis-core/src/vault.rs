@@ -169,7 +169,7 @@ mod tests {
     fn debug_output_shows_no_content() {
         let entry = Entry {
             title: "Bank".into(),
-            username: "fabian".into(),
+            username: "max".into(),
             password: "geheim".into(),
             notes: "Notiz".into(),
             favorite: true,

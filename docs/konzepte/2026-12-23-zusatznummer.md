@@ -10,9 +10,9 @@ nur auf dem PC des Nutzers und auf seinem Zettel stehen.
 
 ## Vorgaben
 
-- Freiwillig, standardmäßig aus, mit deutlicher Warnung (Entscheidung Fabian).
-- Der Notfallcode ist nur zum Aufschreiben da: keine Datei, kein Knopf zum Kopieren (Entscheidung Fabian).
-- Er lässt sich später mit Master-Passwort und PIN noch einmal anzeigen (Entscheidung Fabian).
+- Freiwillig, standardmäßig aus, mit deutlicher Warnung (Entscheidung HVX).
+- Der Notfallcode ist nur zum Aufschreiben da: keine Datei, kein Knopf zum Kopieren (Entscheidung HVX).
+- Er lässt sich später mit Master-Passwort und PIN noch einmal anzeigen (Entscheidung HVX).
 - Die Verschlüsselung wird an keiner Stelle schwächer. Tresore ohne Zusatznummer bleiben unverändert.
 - Weder ein Absturz noch ein Vertipper darf den Tresor kosten.
 

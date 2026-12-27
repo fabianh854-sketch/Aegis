@@ -756,7 +756,7 @@ mod tests {
     fn entry(title: &str) -> Entry {
         Entry {
             title: title.into(),
-            username: "fabian".into(),
+            username: "max".into(),
             password: "geheim".into(),
             notes: String::new(),
             favorite: false,

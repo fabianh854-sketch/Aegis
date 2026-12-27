@@ -12,7 +12,7 @@ Aegis sie ab. Ein Backup holt der Nutzer nur bewusst zurück, mit Master-Passwor
 - Die Verschlüsselung (Argon2id, XChaCha20-Poly1305) und das Dateiformat v1 bleiben unverändert.
 - Niemand verliert durch das Update den Zugang zu seinem Tresor.
 - Nutzer müssen keinen zusätzlichen Code sichern.
-- Ein Backup verlangt überall PIN und Master-Passwort, auch auf einem neuen PC (Entscheidung Fabian).
+- Ein Backup verlangt überall PIN und Master-Passwort, auch auf einem neuen PC (Entscheidung HVX).
 
 ## Lösung
 
