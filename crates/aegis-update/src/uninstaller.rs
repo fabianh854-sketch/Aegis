@@ -65,7 +65,7 @@ pub fn verify_setup(data: &[u8], sig: &str, keys: &[&str], version: Version) -> 
 mod tests {
     use std::io::Cursor;
 
-    use minisign::KeyPair;
+    use minisign::{KeyAlgorithm, KeyPair};
 
     use super::*;
 
@@ -86,8 +86,10 @@ mod tests {
 
     #[test]
     fn setup_needs_a_trusted_signature_that_names_its_version() {
-        let (main, other) =
-            (KeyPair::generate_unencrypted_keypair().unwrap(), KeyPair::generate_unencrypted_keypair().unwrap());
+        let (main, other) = (
+            KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap(),
+            KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap(),
+        );
         let sign = |kp: &KeyPair, comment: &str| {
             minisign::sign(Some(&kp.pk), &kp.sk, Cursor::new(b"installer"), Some(comment), None).unwrap().to_string()
         };

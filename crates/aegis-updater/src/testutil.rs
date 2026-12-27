@@ -73,7 +73,7 @@ pub struct Key(minisign::KeyPair);
 
 impl Key {
     pub fn new() -> Self {
-        Self(minisign::KeyPair::generate_unencrypted_keypair().unwrap())
+        Self(minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).unwrap())
     }
 
     pub fn public(&self) -> String {

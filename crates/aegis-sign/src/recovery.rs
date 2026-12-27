@@ -120,7 +120,7 @@ pub fn sign_change(
 mod tests {
     use super::*;
     use aegis_update::{KEY_CHANGE_NAME, KEY_CHANGE_SIGNATURE_NAME, MAIN_KEY_SERIAL, RECOVERY_KEYS, TRUSTED_KEYS};
-    use minisign::KeyPair;
+    use minisign::{KeyAlgorithm, KeyPair};
     use std::{fs, path::Path};
 
     const MAIN: &str = "RWRYUh8bBHu3Yf4urLMnCQHUtXhixoE04+ywzqGR977xc3XHk8Gj91cG";
@@ -130,7 +130,7 @@ mod tests {
     }
 
     fn pair() -> KeyPair {
-        KeyPair::generate_unencrypted_keypair().unwrap()
+        KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap()
     }
 
     #[test]
